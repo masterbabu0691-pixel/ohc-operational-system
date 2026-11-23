@@ -10,18 +10,51 @@ import {
   clientPackages,
   services,
   stationChecklist,
-  diagnosticRecords,
   fieldDoctorExams,
   doctorReviews,
   phlebotomyHandovers,
   correctionRequests,
-  auditLogs,
   stationTypeEnum,
 } from "@/db/schema";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
-import { getSession } from "@/lib/auth";
+import {
+  assertCampAccess,
+  assertEmployeeInCamp,
+  assertEmployeesInCamp,
+  clinicianDisplayName,
+  requireStationRead,
+  requireStationWrite,
+  requireUser,
+  AuthError,
+} from "@/lib/authz";
+import { writeAudit } from "@/lib/audit";
+import { generateNextUhid } from "@/lib/uhid";
+import {
+  COORDINATOR_ROLES,
+  OVERSIGHT_READ_ROLES,
+  RECEPTION_ROLES,
+  stationWriteRoles,
+  type Station,
+} from "@/lib/policy";
+import {
+  CLINICAL_RANGES,
+  ValidationError,
+  calculateBmi,
+  cleanText,
+  isUniqueViolation,
+  optionalNumber,
+  requireText,
+  toActionError,
+} from "@/lib/action-errors";
+
+type StationType = (typeof stationTypeEnum.enumValues)[number];
+
+function assertStation(station: string): Station {
+  if (!stationTypeEnum.enumValues.includes(station as StationType)) throw new ValidationError("Invalid station.");
+  return station as Station;
+}
 
 function formatDDMMYYYY_HHMMSS(dateInput: Date | string | null | undefined): string {
   if (!dateInput) return "-";
@@ -45,42 +78,74 @@ export async function receptionCheckIn(params: {
   specialContainerName?: string;
 }) {
   try {
-    const h = parseFloat(params.heightCm) / 100;
-    const w = parseFloat(params.weightKg);
-    const calculatedBmi = h > 0 && w > 0 ? (w / (h * h)).toFixed(1) : "22.0";
+    const actor = await requireUser(RECEPTION_ROLES);
+    await assertEmployeeInCamp(actor, params.employeeId, params.campId);
 
-    const seqResult: any = await db.execute(sql`SELECT generate_next_uhid() as uhid;`);
-    const nextUhid = seqResult.rows?.[0]?.uhid || seqResult[0]?.uhid;
-    if (!nextUhid) throw new Error("UHID generation failed.");
+    const heightCm = optionalNumber(params.heightCm, "Height (cm)", CLINICAL_RANGES.heightCm);
+    const weightKg = optionalNumber(params.weightKg, "Weight (kg)", CLINICAL_RANGES.weightKg);
+    // BMI is only stored when both inputs exist — never a default value.
+    const calculatedBmi = calculateBmi(heightCm, weightKg);
+
+    const specialName = cleanText(params.specialContainerName);
+    if (params.specialContainerRequired && !specialName) {
+      throw new ValidationError("Enter the special container / tube name.");
+    }
+
+    const current = (
+      await db
+        .select({
+          uhid: employees.uhid,
+          checkInStatus: employees.checkInStatus,
+          heightCm: employees.heightCm,
+          weightKg: employees.weightKg,
+          bmi: employees.bmi,
+          assignedServiceIds: employees.assignedServiceIds,
+        })
+        .from(employees)
+        .where(eq(employees.id, params.employeeId))
+        .limit(1)
+    )[0];
+
+    // A permanent UHID is issued once. Pre-registration placeholders ("PRE-…") are replaced;
+    // an already-issued UHID is never regenerated on a repeat check-in.
+    let uhid = current.uhid;
+    if (!uhid || uhid.startsWith("PRE-")) {
+      uhid = await generateNextUhid();
+    }
+
+    let customServiceIds: string[] | null = null;
+    if (params.customServiceIds && params.customServiceIds.length > 0) {
+      const valid = await db
+        .select({ id: services.id })
+        .from(services)
+        .where(inArray(services.id, params.customServiceIds));
+      customServiceIds = valid.map((v) => v.id);
+    }
 
     await db
       .update(employees)
       .set({
-        uhid: nextUhid,
+        uhid,
         checkInStatus: "CHECKED_IN",
         checkedInAt: new Date(),
-        heightCm: params.heightCm,
-        weightKg: params.weightKg,
+        heightCm,
+        weightKg,
         bmi: calculatedBmi,
-        assignedServiceIds: params.customServiceIds || null,
+        assignedServiceIds: customServiceIds,
         ...(params.specialContainerRequired !== undefined
           ? {
               specialContainerRequired: params.specialContainerRequired,
-              specialContainerName: params.specialContainerRequired
-                ? params.specialContainerName?.trim() || "Heavy Metal Detection Tube"
-                : null,
+              specialContainerName: params.specialContainerRequired ? specialName : null,
             }
           : {}),
       })
       .where(eq(employees.id, params.employeeId));
 
     let activeServiceIds: string[] = [];
-    if (params.customServiceIds && params.customServiceIds.length > 0) {
-      activeServiceIds = params.customServiceIds;
+    if (customServiceIds && customServiceIds.length > 0) {
+      activeServiceIds = customServiceIds;
     } else {
-      const campRecord = await db.query.camps.findFirst({
-        where: eq(camps.id, params.campId),
-      });
+      const campRecord = await db.query.camps.findFirst({ where: eq(camps.id, params.campId) });
       if (campRecord) {
         const pkg = await db.query.clientPackages.findFirst({
           where: eq(clientPackages.id, campRecord.packageId),
@@ -89,7 +154,7 @@ export async function receptionCheckIn(params: {
       }
     }
 
-    const stationsSet = new Set<(typeof stationTypeEnum.enumValues)[number]>();
+    const stationsSet = new Set<StationType>();
     if (activeServiceIds.length > 0) {
       const matchedServices = await db
         .select({ station: services.station })
@@ -98,7 +163,7 @@ export async function receptionCheckIn(params: {
       matchedServices.forEach((s) => stationsSet.add(s.station));
     }
 
-    // Fallback keyword mapping only if service IDs didn't match DB rows
+    // Legacy fallback keyword mapping only if service IDs didn't match DB rows
     if (stationsSet.size === 0 && activeServiceIds.length > 0) {
       if (activeServiceIds.some((c) => c.includes("vital"))) stationsSet.add("NURSING_STATION");
       if (activeServiceIds.some((c) => c.includes("cbc") || c.includes("sugar") || c.includes("blood") || c.includes("phleb"))) {
@@ -114,25 +179,44 @@ export async function receptionCheckIn(params: {
       }
     }
 
-    const checklistEntries = Array.from(stationsSet).map((station) => ({
-      id: `chk_${nanoid(10)}`,
-      employeeId: params.employeeId,
-      campId: params.campId,
-      station,
-      arrivalStatus: "PENDING" as const,
-      isLocked: false,
-    }));
+    // Avoid duplicate checklist rows (no unique constraint yet — added in Phase 2).
+    const existingStations = new Set(
+      (
+        await db
+          .select({ station: stationChecklist.station })
+          .from(stationChecklist)
+          .where(and(eq(stationChecklist.employeeId, params.employeeId), eq(stationChecklist.campId, params.campId)))
+      ).map((r) => r.station)
+    );
+
+    const checklistEntries = Array.from(stationsSet)
+      .filter((station) => !existingStations.has(station))
+      .map((station) => ({
+        id: `chk_${nanoid(10)}`,
+        employeeId: params.employeeId,
+        campId: params.campId,
+        station,
+        arrivalStatus: "PENDING" as const,
+        isLocked: false,
+      }));
 
     if (checklistEntries.length > 0) {
-      await db.insert(stationChecklist).values(checklistEntries).onConflictDoNothing();
+      await db.insert(stationChecklist).values(checklistEntries);
     }
+
+    await writeAudit(actor, {
+      action: current.checkInStatus === "CHECKED_IN" ? "RECEPTION_CHECKIN_UPDATED" : "RECEPTION_CHECKIN",
+      entityType: "EMPLOYEE",
+      entityId: params.employeeId,
+      previousState: current,
+      newState: { uhid, heightCm, weightKg, bmi: calculatedBmi, customServiceIds, stations: Array.from(stationsSet) },
+    });
 
     revalidatePath("/reception");
     revalidatePath("/admin");
-    return { success: true, uhid: nextUhid, bmi: calculatedBmi };
-  } catch (err: any) {
-    console.error("Reception Check-In Error:", err);
-    return { success: false, error: err.message || "Check-in failed." };
+    return { success: true, uhid, bmi: calculatedBmi };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err, "Check-in failed.") };
   }
 }
 
@@ -140,11 +224,9 @@ export async function receptionCheckIn(params: {
 // 2. UNIVERSAL STATION QUEUE + ARRIVAL TOGGLE + LOCK STATUS
 // =========================================================================
 
-export async function getStationEmployeesWithStatus(
-  campId: string,
-  station: (typeof stationTypeEnum.enumValues)[number]
-) {
+export async function getStationEmployeesWithStatus(campId: string, station: StationType) {
   try {
+    await requireStationRead(assertStation(station), campId);
     const rows = await db
       .select({
         id: employees.id,
@@ -202,7 +284,7 @@ export async function getStationEmployeesWithStatus(
       .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")))
       .orderBy(employees.fullName);
 
-    // Deduplicate by employee id
+    // Deduplicate by employee id (duplicate checklist rows exist in legacy data)
     const seen = new Set<string>();
     const uniqueRows = [];
     for (const r of rows) {
@@ -217,45 +299,24 @@ export async function getStationEmployeesWithStatus(
       }
     }
     return uniqueRows;
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("getStationEmployeesWithStatus error:", err);
     return [];
   }
 }
 
-export async function markEmployeeArrivedAtStation(params: {
-  employeeId: string;
-  campId: string;
-  station: (typeof stationTypeEnum.enumValues)[number];
-}) {
-  try {
-    await db
-      .update(stationChecklist)
-      .set({ arrivalStatus: "ARRIVED", arrivedAt: new Date() })
-      .where(
-        and(
-          eq(stationChecklist.employeeId, params.employeeId),
-          eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, params.station)
-        )
-      );
-
-    revalidatePath("/nurse");
-    revalidatePath("/phlebotomy");
-    revalidatePath("/doctor/field");
-    revalidatePath("/diagnostics");
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
-  }
-}
+// NOTE (Phase 1): unused `markEmployeeArrivedAtStation` removed; use toggleEmployeeArrivalAtStation.
 
 export async function toggleEmployeeArrivalAtStation(params: {
   employeeId: string;
   campId: string;
-  station: (typeof stationTypeEnum.enumValues)[number];
+  station: StationType;
 }) {
   try {
+    const station = assertStation(params.station);
+    const { user } = await requireStationWrite(station, params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
     const existing = await db
       .select({ id: stationChecklist.id, arrivalStatus: stationChecklist.arrivalStatus })
       .from(stationChecklist)
@@ -263,7 +324,7 @@ export async function toggleEmployeeArrivalAtStation(params: {
         and(
           eq(stationChecklist.employeeId, params.employeeId),
           eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, params.station)
+          eq(stationChecklist.station, station)
         )
       )
       .limit(1);
@@ -273,7 +334,7 @@ export async function toggleEmployeeArrivalAtStation(params: {
         id: `chk_${nanoid(10)}`,
         employeeId: params.employeeId,
         campId: params.campId,
-        station: params.station,
+        station,
         arrivalStatus: "ARRIVED",
         arrivedAt: new Date(),
         isLocked: false,
@@ -287,10 +348,7 @@ export async function toggleEmployeeArrivalAtStation(params: {
     const nextStatus = current === "ARRIVED" ? "PENDING" : "ARRIVED";
     await db
       .update(stationChecklist)
-      .set({
-        arrivalStatus: nextStatus,
-        arrivedAt: nextStatus === "ARRIVED" ? new Date() : null,
-      })
+      .set({ arrivalStatus: nextStatus, arrivedAt: nextStatus === "ARRIVED" ? new Date() : null })
       .where(eq(stationChecklist.id, existing[0].id));
 
     revalidatePath("/nurse");
@@ -298,8 +356,8 @@ export async function toggleEmployeeArrivalAtStation(params: {
     revalidatePath("/doctor/field");
     revalidatePath("/diagnostics");
     return { success: true, arrivalStatus: nextStatus };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
@@ -319,9 +377,13 @@ export async function submitNurseVitals(params: {
   visionNearRight: string;
   visionNearLeft: string;
   colorVision: string;
+  /** Ignored: the recorder is always the signed-in user. Kept for call compatibility. */
   nurseName?: string;
 }) {
   try {
+    const { user } = await requireStationWrite("NURSING_STATION", params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
     const existing = await db
       .select({ isLocked: stationChecklist.isLocked, arrivalStatus: stationChecklist.arrivalStatus })
       .from(stationChecklist)
@@ -343,36 +405,56 @@ export async function submitNurseVitals(params: {
     }
 
     if (existing[0]?.arrivalStatus !== "ARRIVED") {
-      return {
-        success: false,
-        error: "Please click 'Mark As Arrived' first before saving Nurse vitals.",
-      };
+      return { success: false, error: "Please click 'Mark As Arrived' first before saving Nurse vitals." };
     }
+
+    const values = {
+      nurseBpSystolic: optionalNumber(params.bpSystolic, "BP systolic", CLINICAL_RANGES.bpSystolic),
+      nurseBpDiastolic: optionalNumber(params.bpDiastolic, "BP diastolic", CLINICAL_RANGES.bpDiastolic),
+      nursePulseBpm: optionalNumber(params.pulseBpm, "Pulse", CLINICAL_RANGES.pulseBpm),
+      nurseSpo2: optionalNumber(params.spo2, "SpO2", CLINICAL_RANGES.spo2),
+      nurseVisionDistanceRight: cleanText(params.visionDistRight),
+      nurseVisionDistanceLeft: cleanText(params.visionDistLeft),
+      nurseVisionNearRight: cleanText(params.visionNearRight),
+      nurseVisionNearLeft: cleanText(params.visionNearLeft),
+      nurseColorVision: cleanText(params.colorVision),
+    };
+    if (
+      values.nurseBpSystolic &&
+      values.nurseBpDiastolic &&
+      Number(values.nurseBpDiastolic) >= Number(values.nurseBpSystolic)
+    ) {
+      throw new ValidationError("Diastolic BP must be lower than systolic BP.");
+    }
+
+    // Preserve the previous values (e.g. after an approved correction unlock) in the audit trail.
+    const previous = (
+      await db
+        .select({
+          nurseBpSystolic: employees.nurseBpSystolic,
+          nurseBpDiastolic: employees.nurseBpDiastolic,
+          nursePulseBpm: employees.nursePulseBpm,
+          nurseSpo2: employees.nurseSpo2,
+          nurseVisionDistanceRight: employees.nurseVisionDistanceRight,
+          nurseVisionDistanceLeft: employees.nurseVisionDistanceLeft,
+          nurseVisionNearRight: employees.nurseVisionNearRight,
+          nurseVisionNearLeft: employees.nurseVisionNearLeft,
+          nurseColorVision: employees.nurseColorVision,
+          nurseRecordedAt: employees.nurseRecordedAt,
+        })
+        .from(employees)
+        .where(eq(employees.id, params.employeeId))
+        .limit(1)
+    )[0];
 
     await db
       .update(employees)
-      .set({
-        nurseBpSystolic: params.bpSystolic.trim(),
-        nurseBpDiastolic: params.bpDiastolic.trim(),
-        nursePulseBpm: params.pulseBpm.trim(),
-        nurseSpo2: params.spo2.trim(),
-        nurseVisionDistanceRight: params.visionDistRight,
-        nurseVisionDistanceLeft: params.visionDistLeft,
-        nurseVisionNearRight: params.visionNearRight,
-        nurseVisionNearLeft: params.visionNearLeft,
-        nurseColorVision: params.colorVision,
-        nurseRecordedAt: new Date(),
-      })
+      .set({ ...values, nurseRecordedAt: new Date() })
       .where(eq(employees.id, params.employeeId));
 
     await db
       .update(stationChecklist)
-      .set({
-        arrivalStatus: "COMPLETED",
-        isLocked: true,
-        completedAt: new Date(),
-        completedBy: params.nurseName || "Nurse",
-      })
+      .set({ arrivalStatus: "COMPLETED", isLocked: true, completedAt: new Date(), completedBy: user.name })
       .where(
         and(
           eq(stationChecklist.employeeId, params.employeeId),
@@ -381,39 +463,57 @@ export async function submitNurseVitals(params: {
         )
       );
 
+    await writeAudit(user, {
+      action: previous?.nurseRecordedAt ? "NURSE_VITALS_CORRECTED" : "NURSE_VITALS_RECORDED",
+      entityType: "EMPLOYEE",
+      entityId: params.employeeId,
+      previousState: previous?.nurseRecordedAt ? previous : null,
+      newState: values,
+    });
+
     revalidatePath("/nurse");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 // =========================================================================
-// 4. PHLEBOTOMY: INSTANT DUPLICATE CHECK + MULTI-BATCH HANDOVER
+// 4. PHLEBOTOMY: DUPLICATE CHECK + MULTI-BATCH HANDOVER
 // =========================================================================
 
-export async function checkBarcodeAvailability(params: {
-  barcode: string;
-  employeeId: string;
-}) {
+export async function checkBarcodeAvailability(params: { barcode: string; employeeId: string }) {
   try {
-    const clean = params.barcode.trim().toUpperCase();
+    const user = await requireUser(stationWriteRoles("PHLEBOTOMY"));
+    const clean = String(params.barcode || "").trim().toUpperCase();
     if (!clean) return { available: true };
+
+    const target = (
+      await db.select({ campId: employees.campId }).from(employees).where(eq(employees.id, params.employeeId)).limit(1)
+    )[0];
+    if (!target?.campId) return { available: false, error: "Employee not found." };
+    await assertCampAccess(user, target.campId);
+
     const existing = await db
-      .select({ id: employees.id, fullName: employees.fullName, uhid: employees.uhid })
+      .select({ id: employees.id, fullName: employees.fullName, uhid: employees.uhid, campId: employees.campId })
       .from(employees)
       .where(eq(employees.labKitBarcode, clean))
       .limit(1);
 
     if (existing.length > 0 && existing[0].id !== params.employeeId) {
+      // Only reveal identity when the conflicting employee is in the same camp (no cross-client disclosure).
+      const sameCamp = existing[0].campId === target.campId;
       return {
         available: false,
-        error: `DUPLICATE BARCODE: "${clean}" is already assigned to ${existing[0].fullName} (${existing[0].uhid}).`,
+        error: sameCamp
+          ? `DUPLICATE BARCODE: "${clean}" is already assigned to ${existing[0].fullName} (${existing[0].uhid}).`
+          : `DUPLICATE BARCODE: "${clean}" is already in use. Use a new kit.`,
       };
     }
     return { available: true };
-  } catch {
-    return { available: true };
+  } catch (err: unknown) {
+    // Fail closed: if availability cannot be verified, do not report the barcode as free.
+    return { available: false, error: toActionError(err, "Could not verify barcode availability.") };
   }
 }
 
@@ -424,9 +524,13 @@ export async function submitPhlebotomyCollection(params: {
   bloodCollected: boolean;
   urineCollected: boolean;
   specialContainerCollected?: boolean;
+  /** Ignored: the collector is always the signed-in user. */
   phlebotomistName?: string;
 }) {
   try {
+    const { user } = await requireStationWrite("PHLEBOTOMY", params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
     const chkRows = await db
       .select({ arrivalStatus: stationChecklist.arrivalStatus })
       .from(stationChecklist)
@@ -440,13 +544,11 @@ export async function submitPhlebotomyCollection(params: {
       .limit(1);
 
     if (chkRows.length > 0 && chkRows[0].arrivalStatus === "PENDING") {
-      return {
-        success: false,
-        error: "Please click 'Mark As Arrived' first before saving sample collection.",
-      };
+      return { success: false, error: "Please click 'Mark As Arrived' first before saving sample collection." };
     }
 
-    const cleanBarcode = params.scannedBarcode.trim().toUpperCase();
+    const cleanBarcode = String(params.scannedBarcode || "").trim().toUpperCase();
+    if (!cleanBarcode) return { success: false, error: "Scan or enter the kit barcode." };
 
     const empRows = await db
       .select({
@@ -455,6 +557,9 @@ export async function submitPhlebotomyCollection(params: {
         labKitBarcode: employees.labKitBarcode,
         barcodeLocked: employees.barcodeLocked,
         specialContainerRequired: employees.specialContainerRequired,
+        bloodCollected: employees.bloodCollected,
+        urineCollected: employees.urineCollected,
+        specialContainerCollected: employees.specialContainerCollected,
       })
       .from(employees)
       .where(eq(employees.id, params.employeeId))
@@ -471,50 +576,61 @@ export async function submitPhlebotomyCollection(params: {
     }
 
     const existing = await db
-      .select({ id: employees.id, fullName: employees.fullName, uhid: employees.uhid })
+      .select({ id: employees.id, fullName: employees.fullName, uhid: employees.uhid, campId: employees.campId })
       .from(employees)
       .where(eq(employees.labKitBarcode, cleanBarcode))
       .limit(1);
 
     if (existing.length > 0 && existing[0].id !== params.employeeId) {
+      const sameCamp = existing[0].campId === params.campId;
       return {
         success: false,
         isDuplicate: true,
-        error: `DUPLICATE BARCODE BLOCKED: "${cleanBarcode}" was already assigned to ${existing[0].fullName} (${existing[0].uhid}).`,
+        error: sameCamp
+          ? `DUPLICATE BARCODE BLOCKED: "${cleanBarcode}" was already assigned to ${existing[0].fullName} (${existing[0].uhid}).`
+          : `DUPLICATE BARCODE BLOCKED: "${cleanBarcode}" is already in use. Use a new kit.`,
       };
     }
 
     const specialCollected = Boolean(params.specialContainerCollected);
     if (!params.bloodCollected && !params.urineCollected && !specialCollected) {
-      return {
-        success: false,
-        error: "Mark at least Blood, Urine, or Special Container as collected.",
-      };
+      return { success: false, error: "Mark at least Blood, Urine, or Special Container as collected." };
     }
 
-    await db
-      .update(employees)
-      .set({
-        labKitBarcode: cleanBarcode,
-        barcodeLocked: true,
-        bloodCollected: params.bloodCollected,
-        urineCollected: params.urineCollected,
-        specialContainerCollected: specialCollected,
-        samplesCollectedAt: new Date(),
-      })
-      .where(eq(employees.id, params.employeeId));
+    try {
+      await db
+        .update(employees)
+        .set({
+          labKitBarcode: cleanBarcode,
+          barcodeLocked: true,
+          bloodCollected: params.bloodCollected,
+          urineCollected: params.urineCollected,
+          specialContainerCollected: specialCollected,
+          samplesCollectedAt: new Date(),
+        })
+        .where(eq(employees.id, params.employeeId));
+    } catch (err) {
+      // The DB unique index catches concurrent double-assignment that slipped past the check above.
+      if (isUniqueViolation(err)) {
+        return {
+          success: false,
+          isDuplicate: true,
+          error: `DUPLICATE BARCODE BLOCKED: "${cleanBarcode}" was just assigned at another desk. Use a new kit.`,
+        };
+      }
+      throw err;
+    }
 
+    // TODO(Phase 5): completion should follow the package's required sample types, not blood+urine.
     const isAllRequiredDone =
-      params.bloodCollected &&
-      params.urineCollected &&
-      (!emp.specialContainerRequired || specialCollected);
+      params.bloodCollected && params.urineCollected && (!emp.specialContainerRequired || specialCollected);
 
     await db
       .update(stationChecklist)
       .set({
         arrivalStatus: isAllRequiredDone ? "COMPLETED" : "ARRIVED",
         completedAt: isAllRequiredDone ? new Date() : null,
-        completedBy: params.phlebotomistName || "Phlebotomist",
+        completedBy: user.name,
       })
       .where(
         and(
@@ -524,10 +640,28 @@ export async function submitPhlebotomyCollection(params: {
         )
       );
 
+    await writeAudit(user, {
+      action: "PHLEBOTOMY_COLLECTION_SAVED",
+      entityType: "EMPLOYEE",
+      entityId: params.employeeId,
+      previousState: {
+        labKitBarcode: emp.labKitBarcode,
+        bloodCollected: emp.bloodCollected,
+        urineCollected: emp.urineCollected,
+        specialContainerCollected: emp.specialContainerCollected,
+      },
+      newState: {
+        labKitBarcode: cleanBarcode,
+        bloodCollected: params.bloodCollected,
+        urineCollected: params.urineCollected,
+        specialContainerCollected: specialCollected,
+      },
+    });
+
     revalidatePath("/phlebotomy");
     return { success: true, fullySecured: isAllRequiredDone };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
@@ -537,7 +671,8 @@ export async function lookupAndVerifySampleByBarcode(params: {
   markUrineCollected?: boolean;
 }) {
   try {
-    const cleanBarcode = params.scannedBarcode.trim().toUpperCase();
+    const { user } = await requireStationWrite("PHLEBOTOMY", params.campId);
+    const cleanBarcode = String(params.scannedBarcode || "").trim().toUpperCase();
     const rows = await db
       .select({
         id: employees.id,
@@ -561,10 +696,7 @@ export async function lookupAndVerifySampleByBarcode(params: {
       .limit(1);
 
     if (rows.length === 0) {
-      return {
-        success: false,
-        error: `No employee found in this selected camp with barcode "${cleanBarcode}".`,
-      };
+      return { success: false, error: `No employee found in this selected camp with barcode "${cleanBarcode}".` };
     }
 
     const emp = rows[0];
@@ -575,14 +707,12 @@ export async function lookupAndVerifySampleByBarcode(params: {
         .set({ urineCollected: true, samplesCollectedAt: new Date() })
         .where(eq(employees.id, emp.id));
 
-      const isAllDone =
-        emp.bloodCollected &&
-        (!emp.specialContainerRequired || emp.specialContainerCollected);
+      const isAllDone = emp.bloodCollected && (!emp.specialContainerRequired || emp.specialContainerCollected);
 
       if (isAllDone) {
         await db
           .update(stationChecklist)
-          .set({ arrivalStatus: "COMPLETED", completedAt: new Date() })
+          .set({ arrivalStatus: "COMPLETED", completedAt: new Date(), completedBy: user.name })
           .where(
             and(
               eq(stationChecklist.employeeId, emp.id),
@@ -592,6 +722,14 @@ export async function lookupAndVerifySampleByBarcode(params: {
           );
       }
 
+      await writeAudit(user, {
+        action: "PHLEBOTOMY_URINE_COLLECTED",
+        entityType: "EMPLOYEE",
+        entityId: emp.id,
+        previousState: { urineCollected: false },
+        newState: { urineCollected: true, barcode: cleanBarcode },
+      });
+
       revalidatePath("/phlebotomy");
       return {
         success: true,
@@ -600,13 +738,9 @@ export async function lookupAndVerifySampleByBarcode(params: {
       };
     }
 
-    return {
-      success: true,
-      employee: { ...emp, agencyName: emp.agencyName || "Direct Payroll" },
-      urineUpdated: false,
-    };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: true, employee: { ...emp, agencyName: emp.agencyName || "Direct Payroll" }, urineUpdated: false };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
@@ -621,13 +755,22 @@ export async function submitPhlebotomyHandover(params: {
   notes?: string;
 }) {
   try {
-    if (params.verifiedEmployeeIds.length === 0) {
+    const { user } = await requireStationWrite("PHLEBOTOMY", params.campId);
+
+    const ids = Array.from(new Set(params.verifiedEmployeeIds || []));
+    if (ids.length === 0) {
       return { success: false, error: "Scan at least one sample barcode before confirming handover." };
     }
     if (!params.phleboAcknowledged || !params.riderAcknowledged) {
       return { success: false, error: "Both Phlebotomist and Rider must acknowledge the handover." };
     }
+    const phleboName = requireText(params.phleboName, "Phlebotomist name");
+    const riderName = requireText(params.riderName, "Rider name");
+    const handoverType = params.handoverType === "RIDER_TO_LAB" ? "RIDER_TO_LAB" : "CAMP_TO_RIDER";
 
+    await assertEmployeesInCamp(user, ids, params.campId);
+
+    // TODO(Phase 5): batch numbers via DB sequence/unique constraint; per-sample custody events.
     const prevBatches = await db
       .select({ batchNumber: phlebotomyHandovers.batchNumber })
       .from(phlebotomyHandovers)
@@ -643,54 +786,62 @@ export async function submitPhlebotomyHandover(params: {
       id: handoverId,
       campId: params.campId,
       batchNumber: nextBatchNumber,
-      phleboName: params.phleboName.trim(),
-      riderName: params.riderName.trim(),
+      phleboName,
+      riderName,
       phleboAcknowledged: params.phleboAcknowledged,
       riderAcknowledged: params.riderAcknowledged,
-      handoverType: params.handoverType || "CAMP_TO_RIDER",
-      totalVerifiedCount: params.verifiedEmployeeIds.length,
-      verifiedEmployeeIds: params.verifiedEmployeeIds,
-      notes: params.notes?.trim() || null,
+      handoverType,
+      totalVerifiedCount: ids.length,
+      verifiedEmployeeIds: ids,
+      notes: cleanText(params.notes),
       handedOverAt: now,
     });
 
-    for (const empId of params.verifiedEmployeeIds) {
-      await db
-        .update(employees)
-        .set({
-          handoverVerified: true,
-          handoverBatchNumber: nextBatchNumber,
-          handoverVerifiedAt: now,
-          handoverRiderName: params.riderName.trim(),
-          handoverPhleboName: params.phleboName.trim(),
-        })
-        .where(eq(employees.id, empId));
-    }
+    await db
+      .update(employees)
+      .set({
+        handoverVerified: true,
+        handoverBatchNumber: nextBatchNumber,
+        handoverVerifiedAt: now,
+        handoverRiderName: riderName,
+        handoverPhleboName: phleboName,
+      })
+      .where(and(eq(employees.campId, params.campId), inArray(employees.id, ids)));
+
+    await writeAudit(user, {
+      action: `PHLEBOTOMY_HANDOVER_${handoverType}`,
+      entityType: "PHLEBOTOMY_HANDOVER",
+      entityId: handoverId,
+      newState: { campId: params.campId, batchNumber: nextBatchNumber, phleboName, riderName, count: ids.length, employeeIds: ids },
+    });
 
     revalidatePath("/phlebotomy");
     return { success: true, handoverId, batchNumber: nextBatchNumber };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 // =========================================================================
-// 5. ON-FIELD DOCTOR (MANDATORY ARRIVED + ENT/ORAL/HEAD-NECK + VITALS REWRITE)
+// 5. ON-FIELD DOCTOR (MANDATORY ARRIVED + EXPLICIT FINDINGS + VITALS REWRITE)
 // =========================================================================
 
 export async function submitFieldDoctorExam(params: {
   employeeId: string;
   campId: string;
-  doctorName: string;
-  doctorId: string;
+  /** Ignored: the examining doctor is always the signed-in user. */
+  doctorName?: string;
+  /** Ignored: the examining doctor is always the signed-in user. */
+  doctorId?: string;
   doctorBpSystolic?: string;
   doctorBpDiastolic?: string;
   doctorPulseBpm?: string;
   doctorSpo2?: string;
   rewriteVitals: boolean;
-  entFinding?: string;
-  oralFinding?: string;
-  headNeckFinding?: string;
+  vitalsRewriteReason?: string;
+  entFinding: string;
+  oralFinding: string;
+  headNeckFinding: string;
   cvsFinding: string;
   rsFinding: string;
   abdomenFinding: string;
@@ -701,6 +852,9 @@ export async function submitFieldDoctorExam(params: {
   clinicalRemarks?: string;
 }) {
   try {
+    const { user } = await requireStationWrite("FIELD_DOCTOR_EXAM", params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
     const existingLock = await db
       .select({ isLocked: stationChecklist.isLocked, arrivalStatus: stationChecklist.arrivalStatus })
       .from(stationChecklist)
@@ -714,32 +868,70 @@ export async function submitFieldDoctorExam(params: {
       .limit(1);
 
     if (existingLock[0]?.isLocked) {
-      return {
-        success: false,
-        isLocked: true,
-        error: "Field Doctor entry is LOCKED. Request Camp Coordinator unlock to edit.",
-      };
+      return { success: false, isLocked: true, error: "Field Doctor entry is LOCKED. Request Camp Coordinator unlock to edit." };
+    }
+    if (existingLock[0]?.arrivalStatus !== "ARRIVED") {
+      return { success: false, error: "Please click 'Mark As Arrived' first before saving Field Doctor exam." };
     }
 
-    if (existingLock[0]?.arrivalStatus !== "ARRIVED") {
-      return {
-        success: false,
-        error: "Please click 'Mark As Arrived' first before saving Field Doctor exam.",
-      };
-    }
+    // Every finding must be explicitly entered — no default "Normal" values.
+    const findings = {
+      entFinding: requireText(params.entFinding, "ENT finding"),
+      oralFinding: requireText(params.oralFinding, "Oral finding"),
+      headNeckFinding: requireText(params.headNeckFinding, "Head & neck finding"),
+      cvsFinding: requireText(params.cvsFinding, "CVS finding"),
+      rsFinding: requireText(params.rsFinding, "Respiratory finding"),
+      abdomenFinding: requireText(params.abdomenFinding, "Abdomen finding"),
+      cnsFinding: requireText(params.cnsFinding, "CNS finding"),
+      musculoskeletal: requireText(params.musculoskeletal, "Musculoskeletal finding"),
+      skinInspection: requireText(params.skinInspection, "Skin inspection"),
+      herniaHydrocele: requireText(params.herniaHydrocele, "Hernia / hydrocele finding"),
+      clinicalRemarks: cleanText(params.clinicalRemarks),
+    };
+
+    const doctorName = clinicianDisplayName(user);
+
+    const previousEmployeeVitals = (
+      await db
+        .select({
+          nurseBpSystolic: employees.nurseBpSystolic,
+          nurseBpDiastolic: employees.nurseBpDiastolic,
+          nursePulseBpm: employees.nursePulseBpm,
+          nurseSpo2: employees.nurseSpo2,
+          doctorBpSystolic: employees.doctorBpSystolic,
+          doctorBpDiastolic: employees.doctorBpDiastolic,
+          doctorPulseBpm: employees.doctorPulseBpm,
+          doctorSpo2: employees.doctorSpo2,
+        })
+        .from(employees)
+        .where(eq(employees.id, params.employeeId))
+        .limit(1)
+    )[0];
 
     if (params.rewriteVitals) {
+      const vitals = {
+        doctorBpSystolic: optionalNumber(params.doctorBpSystolic, "BP systolic", CLINICAL_RANGES.bpSystolic),
+        doctorBpDiastolic: optionalNumber(params.doctorBpDiastolic, "BP diastolic", CLINICAL_RANGES.bpDiastolic),
+        doctorPulseBpm: optionalNumber(params.doctorPulseBpm, "Pulse", CLINICAL_RANGES.pulseBpm),
+        doctorSpo2: optionalNumber(params.doctorSpo2, "SpO2", CLINICAL_RANGES.spo2),
+      };
+      // Nurse originals are kept in their own columns; only the doctor columns change.
       await db
         .update(employees)
-        .set({
-          doctorBpSystolic: params.doctorBpSystolic?.trim() || null,
-          doctorBpDiastolic: params.doctorBpDiastolic?.trim() || null,
-          doctorPulseBpm: params.doctorPulseBpm?.trim() || null,
-          doctorSpo2: params.doctorSpo2?.trim() || null,
-          doctorVitalsRewritten: true,
-        })
+        .set({ ...vitals, doctorVitalsRewritten: true })
         .where(eq(employees.id, params.employeeId));
+      await writeAudit(user, {
+        action: "FIELD_DOCTOR_VITALS_REWRITE",
+        entityType: "EMPLOYEE",
+        entityId: params.employeeId,
+        previousState: previousEmployeeVitals,
+        newState: { ...vitals, reason: cleanText(params.vitalsRewriteReason) },
+      });
     }
+
+    const previousExam = (
+      await db.select().from(fieldDoctorExams).where(eq(fieldDoctorExams.employeeId, params.employeeId)).limit(1)
+    )[0];
 
     await db
       .insert(fieldDoctorExams)
@@ -747,46 +939,18 @@ export async function submitFieldDoctorExam(params: {
         id: `fde_${nanoid(10)}`,
         employeeId: params.employeeId,
         campId: params.campId,
-        doctorId: params.doctorId,
-        doctorName: params.doctorName.trim(),
-        entFinding: params.entFinding || "Normal",
-        oralFinding: params.oralFinding || "Normal, Good Oral Hygiene",
-        headNeckFinding: params.headNeckFinding || "Normal, No Lymphadenopathy",
-        cvsFinding: params.cvsFinding,
-        rsFinding: params.rsFinding,
-        abdomenFinding: params.abdomenFinding,
-        cnsFinding: params.cnsFinding,
-        musculoskeletal: params.musculoskeletal,
-        skinInspection: params.skinInspection,
-        herniaHydrocele: params.herniaHydrocele,
-        clinicalRemarks: params.clinicalRemarks || null,
+        doctorId: user.id,
+        doctorName,
+        ...findings,
       })
       .onConflictDoUpdate({
         target: fieldDoctorExams.employeeId,
-        set: {
-          doctorName: params.doctorName.trim(),
-          entFinding: params.entFinding || "Normal",
-          oralFinding: params.oralFinding || "Normal, Good Oral Hygiene",
-          headNeckFinding: params.headNeckFinding || "Normal, No Lymphadenopathy",
-          cvsFinding: params.cvsFinding,
-          rsFinding: params.rsFinding,
-          abdomenFinding: params.abdomenFinding,
-          cnsFinding: params.cnsFinding,
-          musculoskeletal: params.musculoskeletal,
-          skinInspection: params.skinInspection,
-          herniaHydrocele: params.herniaHydrocele,
-          clinicalRemarks: params.clinicalRemarks || null,
-        },
+        set: { doctorId: user.id, doctorName, ...findings, examinedAt: new Date() },
       });
 
     await db
       .update(stationChecklist)
-      .set({
-        arrivalStatus: "COMPLETED",
-        isLocked: true,
-        completedAt: new Date(),
-        completedBy: params.doctorName,
-      })
+      .set({ arrivalStatus: "COMPLETED", isLocked: true, completedAt: new Date(), completedBy: doctorName })
       .where(
         and(
           eq(stationChecklist.employeeId, params.employeeId),
@@ -795,147 +959,112 @@ export async function submitFieldDoctorExam(params: {
         )
       );
 
-    revalidatePath("/doctor/field");
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
-  }
-}
-
-// =========================================================================
-// 6. DIAGNOSTIC STATIONS
-// =========================================================================
-
-export async function submitDiagnosticStationMedia(params: {
-  employeeId: string;
-  campId: string;
-  station: (typeof stationTypeEnum.enumValues)[number];
-  serviceCode: string;
-  findingsSummary: string;
-  isAbnormal: boolean;
-  attachmentUrls: string[];
-  capturedAfterCamp: boolean;
-  enteredBy: string;
-  structuredData?: Record<string, any>;
-}) {
-  try {
-    await db.insert(diagnosticRecords).values({
-      id: `diag_${nanoid(10)}`,
-      employeeId: params.employeeId,
-      campId: params.campId,
-      station: params.station,
-      serviceCode: params.serviceCode,
-      findingsSummary: params.findingsSummary.trim(),
-      isAbnormal: params.isAbnormal,
-      attachmentUrls: params.attachmentUrls,
-      capturedAfterCamp: params.capturedAfterCamp,
-      enteredBy: params.enteredBy,
-      structuredData: params.structuredData || {},
+    await writeAudit(user, {
+      action: previousExam ? "FIELD_DOCTOR_EXAM_AMENDED" : "FIELD_DOCTOR_EXAM_RECORDED",
+      entityType: "EMPLOYEE",
+      entityId: params.employeeId,
+      previousState: previousExam || null,
+      newState: findings,
     });
 
-    await db
-      .update(stationChecklist)
-      .set({
-        arrivalStatus: "COMPLETED",
-        isLocked: true,
-        completedAt: new Date(),
-        completedBy: params.enteredBy,
-      })
-      .where(
-        and(
-          eq(stationChecklist.employeeId, params.employeeId),
-          eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, params.station)
-        )
-      );
-
-    revalidatePath("/diagnostics");
+    revalidatePath("/doctor/field");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
+// NOTE (Phase 1): unused `submitDiagnosticStationMedia` removed (it bypassed arrival/lock rules).
+// Diagnostic results are saved via saveDiagnosticResult in diagnostic-actions.ts.
+
 // =========================================================================
-// 7. OFFICE DOCTOR
+// 6. OFFICE DOCTOR — FINAL FITNESS DETERMINATION
 // =========================================================================
+
+const FITNESS_VALUES = ["FIT", "FIT_WITH_CONDITION", "UNFIT", "TEMPORARILY_UNFIT_FOLLOW_UP"] as const;
 
 export async function submitOfficeDoctorReview(params: {
   employeeId: string;
   campId: string;
-  officeDoctorName: string;
-  officeDoctorRegNo: string;
-  officeDoctorId: string;
+  /** Ignored: identity comes from the signed-in doctor's account. */
+  officeDoctorName?: string;
+  /** Ignored: registration number comes from the signed-in doctor's account. */
+  officeDoctorRegNo?: string;
+  /** Ignored: identity comes from the signed-in doctor's account. */
+  officeDoctorId?: string;
   vitalsRemark?: string;
   labRemark?: string;
   xrayRemark?: string;
   pftRemark?: string;
   audioRemark?: string;
   fieldDoctorExamRemark?: string;
-  fitnessStatus: "FIT" | "FIT_WITH_CONDITION" | "UNFIT" | "TEMPORARILY_UNFIT_FOLLOW_UP";
+  fitnessStatus: (typeof FITNESS_VALUES)[number];
   followUpDate?: string;
   adviceSummary?: string;
   doctorSignatureUrl?: string;
 }) {
   try {
-    if (params.fitnessStatus !== "FIT" && !params.adviceSummary?.trim()) {
+    const { user } = await requireStationWrite("OFFICE_DOCTOR_REVIEW", params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
+    if (!user.registrationNumber) {
+      throw new ValidationError(
+        "Your account has no medical registration number. An administrator must add it under Staff & Security before you can sign fitness certificates."
+      );
+    }
+    if (!FITNESS_VALUES.includes(params.fitnessStatus)) {
+      throw new ValidationError("Select a fitness determination.");
+    }
+    const advice = cleanText(params.adviceSummary);
+    if (params.fitnessStatus !== "FIT" && !advice) {
       return {
         success: false,
         error: "Remark / Reason is mandatory when selecting Fit with Condition, Follow Up, or Unfit.",
       };
     }
+    if (params.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && !params.followUpDate) {
+      throw new ValidationError("A follow-up date is required for Temporarily Unfit.");
+    }
+
+    const doctorName = clinicianDisplayName(user);
+    const doctorRegNo = user.registrationCouncil
+      ? `${user.registrationNumber} (${user.registrationCouncil})`
+      : user.registrationNumber;
+
+    const reviewValues = {
+      doctorId: user.id,
+      doctorName,
+      doctorRegNo,
+      vitalsRemark: cleanText(params.vitalsRemark),
+      labRemark: cleanText(params.labRemark),
+      xrayRemark: cleanText(params.xrayRemark),
+      pftRemark: cleanText(params.pftRemark),
+      audioRemark: cleanText(params.audioRemark),
+      fieldDoctorExamRemark: cleanText(params.fieldDoctorExamRemark),
+      fitnessStatus: params.fitnessStatus,
+      followUpDate: params.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" ? params.followUpDate || null : null,
+      clinicalNotes: advice,
+      recommendations: advice,
+      // TODO(Phase 3/4): signature image to object storage + versioned signed report.
+      doctorSignatureUrl: params.doctorSignatureUrl || null,
+      isSigned: true,
+      signedAt: new Date(),
+    };
+
+    // TODO(Phase 4): versioned reviews + amendment workflow. Until then the complete previous
+    // signed review is preserved in the audit log before it is replaced.
+    const previousReview = (
+      await db.select().from(doctorReviews).where(eq(doctorReviews.employeeId, params.employeeId)).limit(1)
+    )[0];
 
     await db
       .insert(doctorReviews)
-      .values({
-        id: `odr_${nanoid(10)}`,
-        employeeId: params.employeeId,
-        campId: params.campId,
-        doctorId: params.officeDoctorId,
-        doctorName: params.officeDoctorName.trim(),
-        doctorRegNo: params.officeDoctorRegNo.trim(),
-        vitalsRemark: params.vitalsRemark || null,
-        labRemark: params.labRemark || null,
-        xrayRemark: params.xrayRemark || null,
-        pftRemark: params.pftRemark || null,
-        audioRemark: params.audioRemark || null,
-        fieldDoctorExamRemark: params.fieldDoctorExamRemark || null,
-        fitnessStatus: params.fitnessStatus,
-        followUpDate: params.followUpDate || null,
-        clinicalNotes: params.adviceSummary || null,
-        recommendations: params.adviceSummary || null,
-        doctorSignatureUrl: params.doctorSignatureUrl || null,
-        isSigned: true,
-        signedAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: doctorReviews.employeeId,
-        set: {
-          doctorName: params.officeDoctorName.trim(),
-          doctorRegNo: params.officeDoctorRegNo.trim(),
-          vitalsRemark: params.vitalsRemark || null,
-          labRemark: params.labRemark || null,
-          xrayRemark: params.xrayRemark || null,
-          pftRemark: params.pftRemark || null,
-          audioRemark: params.audioRemark || null,
-          fieldDoctorExamRemark: params.fieldDoctorExamRemark || null,
-          fitnessStatus: params.fitnessStatus,
-          followUpDate: params.followUpDate || null,
-          clinicalNotes: params.adviceSummary || null,
-          recommendations: params.adviceSummary || null,
-          doctorSignatureUrl: params.doctorSignatureUrl || null,
-          isSigned: true,
-          signedAt: new Date(),
-        },
-      });
+      .values({ id: `odr_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, ...reviewValues })
+      .onConflictDoUpdate({ target: doctorReviews.employeeId, set: { ...reviewValues, campId: params.campId } });
 
     await db
       .update(stationChecklist)
-      .set({
-        arrivalStatus: "COMPLETED",
-        completedAt: new Date(),
-        completedBy: params.officeDoctorName,
-      })
+      .set({ arrivalStatus: "COMPLETED", completedAt: new Date(), completedBy: doctorName })
       .where(
         and(
           eq(stationChecklist.employeeId, params.employeeId),
@@ -944,46 +1073,70 @@ export async function submitOfficeDoctorReview(params: {
         )
       );
 
+    const { doctorSignatureUrl: _sig, ...auditNew } = reviewValues;
+    void _sig;
+    await writeAudit(user, {
+      action: previousReview ? "FITNESS_REVIEW_AMENDED" : "FITNESS_REVIEW_SIGNED",
+      entityType: "EMPLOYEE",
+      entityId: params.employeeId,
+      previousState: previousReview ? { ...previousReview, doctorSignatureUrl: previousReview.doctorSignatureUrl ? "[signature image]" : null } : null,
+      newState: { ...auditNew, hasSignature: Boolean(params.doctorSignatureUrl) },
+    });
+
     revalidatePath("/doctor/office");
     revalidatePath("/mrd");
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: true, doctorName, doctorRegNo };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 // =========================================================================
-// 8. CAMP COORDINATOR: CORRECTION REQUESTS & EDIT UNLOCK
+// 7. CAMP COORDINATOR: CORRECTION REQUESTS & EDIT UNLOCK
 // =========================================================================
 
 export async function requestCorrectionUnlock(params: {
   campId: string;
   employeeId: string;
-  station: (typeof stationTypeEnum.enumValues)[number];
+  station: StationType;
   reason: string;
 }) {
   try {
-    const session = await getSession();
+    const station = assertStation(params.station);
+    const { user } = await requireStationWrite(station, params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    const reason = requireText(params.reason, "Reason");
+
+    const id = `req_${nanoid(10)}`;
     await db.insert(correctionRequests).values({
-      id: `req_${nanoid(10)}`,
+      id,
       campId: params.campId,
       employeeId: params.employeeId,
-      station: params.station,
-      requestedBy: session?.name || "Desk Staff",
-      requestedByRole: session?.role || "STAFF",
-      reason: params.reason.trim(),
+      station,
+      requestedBy: user.name,
+      requestedByRole: user.role,
+      reason,
       status: "PENDING",
+    });
+
+    await writeAudit(user, {
+      action: "CORRECTION_UNLOCK_REQUESTED",
+      entityType: "CORRECTION_REQUEST",
+      entityId: id,
+      newState: { employeeId: params.employeeId, station, reason },
     });
 
     revalidatePath("/coordinator");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 export async function getCorrectionRequests(campId?: string) {
   try {
+    const user = await requireUser(OVERSIGHT_READ_ROLES);
+    if (campId) await assertCampAccess(user, campId);
     const query = db
       .select({
         id: correctionRequests.id,
@@ -1004,11 +1157,12 @@ export async function getCorrectionRequests(campId?: string) {
       })
       .from(correctionRequests)
       .innerJoin(employees, eq(correctionRequests.employeeId, employees.id))
-      .orderBy(desc(correctionRequests.createdAt));
+      .orderBy(desc(correctionRequests.createdAt))
+      .limit(500);
 
     if (campId) return await query.where(eq(correctionRequests.campId, campId));
     return await query;
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("getCorrectionRequests error:", err);
     return [];
   }
@@ -1020,19 +1174,13 @@ export async function resolveCorrectionRequest(params: {
   resolutionNote?: string;
 }) {
   try {
-    const session = await getSession();
-    if (!session || !["SUPER_ADMIN", "CAMP_COORDINATOR"].includes(session.role)) {
-      return { success: false, error: "Unauthorized: Only Camp Coordinator or Super Admin can approve unlocks." };
-    }
+    const user = await requireUser(COORDINATOR_ROLES);
+    if (params.action !== "APPROVE" && params.action !== "REJECT") throw new ValidationError("Invalid action.");
 
-    const reqRows = await db
-      .select()
-      .from(correctionRequests)
-      .where(eq(correctionRequests.id, params.requestId))
-      .limit(1);
-
-    if (reqRows.length === 0) return { success: false, error: "Request not found." };
-    const req = reqRows[0];
+    const req = (await db.select().from(correctionRequests).where(eq(correctionRequests.id, params.requestId)).limit(1))[0];
+    if (!req) return { success: false, error: "Request not found." };
+    await assertCampAccess(user, req.campId);
+    if (req.status !== "PENDING") return { success: false, error: `This request was already ${req.status.toLowerCase()}.` };
 
     if (params.action === "APPROVE") {
       await db
@@ -1055,19 +1203,18 @@ export async function resolveCorrectionRequest(params: {
       .update(correctionRequests)
       .set({
         status: params.action === "APPROVE" ? "APPROVED" : "REJECTED",
-        resolvedBy: session.name,
-        resolutionNote: params.resolutionNote?.trim() || null,
+        resolvedBy: user.name,
+        resolutionNote: cleanText(params.resolutionNote),
         resolvedAt: new Date(),
       })
       .where(eq(correctionRequests.id, params.requestId));
 
-    await db.insert(auditLogs).values({
-      userId: session.userId,
-      userRole: session.role,
+    await writeAudit(user, {
       action: `COORDINATOR_${params.action}_UNLOCK`,
       entityType: "STATION_CHECKLIST",
       entityId: `${req.employeeId}:${req.station}`,
-      newState: { reason: req.reason, resolutionNote: params.resolutionNote },
+      previousState: { status: req.status },
+      newState: { requestId: req.id, reason: req.reason, resolutionNote: cleanText(params.resolutionNote) },
     });
 
     revalidatePath("/coordinator");
@@ -1075,17 +1222,18 @@ export async function resolveCorrectionRequest(params: {
     revalidatePath("/phlebotomy");
     revalidatePath("/doctor/field");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 // =========================================================================
-// 9. PHLEBOTOMY & HANDOVER EXCEL EXPORT (CARRIED SAMPLES ONLY + DDMMYYYY, HHMMSS)
+// 8. PHLEBOTOMY & HANDOVER EXCEL EXPORT (DDMMYYYY, HHMMSS)
 // =========================================================================
 
 export async function getPhlebotomyExportRoster(campId: string, carriedOnly: boolean = false) {
   try {
+    await requireStationRead("PHLEBOTOMY", campId);
     const campRecord = await db
       .select({ campName: camps.name, clientName: clients.name })
       .from(camps)
@@ -1141,8 +1289,8 @@ export async function getPhlebotomyExportRoster(campId: string, carriedOnly: boo
         return {
           srNo: index + 1,
           employeeName: r.fullName,
-          age: r.age,
-          sex: r.gender,
+          age: r.age ?? "Not recorded",
+          sex: r.gender || "Not recorded",
           contactNo: r.phone || "N/A",
           agencyName: r.agencyName || "Direct Payroll",
           clientName,
@@ -1164,15 +1312,21 @@ export async function getPhlebotomyExportRoster(campId: string, carriedOnly: boo
         };
       }),
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Phlebo export error:", err);
     return null;
   }
 }
-// Last Updated: 21-11-2026 16:14 IST
+
+// =========================================================================
+// 9. COORDINATOR LOOKUP & DIRECT OVERRIDE
+// =========================================================================
+
 export async function lookupEmployeeForCoordinator(campId: string, query: string) {
   try {
-    const clean = query.trim().toUpperCase();
+    const user = await requireUser(COORDINATOR_ROLES);
+    await assertCampAccess(user, campId);
+    const clean = String(query || "").trim().toUpperCase();
     if (!clean) return null;
     const empRows = await db
       .select({
@@ -1184,12 +1338,7 @@ export async function lookupEmployeeForCoordinator(campId: string, query: string
         barcodeLocked: employees.barcodeLocked,
       })
       .from(employees)
-      .where(
-        and(
-          eq(employees.campId, campId),
-          sql`(${employees.uhid} = ${clean} OR ${employees.empCode} = ${clean})`
-        )
-      )
+      .where(and(eq(employees.campId, campId), sql`(${employees.uhid} = ${clean} OR ${employees.empCode} = ${clean})`))
       .limit(1);
 
     if (empRows.length === 0) return null;
@@ -1217,14 +1366,13 @@ export async function coordinatorDirectTestOverride(params: {
   campId: string;
   employeeId: string;
   serviceId?: string;
-  unlockStation?: (typeof stationTypeEnum.enumValues)[number];
+  unlockStation?: StationType;
 }) {
   try {
-    const session = await getSession();
-    if (!session || !["SUPER_ADMIN", "CAMP_COORDINATOR"].includes(session.role)) {
-      return { success: false, error: "Unauthorized: Only Super Admin or Camp Coordinator can perform direct overrides." };
-    }
+    const user = await requireUser(COORDINATOR_ROLES);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
 
+    let previousServiceIds: string[] | null = null;
     if (params.serviceId) {
       const [empRows, srvRows] = await Promise.all([
         db.select({ assignedServiceIds: employees.assignedServiceIds }).from(employees).where(eq(employees.id, params.employeeId)).limit(1),
@@ -1233,24 +1381,35 @@ export async function coordinatorDirectTestOverride(params: {
       const srv = srvRows[0];
       if (!srv) return { success: false, error: "Service not found." };
 
-      const existingIds = empRows[0]?.assignedServiceIds || [];
-      const nextIds = Array.from(new Set([...existingIds, srv.id]));
+      previousServiceIds = empRows[0]?.assignedServiceIds || [];
+      const nextIds = Array.from(new Set([...previousServiceIds, srv.id]));
       await db.update(employees).set({ assignedServiceIds: nextIds }).where(eq(employees.id, params.employeeId));
 
-      await db
-        .insert(stationChecklist)
-        .values({
+      const alreadyHasStation = await db
+        .select({ id: stationChecklist.id })
+        .from(stationChecklist)
+        .where(
+          and(
+            eq(stationChecklist.employeeId, params.employeeId),
+            eq(stationChecklist.campId, params.campId),
+            eq(stationChecklist.station, srv.station)
+          )
+        )
+        .limit(1);
+      if (alreadyHasStation.length === 0) {
+        await db.insert(stationChecklist).values({
           id: `chk_${nanoid(10)}`,
           employeeId: params.employeeId,
           campId: params.campId,
           station: srv.station,
           arrivalStatus: "PENDING",
           isLocked: false,
-        })
-        .onConflictDoNothing();
+        });
+      }
     }
 
     if (params.unlockStation) {
+      const station = assertStation(params.unlockStation);
       await db
         .update(stationChecklist)
         .set({ isLocked: false })
@@ -1258,20 +1417,19 @@ export async function coordinatorDirectTestOverride(params: {
           and(
             eq(stationChecklist.employeeId, params.employeeId),
             eq(stationChecklist.campId, params.campId),
-            eq(stationChecklist.station, params.unlockStation)
+            eq(stationChecklist.station, station)
           )
         );
-      if (params.unlockStation === "PHLEBOTOMY") {
+      if (station === "PHLEBOTOMY") {
         await db.update(employees).set({ barcodeLocked: false }).where(eq(employees.id, params.employeeId));
       }
     }
 
-    await db.insert(auditLogs).values({
-      userId: session.userId,
-      userRole: session.role,
+    await writeAudit(user, {
       action: "HIGH_MGMT_DIRECT_TEST_OVERRIDE",
       entityType: "EMPLOYEE",
       entityId: params.employeeId,
+      previousState: previousServiceIds ? { assignedServiceIds: previousServiceIds } : null,
       newState: params,
     });
 
@@ -1279,7 +1437,8 @@ export async function coordinatorDirectTestOverride(params: {
     revalidatePath("/diagnostics");
     revalidatePath("/lab");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    if (err instanceof AuthError) return { success: false, error: err.message };
+    return { success: false, error: toActionError(err) };
   }
 }

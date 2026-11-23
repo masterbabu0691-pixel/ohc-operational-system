@@ -62,16 +62,17 @@ export default function OfficeDoctorPortal() {
   const [editSpo2, setEditSpo2] = useState("");
 
   // Office Doctor Review State
-  const [officeDoctorName] = useState("Dr. S. Mukherjee, MBBS, AFIH");
-  const [officeDoctorRegNo] = useState("G-44210");
-  const [vitalsRemark, setVitalsRemark] = useState("Vitals within acceptable occupational limits.");
-  const [labRemark, setLabRemark] = useState("Normal blood count & routine biochemistry.");
-  const [xrayRemark, setXrayRemark] = useState("Chest X-Ray Normal PA View.");
-  const [pftRemark, setPftRemark] = useState("Spirometry FEV1/FVC ratio > 75%, normal loop.");
-  const [audioRemark, setAudioRemark] = useState("Bilateral normal hearing threshold.");
-  const [fitnessStatus, setFitnessStatus] = useState<FitnessOption>("FIT");
+  // Phase 1: the signing doctor's identity comes from their own account on the server
+  // (never a shared/hardcoded name). Remarks and the fitness outcome start EMPTY.
+  const [signer, setSigner] = useState<{ name: string; regNo: string } | null>(null);
+  const [vitalsRemark, setVitalsRemark] = useState("");
+  const [labRemark, setLabRemark] = useState("");
+  const [xrayRemark, setXrayRemark] = useState("");
+  const [pftRemark, setPftRemark] = useState("");
+  const [audioRemark, setAudioRemark] = useState("");
+  const [fitnessStatus, setFitnessStatus] = useState<FitnessOption | "">("");
   const [followUpDate, setFollowUpDate] = useState("");
-  const [adviceSummary, setAdviceSummary] = useState("Annual periodic surveillance recommended.");
+  const [adviceSummary, setAdviceSummary] = useState("");
 
   const [showReportModal, setShowReportModal] = useState(false);
 
@@ -110,14 +111,25 @@ export default function OfficeDoctorPortal() {
         const d = await getEmployeeFullDossier(selectedEmp.id, selectedCampId);
         setDossier(d);
         if (d?.employee) {
-          setPastHistory(d.employee.pastHistory || "Nil");
-          setCoMorbidities(d.employee.coMorbidities || "Nil");
+          setPastHistory(d.employee.pastHistory || "");
+          setCoMorbidities(d.employee.coMorbidities || "");
           setBloodGroup(d.employee.bloodGroup || "");
           setEditBpSys(d.employee.doctorBpSystolic || d.employee.nurseBpSystolic || "");
           setEditBpDia(d.employee.doctorBpDiastolic || d.employee.nurseBpDiastolic || "");
           setEditPulse(d.employee.doctorPulseBpm || d.employee.nursePulseBpm || "");
           setEditSpo2(d.employee.doctorSpo2 || d.employee.nurseSpo2 || "");
         }
+        // Load the existing review (if any) for THIS employee; never carry over another employee's remarks.
+        const r = d?.review;
+        setVitalsRemark(r?.vitalsRemark || "");
+        setLabRemark(r?.labRemark || "");
+        setXrayRemark(r?.xrayRemark || "");
+        setPftRemark(r?.pftRemark || "");
+        setAudioRemark(r?.audioRemark || "");
+        setFitnessStatus((r?.fitnessStatus as FitnessOption) || "");
+        setFollowUpDate(r?.followUpDate || "");
+        setAdviceSummary(r?.recommendations || "");
+        setSigner(r?.isSigned ? { name: r.doctorName, regNo: r.doctorRegNo } : null);
       }
     }
     loadDossier();
@@ -186,6 +198,10 @@ export default function OfficeDoctorPortal() {
     e.preventDefault();
     if (!selectedEmp) return;
 
+    if (!fitnessStatus) {
+      alert("Select a final fitness determination before signing.");
+      return;
+    }
     if (fitnessStatus !== "FIT" && !adviceSummary.trim()) {
       alert("Remark / Reason is mandatory when selecting Fit with Condition, Follow-Up, or Unfit.");
       return;
@@ -196,9 +212,6 @@ export default function OfficeDoctorPortal() {
     const res = await submitOfficeDoctorReview({
       employeeId: selectedEmp.id,
       campId: selectedCampId,
-      officeDoctorName,
-      officeDoctorRegNo,
-      officeDoctorId: "doc_office_01",
       vitalsRemark,
       labRemark,
       xrayRemark,
@@ -213,6 +226,7 @@ export default function OfficeDoctorPortal() {
     setIsSubmitting(false);
 
     if (res.success) {
+      if (res.doctorName) setSigner({ name: res.doctorName, regNo: res.doctorRegNo || "" });
       alert(`Certified as ${fitnessStatus} for ${selectedEmp.fullName}!`);
       setShowReportModal(true);
       loadList();
@@ -589,11 +603,11 @@ export default function OfficeDoctorPortal() {
                   </tr>
                   <tr>
                     <td className="border border-slate-800 p-1.5 font-semibold">Past History :</td>
-                    <td className="border border-slate-800 p-1.5" colSpan={4}>{pastHistory || "Nil"}</td>
+                    <td className="border border-slate-800 p-1.5" colSpan={4}>{pastHistory || "Not recorded"}</td>
                   </tr>
                   <tr>
                     <td className="border border-slate-800 p-1.5 font-semibold">Co-Morbidities :</td>
-                    <td className="border border-slate-800 p-1.5" colSpan={4}>{coMorbidities || "Nil"}</td>
+                    <td className="border border-slate-800 p-1.5" colSpan={4}>{coMorbidities || "Not recorded"}</td>
                   </tr>
                   <tr>
                     <td className="border border-slate-800 p-1.5 font-semibold">Eyes (R / L / Color) :</td>
@@ -660,7 +674,12 @@ export default function OfficeDoctorPortal() {
               <div className="border border-t-0 border-slate-800 p-2 flex justify-between items-center text-[11px]">
                 <div>
                   <strong>Conclusion / Remark:</strong>{" "}
-                  <span className="font-bold uppercase">{fitnessStatus.replace(/_/g, " ")}</span> — {adviceSummary}
+                  <span className="font-bold uppercase">{fitnessStatus ? fitnessStatus.replace(/_/g, " ") : "NOT DETERMINED"}</span>
+                  {adviceSummary ? ` — ${adviceSummary}` : ""}
+                  <div className="mt-1">
+                    <strong>Examining / Certifying Doctor:</strong>{" "}
+                    {signer ? `${signer.name} — Reg. No. ${signer.regNo}` : "Not yet signed"}
+                  </div>
                 </div>
                 {signatureData && <img src={signatureData} alt="Doctor Signature" className="h-10 object-contain" />}
               </div>

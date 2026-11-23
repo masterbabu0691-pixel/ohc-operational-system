@@ -26,11 +26,11 @@ export default function NurseStationPage() {
   const [bpDiastolic, setBpDiastolic] = useState("");
   const [pulseBpm, setPulseBpm] = useState("");
   const [spo2, setSpo2] = useState("");
-  const [visionDistRight, setVisionDistRight] = useState("6/6");
-  const [visionDistLeft, setVisionDistLeft] = useState("6/6");
-  const [visionNearRight, setVisionNearRight] = useState("N6");
-  const [visionNearLeft, setVisionNearLeft] = useState("N6");
-  const [colorVision, setColorVision] = useState("Normal");
+  const [visionDistRight, setVisionDistRight] = useState("");
+  const [visionDistLeft, setVisionDistLeft] = useState("");
+  const [visionNearRight, setVisionNearRight] = useState("");
+  const [visionNearLeft, setVisionNearLeft] = useState("");
+  const [colorVision, setColorVision] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
   const [showUnlockModal, setShowUnlockModal] = useState(false);
@@ -65,11 +65,11 @@ export default function NurseStationPage() {
     setBpDiastolic(emp.nurseBpDiastolic || "");
     setPulseBpm(emp.nursePulseBpm || "");
     setSpo2(emp.nurseSpo2 || "");
-    setVisionDistRight(emp.nurseVisionDistanceRight || "6/6");
-    setVisionDistLeft(emp.nurseVisionDistanceLeft || "6/6");
-    setVisionNearRight(emp.nurseVisionNearRight || "N6");
-    setVisionNearLeft(emp.nurseVisionNearLeft || "N6");
-    setColorVision(emp.nurseColorVision || "Normal");
+    setVisionDistRight(emp.nurseVisionDistanceRight || "");
+    setVisionDistLeft(emp.nurseVisionDistanceLeft || "");
+    setVisionNearRight(emp.nurseVisionNearRight || "");
+    setVisionNearLeft(emp.nurseVisionNearLeft || "");
+    setColorVision(emp.nurseColorVision || "");
   };
 
   const handleToggleArrived = async () => {
@@ -341,31 +341,40 @@ export default function NurseStationPage() {
                   </div>
                 </div>
 
-                {/* Vision Screening (Defaults Preserved) */}
+                {/* Vision Screening — Phase 1: no defaults; untested values are saved as "not recorded" */}
                 <div className="pt-3 border-t border-slate-100 space-y-3">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">Vision Screening</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div>
                       <label className="block font-medium mb-1">Dist. Right</label>
                       <select disabled={selectedEmp.isLocked} value={visionDistRight} onChange={(e) => setVisionDistRight(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-[#002642]">
+                        <option value="">Not tested</option>
                         <option value="6/6">6/6</option>
                         <option value="6/9">6/9</option>
                         <option value="6/12">6/12</option>
                         <option value="6/18">6/18</option>
+                        <option value="6/24">6/24</option>
+                        <option value="6/36">6/36</option>
+                        <option value="6/60">6/60</option>
                       </select>
                     </div>
                     <div>
                       <label className="block font-medium mb-1">Dist. Left</label>
                       <select disabled={selectedEmp.isLocked} value={visionDistLeft} onChange={(e) => setVisionDistLeft(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-[#002642]">
+                        <option value="">Not tested</option>
                         <option value="6/6">6/6</option>
                         <option value="6/9">6/9</option>
                         <option value="6/12">6/12</option>
                         <option value="6/18">6/18</option>
+                        <option value="6/24">6/24</option>
+                        <option value="6/36">6/36</option>
+                        <option value="6/60">6/60</option>
                       </select>
                     </div>
                     <div>
                       <label className="block font-medium mb-1">Color Vision</label>
                       <select disabled={selectedEmp.isLocked} value={colorVision} onChange={(e) => setColorVision(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-[#002642]">
+                        <option value="">Not tested</option>
                         <option value="Normal">Normal</option>
                         <option value="Red green deficiency">Red green deficiency</option>
                         <option value="Blue-yellow deficiency">Blue-yellow deficiency</option>

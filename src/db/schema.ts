@@ -12,6 +12,7 @@ import {
   uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 // 1. Roles & Status Enums
 export const roleEnum = pgEnum("role", [
@@ -27,6 +28,10 @@ export const roleEnum = pgEnum("role", [
   "LAB_TECHNICIAN",
   "DIAGNOSTIC_TECHNICIAN",
   "MRD_OFFICER",
+  // Phase 1 additions (additive enum values; existing values unchanged)
+  "ADMIN",
+  "CLIENT_COORDINATOR",
+  "AUDITOR",
 ]);
 
 export const fitnessStatusEnum = pgEnum("fitness_status", [
@@ -141,9 +146,10 @@ export const employees = pgTable(
     campId: text("camp_id").references(() => camps.id),
     empCode: text("emp_code").notNull(),
     fullName: text("full_name").notNull(),
-    gender: text("gender").notNull(),
+    // Nullable since Phase 1: missing demographics are stored as NULL, never invented.
+    gender: text("gender"),
     dob: date("dob"),
-    age: integer("age").notNull(),
+    age: integer("age"),
     department: text("department"),
     designation: text("designation"),
     hazardProfile: text("hazard_profile").default("ROUTINE"),
@@ -207,6 +213,10 @@ export const employees = pgTable(
     uhidIdx: index("uhid_idx").on(table.uhid),
     campCheckInIdx: index("camp_checkin_idx").on(table.campId, table.checkInStatus),
     labKitIdx: index("lab_kit_idx").on(table.labKitBarcode),
+    // Phase 1: DB-enforced barcode uniqueness (prevents concurrent double-assignment).
+    labKitUnique: uniqueIndex("employees_lab_kit_barcode_unique")
+      .on(table.labKitBarcode)
+      .where(sql`${table.labKitBarcode} IS NOT NULL`),
   })
 );
 
@@ -259,16 +269,17 @@ export const fieldDoctorExams = pgTable("field_doctor_exams", {
   campId: text("camp_id").references(() => camps.id).notNull(),
   doctorId: text("doctor_id").notNull(),
   doctorName: text("doctor_name").notNull(),
-  entFinding: text("ent_finding").default("Normal").notNull(),
-  oralFinding: text("oral_finding").default("Normal, Good Oral Hygiene").notNull(),
-  headNeckFinding: text("head_neck_finding").default("Normal, No Lymphadenopathy").notNull(),
-  cvsFinding: text("cvs_finding").default("S1 S2 Normal, No Murmurs").notNull(),
-  rsFinding: text("rs_finding").default("Bilateral Vesicular Breath Sounds Clear").notNull(),
-  abdomenFinding: text("abdomen_finding").default("Soft, No Organomegaly").notNull(),
-  cnsFinding: text("cns_finding").default("Reflexes Intact, Normal").notNull(),
-  musculoskeletal: text("musculoskeletal").default("Spine and joints range of motion normal").notNull(),
-  skinInspection: text("skin_inspection").default("Normal, No occupational dermatosis").notNull(),
-  herniaHydrocele: text("hernia_hydrocele").default("Absent").notNull(),
+  // Phase 1: no default "Normal" findings. Every finding must be entered explicitly by the doctor.
+  entFinding: text("ent_finding").notNull(),
+  oralFinding: text("oral_finding").notNull(),
+  headNeckFinding: text("head_neck_finding").notNull(),
+  cvsFinding: text("cvs_finding").notNull(),
+  rsFinding: text("rs_finding").notNull(),
+  abdomenFinding: text("abdomen_finding").notNull(),
+  cnsFinding: text("cns_finding").notNull(),
+  musculoskeletal: text("musculoskeletal").notNull(),
+  skinInspection: text("skin_inspection").notNull(),
+  herniaHydrocele: text("hernia_hydrocele").notNull(),
   clinicalRemarks: text("clinical_remarks"),
   examinedAt: timestamp("examined_at").defaultNow().notNull(),
 });
@@ -362,7 +373,30 @@ export const users = pgTable("users", {
   lockedUntil: timestamp("locked_until"),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  // Phase 1: incrementing this revokes every existing session for the user.
+  tokenVersion: integer("token_version").default(0).notNull(),
+  lastLoginAt: timestamp("last_login_at"),
+  // Phase 1: individual clinician identity used for sign-off (never shared / hardcoded).
+  qualification: text("qualification"),
+  registrationNumber: text("registration_number"),
+  registrationCouncil: text("registration_council"),
 });
+
+// 13A. Login attempt log (IP + email throttling)
+export const loginAttempts = pgTable(
+  "login_attempts",
+  {
+    id: serial("id").primaryKey(),
+    email: text("email").notNull(),
+    ipAddress: text("ip_address"),
+    success: boolean("success").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    emailIdx: index("login_attempts_email_idx").on(table.email, table.createdAt),
+    ipIdx: index("login_attempts_ip_idx").on(table.ipAddress, table.createdAt),
+  })
+);
 
 // 13B. Staff Onboarding Documentation (KYC / Certificates)
 export const staffDocuments = pgTable("staff_documents", {
@@ -411,7 +445,9 @@ export const systemSettings = pgTable("system_settings", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
-export const auditLogs = pgTable("audit_logs", {
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
   id: serial("id").primaryKey(),
   userId: text("user_id").notNull(),
   userRole: text("user_role").notNull(),
@@ -423,4 +459,9 @@ export const auditLogs = pgTable("audit_logs", {
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
   timestamp: timestamp("timestamp").defaultNow().notNull(),
-});
+  },
+  (table) => ({
+    tsIdx: index("audit_logs_timestamp_idx").on(table.timestamp),
+    entityIdx: index("audit_logs_entity_idx").on(table.entityType, table.entityId),
+  })
+);

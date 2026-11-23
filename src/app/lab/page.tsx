@@ -140,9 +140,8 @@ export default function LaboratoryQueuePage() {
 
   const [bloodGroup, setBloodGroup] = useState("");
   const [labValues, setLabValues] = useState<Record<string, string>>({});
-  const [findingsSummary, setFindingsSummary] = useState(
-    "All pathology parameters within normal reference limits."
-  );
+  // Phase 1: no pre-written "all normal" summary; the technician writes the actual findings.
+  const [findingsSummary, setFindingsSummary] = useState("");
   const [isAbnormal, setIsAbnormal] = useState(false);
 
   const [isOcrRunning, setIsOcrRunning] = useState(false);
@@ -218,7 +217,7 @@ export default function LaboratoryQueuePage() {
     const saved = emp.savedLabData || {};
     setBloodGroup(emp.bloodGroup || "");
     setLabValues({ ...saved });
-    setFindingsSummary(emp.savedFindings || "All pathology parameters within normal reference limits.");
+    setFindingsSummary(emp.savedFindings || "");
     setIsAbnormal(Boolean(emp.savedAbnormal));
     setIdentityMismatch(Boolean(emp.identityMismatch));
     setIdentityMismatchNote(emp.identityMismatchNote || "");

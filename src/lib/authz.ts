@@ -1,0 +1,188 @@
+// src/lib/authz.ts
+// Server-side authorization boundary. Every server action must call one of these
+// before reading or writing data. Client-side role checks are NOT security.
+import { cache } from "react";
+import { and, eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { camps, employees, users } from "@/db/schema";
+import { getSession } from "@/lib/auth";
+import {
+  canAccessClient,
+  hasRole,
+  isClientScoped,
+  stationReadRoles,
+  stationWriteRoles,
+  technicianStationAllowed,
+  type Role,
+  type Station,
+} from "@/lib/policy";
+
+export type AuthErrorCode = "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND";
+
+export class AuthError extends Error {
+  constructor(public code: AuthErrorCode, message: string) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
+export interface AuthUser {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  assignedClientId: string | null;
+  assignedStation: Station | null;
+  qualification: string | null;
+  registrationNumber: string | null;
+  registrationCouncil: string | null;
+}
+
+/**
+ * Resolves the current user from the session cookie AND the database.
+ * Role/active status always come from the DB (never trusted from the token),
+ * and a token_version mismatch revokes the session. Cached per request.
+ */
+export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
+  const session = await getSession();
+  if (!session) return null;
+
+  const rows = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      role: users.role,
+      assignedClientId: users.assignedClientId,
+      assignedStation: users.assignedStation,
+      isActive: users.isActive,
+      tokenVersion: users.tokenVersion,
+      qualification: users.qualification,
+      registrationNumber: users.registrationNumber,
+      registrationCouncil: users.registrationCouncil,
+    })
+    .from(users)
+    .where(eq(users.id, session.userId))
+    .limit(1);
+
+  const row = rows[0];
+  if (!row || !row.isActive || row.tokenVersion !== session.tv) return null;
+
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    assignedClientId: row.assignedClientId,
+    assignedStation: row.assignedStation,
+    qualification: row.qualification,
+    registrationNumber: row.registrationNumber,
+    registrationCouncil: row.registrationCouncil,
+  };
+});
+
+/** Requires an authenticated, active user, optionally restricted to roles. */
+export async function requireUser(allowed?: readonly Role[]): Promise<AuthUser> {
+  const user = await getCurrentUser();
+  if (!user) throw new AuthError("UNAUTHENTICATED", "Your session has expired. Please sign in again.");
+  if (allowed && !hasRole(user.role, allowed)) {
+    throw new AuthError("FORBIDDEN", "You are not authorized to perform this action.");
+  }
+  if (isClientScoped(user.role) && !user.assignedClientId) {
+    throw new AuthError("FORBIDDEN", "This client account is not linked to a client. Contact an administrator.");
+  }
+  return user;
+}
+
+/** For list queries: the client id a user is restricted to, or null for unrestricted staff. */
+export function clientScopeOf(user: AuthUser): string | null {
+  return isClientScoped(user.role) ? user.assignedClientId : null;
+}
+
+export function assertClientAccess(user: AuthUser, clientId: string | null | undefined) {
+  if (!canAccessClient(user, clientId)) {
+    throw new AuthError("FORBIDDEN", "You are not authorized to access this client's records.");
+  }
+}
+
+export interface CampRef {
+  id: string;
+  clientId: string;
+  status: string;
+}
+
+export async function assertCampAccess(user: AuthUser, campId: string | null | undefined): Promise<CampRef> {
+  if (!campId) throw new AuthError("NOT_FOUND", "Camp not found.");
+  const rows = await db
+    .select({ id: camps.id, clientId: camps.clientId, status: camps.status })
+    .from(camps)
+    .where(eq(camps.id, campId))
+    .limit(1);
+  const camp = rows[0];
+  if (!camp) throw new AuthError("NOT_FOUND", "Camp not found.");
+  assertClientAccess(user, camp.clientId);
+  return camp;
+}
+
+/** Ensures the employee exists, belongs to the camp, and the camp is accessible. */
+export async function assertEmployeeInCamp(user: AuthUser, employeeId: string, campId: string) {
+  const camp = await assertCampAccess(user, campId);
+  const rows = await db
+    .select({ id: employees.id, campId: employees.campId, clientId: employees.clientId })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .limit(1);
+  const emp = rows[0];
+  if (!emp || emp.campId !== camp.id) {
+    throw new AuthError("NOT_FOUND", "Employee not found in the selected camp.");
+  }
+  return { camp, employee: emp };
+}
+
+/** Ensures the employee exists and the user may access the employee's client. */
+export async function assertEmployeeAccess(user: AuthUser, employeeId: string) {
+  const rows = await db
+    .select({ id: employees.id, campId: employees.campId, clientId: employees.clientId })
+    .from(employees)
+    .where(eq(employees.id, employeeId))
+    .limit(1);
+  const emp = rows[0];
+  if (!emp) throw new AuthError("NOT_FOUND", "Employee not found.");
+  assertClientAccess(user, emp.clientId);
+  return emp;
+}
+
+/** Ensures every id belongs to the camp (used for bulk operations such as handovers). */
+export async function assertEmployeesInCamp(user: AuthUser, employeeIds: string[], campId: string) {
+  const camp = await assertCampAccess(user, campId);
+  const unique = Array.from(new Set(employeeIds));
+  if (unique.length === 0) return camp;
+  const rows = await db
+    .select({ id: employees.id })
+    .from(employees)
+    .where(and(eq(employees.campId, camp.id), inArray(employees.id, unique)));
+  if (rows.length !== unique.length) {
+    throw new AuthError("FORBIDDEN", "One or more selected employees do not belong to this camp.");
+  }
+  return camp;
+}
+
+export async function requireStationWrite(station: Station, campId: string) {
+  const user = await requireUser(stationWriteRoles(station));
+  if (!technicianStationAllowed(user, station)) {
+    throw new AuthError("FORBIDDEN", `Your account is assigned to ${user.assignedStation}, not ${station}.`);
+  }
+  const camp = await assertCampAccess(user, campId);
+  return { user, camp };
+}
+
+export async function requireStationRead(station: Station, campId: string) {
+  const user = await requireUser(stationReadRoles(station));
+  const camp = await assertCampAccess(user, campId);
+  return { user, camp };
+}
+
+/** Display name for clinician identity on records (from the account, never the request). */
+export function clinicianDisplayName(user: AuthUser): string {
+  return user.qualification ? `${user.name}, ${user.qualification}` : user.name;
+}

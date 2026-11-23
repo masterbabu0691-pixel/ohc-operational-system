@@ -41,8 +41,8 @@ export default function ReceptionPage() {
 
   // Check-In Form State (Pre-Registered)
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
-  const [heightCm, setHeightCm] = useState("170");
-  const [weightKg, setWeightKg] = useState("68");
+  const [heightCm, setHeightCm] = useState("");
+  const [weightKg, setWeightKg] = useState("");
   const [isHazardousWorker, setIsHazardousWorker] = useState(false);
   const [assignedServiceIds, setAssignedServiceIds] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -51,17 +51,17 @@ export default function ReceptionPage() {
   const [showWalkInModal, setShowWalkInModal] = useState(false);
   const [walkInName, setWalkInName] = useState("");
   const [walkInEmpCode, setWalkInEmpCode] = useState("");
-  const [walkInAge, setWalkInAge] = useState("30");
-  const [walkInGender, setWalkInGender] = useState("Male");
+  const [walkInAge, setWalkInAge] = useState("");
+  const [walkInGender, setWalkInGender] = useState("");
   const [walkInDept, setWalkInDept] = useState("");
   const [walkInDesig, setWalkInDesig] = useState("");
   const [walkInPhone, setWalkInPhone] = useState("");
   const [walkInAgencyId, setWalkInAgencyId] = useState("");
-  const [walkInHeight, setWalkInHeight] = useState("170");
-  const [walkInWeight, setWalkInWeight] = useState("68");
+  const [walkInHeight, setWalkInHeight] = useState("");
+  const [walkInWeight, setWalkInWeight] = useState("");
   const [walkInServices, setWalkInServices] = useState<string[]>([]);
   const [walkInSpecialTube, setWalkInSpecialTube] = useState(false);
-  const [walkInSpecialTubeName, setWalkInSpecialTubeName] = useState("Heavy Metal Detection Tube");
+  const [walkInSpecialTubeName, setWalkInSpecialTubeName] = useState("");
 
   // Optional Token Slip
   const [lastSlip, setLastSlip] = useState<any | null>(null);
@@ -96,13 +96,14 @@ export default function ReceptionPage() {
   const calcBmi = (hCm: string, wKg: string) => {
     const h = parseFloat(hCm) / 100;
     const w = parseFloat(wKg);
-    return h > 0 && w > 0 ? (w / (h * h)).toFixed(1) : "22.0";
+    // Phase 1: no default BMI — shown as "—" until both height and weight are entered.
+    return h > 0 && w > 0 ? (w / (h * h)).toFixed(1) : "—";
   };
 
   const handleOpenCheckIn = (emp: any) => {
     setSelectedEmp(emp);
-    setHeightCm(emp.heightCm || "170");
-    setWeightKg(emp.weightKg || "68");
+    setHeightCm(emp.heightCm || "");
+    setWeightKg(emp.weightKg || "");
     setIsHazardousWorker(emp.hazardProfile !== "ROUTINE");
     const initialServices =
       Array.isArray(emp.assignedServiceIds) && emp.assignedServiceIds.length > 0
@@ -163,17 +164,17 @@ export default function ReceptionPage() {
   const handleOpenWalkIn = () => {
     setWalkInName("");
     setWalkInEmpCode("");
-    setWalkInAge("30");
-    setWalkInGender("Male");
+    setWalkInAge("");
+    setWalkInGender("");
     setWalkInDept("");
     setWalkInDesig("");
     setWalkInPhone("");
     setWalkInAgencyId(campAgencies[0]?.id || "");
-    setWalkInHeight("170");
-    setWalkInWeight("68");
+    setWalkInHeight("");
+    setWalkInWeight("");
     setWalkInServices(packageServiceIds);
     setWalkInSpecialTube(false);
-    setWalkInSpecialTubeName("Heavy Metal Detection Tube");
+    setWalkInSpecialTubeName("");
     setShowWalkInModal(true);
   };
 
@@ -186,7 +187,7 @@ export default function ReceptionPage() {
       campId: selectedCampId,
       fullName: walkInName,
       empCode: walkInEmpCode,
-      age: parseInt(walkInAge, 10) || 30,
+      age: walkInAge.trim() || null,
       gender: walkInGender,
       department: walkInDept,
       designation: walkInDesig,
@@ -342,7 +343,7 @@ export default function ReceptionPage() {
                       <span className="truncate">{emp.agencyName || "Direct Payroll"}</span>
                     </div>
                     <div className="text-[11px] text-slate-400">
-                      {emp.age} Y / {emp.gender} • {emp.department || "General"}
+                      {emp.age ?? "—"} Y / {emp.gender || "—"} • {emp.department || "General"}
                     </div>
                   </div>
                 </div>
@@ -355,7 +356,7 @@ export default function ReceptionPage() {
                         <span>{emp.uhid}</span>
                       </div>
                       <div className="text-[10px] text-slate-400">
-                        BMI: {emp.bmi || "22.5"} ({emp.heightCm}cm / {emp.weightKg}kg)
+                        BMI: {emp.bmi || "Not recorded"} ({emp.heightCm}cm / {emp.weightKg}kg)
                       </div>
                     </div>
                   ) : (
@@ -588,6 +589,7 @@ export default function ReceptionPage() {
                   onChange={(e) => setWalkInGender(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
                 >
+                  <option value="">Not recorded</option>
                   <option value="Male">Male</option>
                   <option value="Female">Female</option>
                   <option value="Other">Other</option>

@@ -1,4 +1,3 @@
-// Last Updated: 20-11-2026 15:53 IST
 // src/actions/diagnostic-actions.ts
 "use server";
 
@@ -13,16 +12,39 @@ import {
   fieldDoctorExams,
   doctorReviews,
   services,
-  users,
-  auditLogs,
   labParameterAliases,
   stationTypeEnum,
 } from "@/db/schema";
-import { eq, and, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
-import { getSession } from "@/lib/auth";
+import {
+  assertCampAccess,
+  assertEmployeeAccess,
+  assertEmployeeInCamp,
+  getCurrentUser,
+  requireStationRead,
+  requireStationWrite,
+  requireUser,
+} from "@/lib/authz";
+import { writeAudit } from "@/lib/audit";
+import {
+  ADMIN_ROLES,
+  COORDINATOR_ROLES,
+  DOCTOR_ROLES,
+  MRD_READ_ROLES,
+  OVERSIGHT_READ_ROLES,
+  SIGNING_DOCTOR_ROLES,
+  type Station,
+} from "@/lib/policy";
+import { CLINICAL_RANGES, ValidationError, cleanText, optionalNumber, toActionError } from "@/lib/action-errors";
 
+function assertStation(station: string): Station {
+  if (!stationTypeEnum.enumValues.includes(station as Station)) throw new ValidationError("Invalid station.");
+  return station as Station;
+}
+
+// Fallback dictionary shown only when the DB alias table is empty (reference only; editable by admins).
 const DEFAULT_LAB_ALIASES = [
   { canonicalKey: "hb", displayLabel: "Hemoglobin (Hb)", unit: "g/dL", normalMin: "12", normalMax: "16", normalText: "", aliases: ["HAEMOGLOBIN (HB)", "HEMOGLOBIN", "HAEMOGLOBIN", "HB"] },
   { canonicalKey: "wbc", displayLabel: "WBC / TLC", unit: "10^3/uL", normalMin: "4.0", normalMax: "10.0", normalText: "", aliases: ["TOTAL LEUCOCYTE COUNT (TLC)", "TOTAL LEUCOCYTE COUNT", "WBC", "TLC", "WHITE BLOOD CELL"] },
@@ -39,11 +61,12 @@ const DEFAULT_LAB_ALIASES = [
 
 export async function getLabParameterAliases() {
   try {
+    await requireUser();
     const rows = await db.select().from(labParameterAliases).orderBy(labParameterAliases.displayLabel);
     if (rows.length === 0) return DEFAULT_LAB_ALIASES;
     return rows;
   } catch {
-    return DEFAULT_LAB_ALIASES;
+    return [];
   }
 }
 
@@ -57,68 +80,65 @@ export async function saveLabParameterAlias(params: {
   aliases: string[];
 }) {
   try {
-    const cleanKey = params.canonicalKey.trim();
-    const cleanAliases = Array.from(new Set(params.aliases.map((a) => a.trim().toUpperCase()).filter(Boolean)));
+    const actor = await requireUser(ADMIN_ROLES);
+    const cleanKey = String(params.canonicalKey || "").trim();
+    const displayLabel = String(params.displayLabel || "").trim();
+    if (!cleanKey || !displayLabel) throw new ValidationError("Parameter key and display label are required.");
+    const cleanAliases = Array.from(
+      new Set((params.aliases || []).map((a) => String(a).trim().toUpperCase()).filter(Boolean))
+    );
+    const previous = (
+      await db.select().from(labParameterAliases).where(eq(labParameterAliases.canonicalKey, cleanKey)).limit(1)
+    )[0];
+
+    const values = {
+      displayLabel,
+      unit: cleanText(params.unit),
+      normalMin: cleanText(params.normalMin),
+      normalMax: cleanText(params.normalMax),
+      normalText: cleanText(params.normalText),
+      aliases: cleanAliases,
+      updatedAt: new Date(),
+    };
+
     await db
       .insert(labParameterAliases)
-      .values({
-        id: `alias_${nanoid(8)}`,
-        canonicalKey: cleanKey,
-        displayLabel: params.displayLabel.trim(),
-        unit: params.unit?.trim() || null,
-        normalMin: params.normalMin?.trim() || null,
-        normalMax: params.normalMax?.trim() || null,
-        normalText: params.normalText?.trim() || null,
-        aliases: cleanAliases,
-        updatedAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: labParameterAliases.canonicalKey,
-        set: {
-          displayLabel: params.displayLabel.trim(),
-          unit: params.unit?.trim() || null,
-          normalMin: params.normalMin?.trim() || null,
-          normalMax: params.normalMax?.trim() || null,
-          normalText: params.normalText?.trim() || null,
-          aliases: cleanAliases,
-          updatedAt: new Date(),
-        },
-      });
+      .values({ id: `alias_${nanoid(8)}`, canonicalKey: cleanKey, ...values })
+      .onConflictDoUpdate({ target: labParameterAliases.canonicalKey, set: values });
+
+    await writeAudit(actor, {
+      action: previous ? "LAB_ALIAS_UPDATED" : "LAB_ALIAS_CREATED",
+      entityType: "LAB_PARAMETER_ALIAS",
+      entityId: cleanKey,
+      previousState: previous || null,
+      newState: values,
+    });
+
     revalidatePath("/admin/services");
     revalidatePath("/lab");
     revalidatePath("/doctor/office");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
+// UI hint only. Fails CLOSED (previously returned SUPER_ADMIN on any error).
+// Station restrictions are enforced server-side in requireStationWrite().
 export async function getDiagnosticTechnicianScope() {
   try {
-    const session = await getSession();
-    if (!session) return { role: "GUEST", assignedStation: null };
-    const rows = await db
-      .select({ role: users.role, assignedStation: users.assignedStation })
-      .from(users)
-      .where(eq(users.id, session.userId))
-      .limit(1);
-
-    return {
-      role: rows[0]?.role || session.role,
-      assignedStation: rows[0]?.assignedStation || null,
-    };
+    const user = await getCurrentUser();
+    if (!user) return { role: "GUEST", assignedStation: null };
+    return { role: user.role, assignedStation: user.assignedStation };
   } catch {
-    return { role: "SUPER_ADMIN", assignedStation: null };
+    return { role: "GUEST", assignedStation: null };
   }
 }
 
-// Last Updated: 21-11-2026 16:14 IST
-export async function getStationQueue(
-  campId: string,
-  station: (typeof stationTypeEnum.enumValues)[number]
-) {
+export async function getStationQueue(campId: string, station: (typeof stationTypeEnum.enumValues)[number]) {
   try {
-    const queue = await db
+    await requireStationRead(assertStation(station), campId);
+    return await db
       .select({
         employeeId: employees.id,
         uhid: employees.uhid,
@@ -144,9 +164,7 @@ export async function getStationQueue(
       .leftJoin(agencies, eq(employees.agencyId, agencies.id))
       .where(and(eq(stationChecklist.campId, campId), eq(stationChecklist.station, station)))
       .orderBy(stationChecklist.arrivalStatus, employees.uhid);
-
-    return queue;
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Error fetching station queue:", err);
     return [];
   }
@@ -158,15 +176,15 @@ export async function markDiagnosticArrived(
   station: (typeof stationTypeEnum.enumValues)[number]
 ) {
   try {
+    const stn = assertStation(station);
+    const { user } = await requireStationWrite(stn, campId);
+    await assertEmployeeInCamp(user, employeeId, campId);
+
     const existing = await db
       .select({ id: stationChecklist.id, arrivalStatus: stationChecklist.arrivalStatus })
       .from(stationChecklist)
       .where(
-        and(
-          eq(stationChecklist.employeeId, employeeId),
-          eq(stationChecklist.campId, campId),
-          eq(stationChecklist.station, station)
-        )
+        and(eq(stationChecklist.employeeId, employeeId), eq(stationChecklist.campId, campId), eq(stationChecklist.station, stn))
       )
       .limit(1);
 
@@ -175,7 +193,7 @@ export async function markDiagnosticArrived(
         id: `chk_${nanoid(10)}`,
         employeeId,
         campId,
-        station,
+        station: stn,
         arrivalStatus: "ARRIVED",
         arrivedAt: new Date(),
         isLocked: false,
@@ -186,27 +204,35 @@ export async function markDiagnosticArrived(
     }
 
     const current = existing[0].arrivalStatus;
+    // A completed station is not silently reopened by a toggle.
+    if (current === "COMPLETED") return { success: true, arrivalStatus: "COMPLETED" as const };
     const nextStatus = current === "ARRIVED" ? "PENDING" : "ARRIVED";
 
     await db
       .update(stationChecklist)
-      .set({
-        arrivalStatus: nextStatus,
-        arrivedAt: nextStatus === "ARRIVED" ? new Date() : null,
-      })
+      .set({ arrivalStatus: nextStatus, arrivedAt: nextStatus === "ARRIVED" ? new Date() : null })
       .where(eq(stationChecklist.id, existing[0].id));
 
     revalidatePath("/diagnostics");
     revalidatePath("/lab");
     return { success: true, arrivalStatus: nextStatus };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 export async function lookupEmployeeByBarcode(campId: string, barcodeOrUhid: string) {
   try {
-    const cleanQuery = barcodeOrUhid.trim().toUpperCase();
+    const user = await requireUser([
+      ...COORDINATOR_ROLES,
+      "DIAGNOSTIC_TECHNICIAN",
+      "LAB_TECHNICIAN",
+      "NURSE",
+      ...DOCTOR_ROLES,
+    ]);
+    await assertCampAccess(user, campId);
+    const cleanQuery = String(barcodeOrUhid || "").trim().toUpperCase();
+    if (!cleanQuery) return null;
     const emp = await db
       .select({
         id: employees.id,
@@ -243,7 +269,7 @@ export async function saveDiagnosticResult(params: {
   campId: string;
   station: (typeof stationTypeEnum.enumValues)[number];
   serviceCode: string;
-  structuredData?: Record<string, any>;
+  structuredData?: Record<string, unknown>;
   findingsSummary: string;
   isAbnormal?: boolean;
   identityMismatch?: boolean;
@@ -251,9 +277,14 @@ export async function saveDiagnosticResult(params: {
   attachmentUrls?: string[];
   capturedAfterCamp?: boolean;
   extractedViaOcr?: boolean;
+  /** Ignored: the author is always the signed-in user. */
   enteredBy?: string;
 }) {
   try {
+    const station = assertStation(params.station);
+    const { user } = await requireStationWrite(station, params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
     const lockCheck = await db
       .select({ isLocked: stationChecklist.isLocked, arrivalStatus: stationChecklist.arrivalStatus })
       .from(stationChecklist)
@@ -261,7 +292,7 @@ export async function saveDiagnosticResult(params: {
         and(
           eq(stationChecklist.employeeId, params.employeeId),
           eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, params.station)
+          eq(stationChecklist.station, station)
         )
       )
       .limit(1);
@@ -279,24 +310,27 @@ export async function saveDiagnosticResult(params: {
       .where(eq(services.code, params.serviceCode))
       .limit(1);
 
-    const serviceId = serviceRecord[0]?.id || `srv_${nanoid(8)}`;
+    // Phase 1: never invent a dangling service id; store NULL when the code is not catalogued.
+    const serviceId = serviceRecord[0]?.id || null;
+    const recordId = `diag_${nanoid(10)}`;
 
+    // New results are appended (a correction after unlock adds a new row; earlier rows are kept).
     await db.insert(diagnosticRecords).values({
-      id: `diag_${nanoid(10)}`,
+      id: recordId,
       employeeId: params.employeeId,
       campId: params.campId,
       serviceId,
       serviceCode: params.serviceCode,
-      station: params.station,
+      station,
       structuredData: params.structuredData || {},
-      findingsSummary: params.findingsSummary.trim(),
+      findingsSummary: String(params.findingsSummary || "").trim(),
       isAbnormal: params.isAbnormal || false,
       identityMismatch: params.identityMismatch || false,
-      identityMismatchNote: params.identityMismatchNote || null,
+      identityMismatchNote: cleanText(params.identityMismatchNote),
       attachmentUrls: params.attachmentUrls || [],
       capturedAfterCamp: params.capturedAfterCamp || false,
       extractedViaOcr: params.extractedViaOcr || false,
-      enteredBy: params.enteredBy || "Diagnostic Technician",
+      enteredBy: user.name,
     });
 
     await db
@@ -306,30 +340,45 @@ export async function saveDiagnosticResult(params: {
         arrivalStatus: "COMPLETED",
         isLocked: true,
         completedAt: new Date(),
-        completedBy: params.enteredBy || "Diagnostic Technician",
+        completedBy: user.name,
       })
       .where(
         and(
           eq(stationChecklist.employeeId, params.employeeId),
           eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, params.station)
+          eq(stationChecklist.station, station)
         )
       );
+
+    await writeAudit(user, {
+      action: "DIAGNOSTIC_RESULT_SAVED",
+      entityType: "DIAGNOSTIC_RECORD",
+      entityId: recordId,
+      newState: {
+        employeeId: params.employeeId,
+        campId: params.campId,
+        station,
+        serviceCode: params.serviceCode,
+        isAbnormal: params.isAbnormal || false,
+        identityMismatch: params.identityMismatch || false,
+        extractedViaOcr: params.extractedViaOcr || false,
+        attachments: (params.attachmentUrls || []).length,
+      },
+    });
 
     revalidatePath("/diagnostics");
     revalidatePath("/lab");
     revalidatePath("/admin");
     return { success: true };
-  } catch (error: any) {
-    console.error("Save diagnostic error:", error);
-    return { success: false, error: error.cause?.message || error.detail || error.message };
+  } catch (error: unknown) {
+    return { success: false, error: toActionError(error) };
   }
 }
 
 // Deduplicated Lab Queue with each employee's own saved lab values
-// Last Updated: 20-11-2026 15:53 IST
 export async function getLabQueue(campId: string) {
   try {
+    await requireStationRead("PATHOLOGY_LAB", campId);
     const [rows, labRecords, campRows, allServices] = await Promise.all([
       db
         .select({
@@ -385,7 +434,7 @@ export async function getLabQueue(campId: string) {
     }
 
     const serviceMap = new Map(allServices.map((s) => [s.id, s]));
-    const recordMap = new Map<string, any>();
+    const recordMap = new Map<string, (typeof labRecords)[number]>();
     for (const rec of labRecords) {
       if (!recordMap.has(rec.employeeId)) recordMap.set(rec.employeeId, rec);
     }
@@ -397,9 +446,7 @@ export async function getLabQueue(campId: string) {
         seen.add(r.employeeId);
         const savedRec = recordMap.get(r.employeeId);
         const empServiceIds =
-          Array.isArray(r.assignedServiceIds) && r.assignedServiceIds.length > 0
-            ? r.assignedServiceIds
-            : campServiceIds;
+          Array.isArray(r.assignedServiceIds) && r.assignedServiceIds.length > 0 ? r.assignedServiceIds : campServiceIds;
 
         const contractedLabServices = empServiceIds
           .map((id) => serviceMap.get(id))
@@ -439,11 +486,28 @@ export async function saveLabPathologyResult(params: {
   extractedViaOcr: boolean;
   attachmentUrls?: string[];
 }) {
-  if (params.bloodGroup?.trim()) {
-    await db
-      .update(employees)
-      .set({ bloodGroup: params.bloodGroup.trim() })
-      .where(eq(employees.id, params.employeeId));
+  try {
+    const { user } = await requireStationWrite("PATHOLOGY_LAB", params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
+    const bloodGroup = cleanText(params.bloodGroup);
+    if (bloodGroup) {
+      const prev = (
+        await db.select({ bloodGroup: employees.bloodGroup }).from(employees).where(eq(employees.id, params.employeeId)).limit(1)
+      )[0];
+      if (prev?.bloodGroup !== bloodGroup) {
+        await db.update(employees).set({ bloodGroup }).where(eq(employees.id, params.employeeId));
+        await writeAudit(user, {
+          action: "BLOOD_GROUP_RECORDED",
+          entityType: "EMPLOYEE",
+          entityId: params.employeeId,
+          previousState: { bloodGroup: prev?.bloodGroup ?? null },
+          newState: { bloodGroup },
+        });
+      }
+    }
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 
   return await saveDiagnosticResult({
@@ -458,13 +522,14 @@ export async function saveLabPathologyResult(params: {
     identityMismatchNote: params.identityMismatchNote,
     extractedViaOcr: params.extractedViaOcr,
     attachmentUrls: params.attachmentUrls || [],
-    enteredBy: "Lab Technician",
   });
 }
 
 export async function getLabMismatchAlerts(campId?: string) {
   try {
-    const q = db
+    const user = await requireUser([...OVERSIGHT_READ_ROLES, "LAB_TECHNICIAN", ...SIGNING_DOCTOR_ROLES]);
+    if (campId && campId !== "all") await assertCampAccess(user, campId);
+    return await db
       .select({
         id: diagnosticRecords.id,
         employeeId: diagnosticRecords.employeeId,
@@ -481,17 +546,18 @@ export async function getLabMismatchAlerts(campId?: string) {
           ? and(eq(diagnosticRecords.identityMismatch, true), eq(diagnosticRecords.campId, campId))
           : eq(diagnosticRecords.identityMismatch, true)
       )
-      .orderBy(desc(diagnosticRecords.createdAt));
-
-    return await q;
+      .orderBy(desc(diagnosticRecords.createdAt))
+      .limit(500);
   } catch {
     return [];
   }
 }
 
-// Last Updated: 20-11-2026 15:53 IST
 export async function getEmployeeFullDossier(employeeId: string, campId: string) {
   try {
+    const user = await requireUser([...MRD_READ_ROLES, "LAB_TECHNICIAN"]);
+    await assertEmployeeInCamp(user, employeeId, campId);
+
     const [empRows, fieldExamRows, diagRows, reviewRows, campRows, allServices] = await Promise.all([
       db
         .select({ employee: employees, agencyName: agencies.name })
@@ -521,9 +587,7 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
 
     const emp = empRows[0]?.employee || null;
     const effectiveIds =
-      emp?.assignedServiceIds && emp.assignedServiceIds.length > 0
-        ? emp.assignedServiceIds
-        : campServiceIds;
+      emp?.assignedServiceIds && emp.assignedServiceIds.length > 0 ? emp.assignedServiceIds : campServiceIds;
 
     const contractedServices = allServices.filter((s) => effectiveIds.includes(s.id));
 
@@ -535,7 +599,8 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
       review: reviewRows[0] || null,
       contractedServices,
     };
-  } catch {
+  } catch (err: unknown) {
+    console.error("getEmployeeFullDossier error:", err);
     return null;
   }
 }
@@ -549,35 +614,72 @@ export async function officeDoctorUpdateEmployeeData(params: {
   bpDiastolic?: string;
   pulseBpm?: string;
   spo2?: string;
+  reason?: string;
 }) {
   try {
-    const session = await getSession();
-    await db
-      .update(employees)
-      .set({
-        pastHistory: params.pastHistory ?? undefined,
-        coMorbidities: params.coMorbidities ?? undefined,
-        bloodGroup: params.bloodGroup ?? undefined,
-        doctorBpSystolic: params.bpSystolic ?? undefined,
-        doctorBpDiastolic: params.bpDiastolic ?? undefined,
-        doctorPulseBpm: params.pulseBpm ?? undefined,
-        doctorSpo2: params.spo2 ?? undefined,
-        doctorVitalsRewritten: true,
-      })
-      .where(eq(employees.id, params.employeeId));
+    const user = await requireUser(SIGNING_DOCTOR_ROLES);
+    await assertEmployeeAccess(user, params.employeeId);
 
-    await db.insert(auditLogs).values({
-      userId: session?.userId || "office_doctor",
-      userRole: session?.role || "OFFICE_DOCTOR",
+    const previous = (
+      await db
+        .select({
+          pastHistory: employees.pastHistory,
+          coMorbidities: employees.coMorbidities,
+          bloodGroup: employees.bloodGroup,
+          nurseBpSystolic: employees.nurseBpSystolic,
+          nurseBpDiastolic: employees.nurseBpDiastolic,
+          nursePulseBpm: employees.nursePulseBpm,
+          nurseSpo2: employees.nurseSpo2,
+          doctorBpSystolic: employees.doctorBpSystolic,
+          doctorBpDiastolic: employees.doctorBpDiastolic,
+          doctorPulseBpm: employees.doctorPulseBpm,
+          doctorSpo2: employees.doctorSpo2,
+        })
+        .from(employees)
+        .where(eq(employees.id, params.employeeId))
+        .limit(1)
+    )[0];
+
+    const vitals = {
+      doctorBpSystolic: optionalNumber(params.bpSystolic, "BP systolic", CLINICAL_RANGES.bpSystolic),
+      doctorBpDiastolic: optionalNumber(params.bpDiastolic, "BP diastolic", CLINICAL_RANGES.bpDiastolic),
+      doctorPulseBpm: optionalNumber(params.pulseBpm, "Pulse", CLINICAL_RANGES.pulseBpm),
+      doctorSpo2: optionalNumber(params.spo2, "SpO2", CLINICAL_RANGES.spo2),
+    };
+    // Only record a doctor override when the values differ from what is currently effective;
+    // nurse originals stay untouched in their own columns.
+    const effective = {
+      doctorBpSystolic: previous?.doctorBpSystolic ?? previous?.nurseBpSystolic ?? null,
+      doctorBpDiastolic: previous?.doctorBpDiastolic ?? previous?.nurseBpDiastolic ?? null,
+      doctorPulseBpm: previous?.doctorPulseBpm ?? previous?.nursePulseBpm ?? null,
+      doctorSpo2: previous?.doctorSpo2 ?? previous?.nurseSpo2 ?? null,
+    };
+    const vitalsChanged = (Object.keys(vitals) as (keyof typeof vitals)[]).some(
+      (k) => (vitals[k] ?? null) !== (effective[k] ?? null)
+    );
+
+    const update = {
+      ...(params.pastHistory !== undefined ? { pastHistory: cleanText(params.pastHistory) } : {}),
+      ...(params.coMorbidities !== undefined ? { coMorbidities: cleanText(params.coMorbidities) } : {}),
+      ...(params.bloodGroup !== undefined ? { bloodGroup: cleanText(params.bloodGroup) } : {}),
+      ...(vitalsChanged ? { ...vitals, doctorVitalsRewritten: true } : {}),
+    };
+
+    if (Object.keys(update).length > 0) {
+      await db.update(employees).set(update).where(eq(employees.id, params.employeeId));
+    }
+
+    await writeAudit(user, {
       action: "OFFICE_DOCTOR_CLINICAL_EDIT",
       entityType: "EMPLOYEE",
       entityId: params.employeeId,
-      newState: params,
+      previousState: previous || null,
+      newState: { ...update, vitalsChanged, reason: cleanText(params.reason) },
     });
 
     revalidatePath("/doctor/office");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }

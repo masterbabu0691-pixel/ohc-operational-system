@@ -28,16 +28,16 @@ export default function DoctorPage() {
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
   const [clinicalRecords, setClinicalRecords] = useState<any[]>([]);
 
-  const [doctorName, setDoctorName] = useState("Dr. S. Mukherjee, MBBS, AFIH");
-  const [doctorRegNo, setDoctorRegNo] = useState("G-44210");
-  const [fitnessStatus, setFitnessStatus] = useState<"FIT" | "UNFIT" | "TEMPORARILY_UNFIT_FOLLOW_UP">("FIT");
+  // Phase 1: doctor identity comes from the signed-in account (server-side); no pre-filled
+  // fitness outcome or "normal" findings — every value must be entered for each employee.
+  const [fitnessStatus, setFitnessStatus] = useState<"FIT" | "UNFIT" | "TEMPORARILY_UNFIT_FOLLOW_UP" | "">("");
   const [followUpDate, setFollowUpDate] = useState("");
-  const [clinicalNotes, setClinicalNotes] = useState("Fit for standard occupational duty in plant environment.");
-  const [recommendations, setRecommendations] = useState("Annual periodic medical review recommended.");
-  const [cvs, setCvs] = useState("S1 S2 Normal, No murmurs");
-  const [rs, setRs] = useState("Bilateral vesicular breath sounds clear");
-  const [abdomen, setAbdomen] = useState("Soft, No organomegaly");
-  const [cns, setCns] = useState("Reflexes normal, No neurological deficit");
+  const [clinicalNotes, setClinicalNotes] = useState("");
+  const [recommendations, setRecommendations] = useState("");
+  const [cvs, setCvs] = useState("");
+  const [rs, setRs] = useState("");
+  const [abdomen, setAbdomen] = useState("");
+  const [cns, setCns] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [successBanner, setSuccessBanner] = useState("");
 
@@ -134,16 +134,35 @@ export default function DoctorPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   });
 
+  // Reset the form whenever a different employee is selected (no carry-over between employees).
+  const selectedKey = selectedEmp ? selectedEmp.employeeId || selectedEmp.id : null;
+  useEffect(() => {
+    setFitnessStatus("");
+    setFollowUpDate("");
+    setClinicalNotes("");
+    setRecommendations("");
+    setCvs("");
+    setRs("");
+    setAbdomen("");
+    setCns("");
+  }, [selectedKey]);
+
   const handleSaveReview = async () => {
     if (!selectedEmp) return;
+    if (!fitnessStatus) {
+      alert("Select a fitness determination before signing.");
+      return;
+    }
+    if (![cvs, rs, abdomen, cns].every((v) => v.trim())) {
+      alert("Record all systemic examination findings (CVS, RS, Abdomen, CNS) before signing.");
+      return;
+    }
     setIsSaving(true);
     setSuccessBanner("");
 
     const res = await saveDoctorReview({
       employeeId: selectedEmp.employeeId || selectedEmp.id,
       campId: selectedCampId,
-      doctorName,
-      doctorRegNo,
       fitnessStatus,
       followUpDate: fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" ? followUpDate : undefined,
       clinicalNotes,

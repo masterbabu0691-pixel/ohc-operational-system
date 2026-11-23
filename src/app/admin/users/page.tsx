@@ -34,6 +34,12 @@ export default function AdminUsersPage() {
   const [role, setRole] = useState<any>("NURSE");
   const [assignedClientId, setAssignedClientId] = useState("");
   const [assignedStation, setAssignedStation] = useState("SPIROMETRY_PFT");
+  const [isActive, setIsActive] = useState(true);
+  const [qualification, setQualification] = useState("");
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [registrationCouncil, setRegistrationCouncil] = useState("");
+  const isDoctorRole = ["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"].includes(role);
+  const isClientRole = role === "CLIENT_HR" || role === "CLIENT_COORDINATOR";
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -81,26 +87,54 @@ export default function AdminUsersPage() {
       return;
     }
 
+    if (isClientRole && !assignedClientId) {
+      alert("Select the client this account is restricted to.");
+      return;
+    }
+
     setIsSaving(true);
     const res = await createOrUpdateUser({
       name,
       email,
       password: password || undefined,
       role,
-      assignedClientId: role === "CLIENT_HR" ? assignedClientId : undefined,
+      assignedClientId: isClientRole ? assignedClientId : undefined,
       assignedStation: role === "DIAGNOSTIC_TECHNICIAN" ? (assignedStation as any) : null,
+      isActive,
+      qualification: isDoctorRole ? qualification : undefined,
+      registrationNumber: isDoctorRole ? registrationNumber : undefined,
+      registrationCouncil: isDoctorRole ? registrationCouncil : undefined,
     });
     setIsSaving(false);
 
     if (res.success) {
-      setMessage(`User "${name}" saved with role ${role}!`);
+      setMessage(`User "${name}" saved with role ${role}.`);
       setName("");
       setEmail("");
       setPassword("");
+      setQualification("");
+      setRegistrationNumber("");
+      setRegistrationCouncil("");
+      setIsActive(true);
       loadData();
     } else {
       alert("Error: " + res.error);
     }
+  };
+
+  // Load an existing account into the form for editing.
+  const handleEditUser = (u: any) => {
+    setName(u.name || "");
+    setEmail(u.email || "");
+    setPassword("");
+    setRole(u.role);
+    setAssignedClientId(u.assignedClientId || "");
+    if (u.assignedStation) setAssignedStation(u.assignedStation);
+    setIsActive(Boolean(u.isActive));
+    setQualification(u.qualification || "");
+    setRegistrationNumber(u.registrationNumber || "");
+    setRegistrationCouncil(u.registrationCouncil || "");
+    setMessage("");
   };
 
   const handleUnlockUser = async (targetEmail: string) => {
@@ -202,7 +236,7 @@ export default function AdminUsersPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Password (min 6 chars; leave blank to keep existing)
+                Password (min 10 characters; leave blank to keep existing)
               </label>
               <input type="password" placeholder="Unique strong password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" />
             </div>
@@ -221,9 +255,29 @@ export default function AdminUsersPage() {
                 <option value="CAMP_COORDINATOR">Camp Coordinator / Manager</option>
                 <option value="MRD_OFFICER">MRD Archival Officer</option>
                 <option value="CLIENT_HR">Client HR (Restricted)</option>
+                <option value="CLIENT_COORDINATOR">Client Coordinator (Restricted)</option>
+                <option value="AUDITOR">Auditor (Read-only oversight)</option>
+                <option value="ADMIN">Admin</option>
                 <option value="SUPER_ADMIN">Super Admin</option>
               </select>
             </div>
+
+            {isDoctorRole && (
+              <div className="space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3">
+                <p className="text-[11px] text-teal-900">
+                  Required for signing fitness certificates. Records are signed with this doctor&apos;s own name and
+                  registration number.
+                </p>
+                <input type="text" placeholder="Qualification (e.g. MBBS, AFIH)" value={qualification} onChange={(e) => setQualification(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" />
+                <input type="text" placeholder="Medical registration number" value={registrationNumber} onChange={(e) => setRegistrationNumber(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" />
+                <input type="text" placeholder="Registration council (e.g. Gujarat Medical Council)" value={registrationCouncil} onChange={(e) => setRegistrationCouncil(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" />
+              </div>
+            )}
+
+            <label className="flex items-center space-x-2 text-xs text-slate-700">
+              <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
+              <span>Account active (unchecking signs the user out and blocks login)</span>
+            </label>
 
             {role === "DIAGNOSTIC_TECHNICIAN" && (
               <div>
@@ -237,7 +291,7 @@ export default function AdminUsersPage() {
               </div>
             )}
 
-            {role === "CLIENT_HR" && (
+            {isClientRole && (
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Restricted To Client</label>
                 <select value={assignedClientId} onChange={(e) => setAssignedClientId(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white">
@@ -283,6 +337,17 @@ export default function AdminUsersPage() {
                           {u.assignedStation && (
                             <div className="text-[10px] text-slate-500">{u.assignedStation}</div>
                           )}
+                          {u.clientName && <div className="text-[10px] text-slate-500">Client: {u.clientName}</div>}
+                          {u.registrationNumber && (
+                            <div className="text-[10px] text-slate-500">Reg. No. {u.registrationNumber}</div>
+                          )}
+                          {["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"].includes(u.role) && !u.registrationNumber && (
+                            <div className="text-[10px] font-bold text-amber-700">No registration number: cannot sign</div>
+                          )}
+                          {!u.isActive && <div className="text-[10px] font-bold text-rose-700">DEACTIVATED</div>}
+                          {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
+                            <div className="text-[10px] font-bold text-rose-700">LOCKED</div>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center space-x-2">
@@ -295,7 +360,14 @@ export default function AdminUsersPage() {
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {u.role !== "SUPER_ADMIN" ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleEditUser(u)}
+                              className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 rounded-lg border"
+                            >
+                              Edit
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleUnlockUser(u.email)}
@@ -304,9 +376,7 @@ export default function AdminUsersPage() {
                               <Unlock className="w-3 h-3 text-emerald-600" />
                               <span>Unlock</span>
                             </button>
-                          ) : (
-                            <span className="text-[10px] font-bold text-slate-400 uppercase font-mono">Immune</span>
-                          )}
+                          </div>
                         </td>
                       </tr>
                     );

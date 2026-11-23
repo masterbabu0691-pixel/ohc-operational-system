@@ -6,6 +6,10 @@ import { clients, agencies, clientPackages, services } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
+import { requireUser } from "@/lib/authz";
+import { writeAudit } from "@/lib/audit";
+import { ADMIN_ROLES, COORDINATOR_ROLES } from "@/lib/policy";
+import { ValidationError, toActionError } from "@/lib/action-errors";
 
 export interface AdditionalContact {
   name: string;
@@ -17,12 +21,14 @@ export interface AdditionalContact {
 
 // 1. Fetch all available clinical services
 export async function getMasterServices() {
+  await requireUser();
   return await db.select().from(services).where(eq(services.isActive, true));
 }
 
 // 2. Fetch all clients with their agencies, contacts, and active package
 export async function getAllClientsWithDetails() {
   try {
+    await requireUser(COORDINATOR_ROLES);
     const [clientRows, agencyRows, packageRows] = await Promise.all([
       db.select().from(clients).orderBy(desc(clients.createdAt)),
       db.select().from(agencies),
@@ -65,6 +71,8 @@ export async function createClientWithPackage(formData: {
   selectedServiceIds: string[];
 }) {
   try {
+    const actor = await requireUser(ADMIN_ROLES);
+    if (!formData.name?.trim()) throw new ValidationError("Client name is required.");
     const clientId = `cli_${nanoid(10)}`;
 
     const baseCode =
@@ -138,15 +146,25 @@ export async function createClientWithPackage(formData: {
       activeServiceIds: formData.selectedServiceIds,
     });
 
+    await writeAudit(actor, {
+      action: "CLIENT_CREATED",
+      entityType: "CLIENT",
+      entityId: clientId,
+      newState: {
+        name: formData.name.trim(),
+        code: finalCode,
+        agencies: agenciesToInsert,
+        packageName: formData.packageName,
+        selectedServiceIds: formData.selectedServiceIds,
+      },
+    });
+
     revalidatePath("/clients");
     revalidatePath("/camps");
     revalidatePath("/admin");
     return { success: true, clientId, clientCode: finalCode };
-  } catch (error: any) {
-    console.error("Database error in createClientWithPackage:", error);
-    const detailedMessage =
-      error.cause?.message || error.detail || error.message || "Unknown database error";
-    return { success: false, error: detailedMessage };
+  } catch (error: unknown) {
+    return { success: false, error: toActionError(error) };
   }
 }
 
@@ -171,6 +189,18 @@ export async function updateClientWithPackage(formData: {
   isActive?: boolean;
 }) {
   try {
+    const actor = await requireUser(ADMIN_ROLES);
+    if (!formData.name?.trim() || !formData.code?.trim()) throw new ValidationError("Client name and code are required.");
+
+    const previousClient = (await db.select().from(clients).where(eq(clients.id, formData.id)).limit(1))[0];
+    if (!previousClient) throw new ValidationError("Client not found.");
+    const previousPackage = formData.packageId
+      ? (await db.select().from(clientPackages).where(eq(clientPackages.id, formData.packageId)).limit(1))[0]
+      : null;
+    if (formData.packageId && (!previousPackage || previousPackage.clientId !== formData.id)) {
+      throw new ValidationError("The package does not belong to this client.");
+    }
+
     const cleanContacts = (formData.additionalContacts || [])
       .filter((c) => c.name?.trim())
       .map((c) => ({
@@ -239,15 +269,31 @@ export async function updateClientWithPackage(formData: {
       });
     }
 
+    // NOTE: camps reference the package live, so a package edit currently affects existing
+    // camps too. TODO(Phase 2): per-camp configuration snapshot. The full previous package
+    // is preserved in the audit log below.
+    await writeAudit(actor, {
+      action: "CLIENT_UPDATED",
+      entityType: "CLIENT",
+      entityId: formData.id,
+      previousState: { client: previousClient, package: previousPackage },
+      newState: {
+        name: formData.name.trim(),
+        code: formData.code.trim().toUpperCase(),
+        isActive: formData.isActive,
+        agenciesRequested: formData.agenciesList,
+        packageId: formData.packageId,
+        packageName: formData.packageName,
+        selectedServiceIds: formData.selectedServiceIds,
+      },
+    });
+
     revalidatePath("/clients");
     revalidatePath("/camps");
     revalidatePath("/reception");
     revalidatePath("/admin");
     return { success: true };
-  } catch (error: any) {
-    console.error("Database error in updateClientWithPackage:", error);
-    const detailedMessage =
-      error.cause?.message || error.detail || error.message || "Unknown database error";
-    return { success: false, error: detailedMessage };
+  } catch (error: unknown) {
+    return { success: false, error: toActionError(error) };
   }
 }

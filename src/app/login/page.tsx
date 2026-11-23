@@ -10,7 +10,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [lockedEmail, setLockedEmail] = useState<string | null>(null);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,22 +20,9 @@ export default function LoginPage() {
     setIsLoading(false);
 
     if (res.success) {
-      if (res.role === "SUPER_ADMIN") window.location.href = "/admin";
-      else if (res.role === "CAMP_COORDINATOR") window.location.href = "/coordinator";
-      else if (res.role === "RECEPTIONIST") window.location.href = "/reception";
-      else if (res.role === "NURSE") window.location.href = "/nurse";
-      else if (res.role === "PHLEBOTOMIST") window.location.href = "/phlebotomy";
-      else if (res.role === "LAB_TECHNICIAN") window.location.href = "/lab";
-      else if (res.role === "FIELD_DOCTOR") window.location.href = "/doctor/field";
-      else if (res.role === "OFFICE_DOCTOR") window.location.href = "/doctor/office";
-      else if (res.role === "DOCTOR_EXAMINER") window.location.href = "/doctor";
-      else if (res.role === "MRD_OFFICER" || res.role === "CLIENT_HR") window.location.href = "/mrd";
-      else window.location.href = "/diagnostics";
+      window.location.href = res.landingPath || "/";
     } else {
       setErrorMsg(res.error || "Login failed");
-      if (res.isLocked && res.lockedEmail) {
-        setLockedEmail(res.lockedEmail);
-      }
     }
   };
 
@@ -53,11 +39,7 @@ export default function LoginPage() {
 
         {errorMsg && (
           <div
-            className={`p-3.5 rounded-xl border text-xs flex items-start space-x-2.5 ${
-              lockedEmail
-                ? "bg-rose-950/80 border-rose-800 text-rose-200"
-                : "bg-amber-950/80 border-amber-800 text-amber-200"
-            }`}
+            className="p-3.5 rounded-xl border text-xs flex items-start space-x-2.5 bg-amber-950/80 border-amber-800 text-amber-200"
           >
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <div className="leading-relaxed flex-1">{errorMsg}</div>
@@ -112,7 +94,7 @@ export default function LoginPage() {
         </form>
 
         <div className="pt-3 border-t border-slate-800/80 text-center text-[11px] text-slate-500">
-          Authorized staff only. Contact Super Admin for account access or password resets.
+          Authorized staff only. Contact your administrator for account access or password resets.
         </div>
       </div>
     </div>

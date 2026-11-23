@@ -2,23 +2,21 @@
 "use server";
 
 import { db } from "@/db";
-import { 
-  employees, 
-  camps, 
-  clients, 
-  agencies, 
-  diagnosticRecords, 
-  doctorReviews,
-  mrdDossiers 
-} from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { employees, camps, clients, agencies, diagnosticRecords, doctorReviews, mrdDossiers } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
+import { assertCampAccess, assertEmployeeInCamp, requireUser } from "@/lib/authz";
+import { writeAudit } from "@/lib/audit";
+import { MRD_READ_ROLES, MRD_WRITE_ROLES } from "@/lib/policy";
+import { requireText, toActionError } from "@/lib/action-errors";
 
-// 1. Fetch Complete Camp Dossier Records for MRD Archival
+// 1. Fetch Complete Camp Dossier Records for MRD Archival (client-isolated)
 export async function getCampMrdRecords(campId: string) {
   try {
-    // 1. Fetch Camp & Client info
+    const user = await requireUser(MRD_READ_ROLES);
+    await assertCampAccess(user, campId);
+
     const campInfo = await db
       .select({
         campId: camps.id,
@@ -35,50 +33,35 @@ export async function getCampMrdRecords(campId: string) {
 
     if (campInfo.length === 0) return null;
 
-    // 2. Fetch all employees in this camp with agencies
-    const empList = await db
-      .select({
-        id: employees.id,
-        uhid: employees.uhid,
-        empCode: employees.empCode,
-        fullName: employees.fullName,
-        age: employees.age,
-        gender: employees.gender,
-        department: employees.department,
-        designation: employees.designation,
-        phone: employees.phone,
-        bloodGroup: employees.bloodGroup,
-        agencyId: employees.agencyId,
-        agencyName: agencies.name,
-        checkInStatus: employees.checkInStatus,
-      })
-      .from(employees)
-      .leftJoin(agencies, eq(employees.agencyId, agencies.id))
-      .where(eq(employees.campId, campId));
-
-    // 3. Fetch all diagnostic records for this camp
-    const diagnostics = await db
-      .select()
-      .from(diagnosticRecords)
-      .where(eq(diagnosticRecords.campId, campId));
-
-    // 4. Fetch doctor reviews for this camp
-    const reviews = await db
-      .select()
-      .from(doctorReviews)
-      .where(eq(doctorReviews.campId, campId));
-
-    // 5. Fetch MRD storage location
-    const dossiers = await db
-      .select()
-      .from(mrdDossiers)
-      .where(eq(mrdDossiers.campId, campId));
+    const [empList, diagnostics, reviews, dossiers] = await Promise.all([
+      db
+        .select({
+          id: employees.id,
+          uhid: employees.uhid,
+          empCode: employees.empCode,
+          fullName: employees.fullName,
+          age: employees.age,
+          gender: employees.gender,
+          department: employees.department,
+          designation: employees.designation,
+          phone: employees.phone,
+          bloodGroup: employees.bloodGroup,
+          agencyId: employees.agencyId,
+          agencyName: agencies.name,
+          checkInStatus: employees.checkInStatus,
+        })
+        .from(employees)
+        .leftJoin(agencies, eq(employees.agencyId, agencies.id))
+        .where(eq(employees.campId, campId)),
+      db.select().from(diagnosticRecords).where(eq(diagnosticRecords.campId, campId)),
+      db.select().from(doctorReviews).where(eq(doctorReviews.campId, campId)),
+      db.select().from(mrdDossiers).where(eq(mrdDossiers.campId, campId)),
+    ]);
 
     const dossierMap = new Map(dossiers.map((d) => [d.employeeId, d]));
     const reviewMap = new Map(reviews.map((r) => [r.employeeId, r]));
 
-    // Group diagnostics by employeeId
-    const diagMap = new Map<string, any[]>();
+    const diagMap = new Map<string, (typeof diagnostics)[number][]>();
     diagnostics.forEach((d) => {
       const arr = diagMap.get(d.employeeId) || [];
       arr.push(d);
@@ -93,11 +76,8 @@ export async function getCampMrdRecords(campId: string) {
       mrdRecord: dossierMap.get(emp.id) || null,
     }));
 
-    return {
-      camp: campInfo[0],
-      employees: enrichedEmployees,
-    };
-  } catch (err: any) {
+    return { camp: campInfo[0], employees: enrichedEmployees };
+  } catch (err: unknown) {
     console.error("MRD records error:", err);
     return null;
   }
@@ -107,32 +87,46 @@ export async function getCampMrdRecords(campId: string) {
 export async function updateMrdPhysicalLocation(params: {
   employeeId: string;
   campId: string;
-  clientId: string;
+  /** Ignored: derived from the camp. */
+  clientId?: string;
   location: string;
 }) {
   try {
+    const user = await requireUser(MRD_WRITE_ROLES);
+    const { camp } = await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    const location = requireText(params.location, "Physical file location");
+
+    const previous = (
+      await db.select().from(mrdDossiers).where(eq(mrdDossiers.employeeId, params.employeeId)).limit(1)
+    )[0];
+
     await db
       .insert(mrdDossiers)
       .values({
         id: `mrd_${nanoid(10)}`,
         employeeId: params.employeeId,
         campId: params.campId,
-        clientId: params.clientId,
-        physicalFileLocation: params.location.trim(),
+        clientId: camp.clientId,
+        physicalFileLocation: location,
         archivedStatus: "ARCHIVED",
         lastAuditedAt: new Date(),
       })
       .onConflictDoUpdate({
         target: mrdDossiers.employeeId,
-        set: {
-          physicalFileLocation: params.location.trim(),
-          lastAuditedAt: new Date(),
-        },
+        set: { physicalFileLocation: location, lastAuditedAt: new Date() },
       });
+
+    await writeAudit(user, {
+      action: "MRD_PHYSICAL_LOCATION_UPDATED",
+      entityType: "EMPLOYEE",
+      entityId: params.employeeId,
+      previousState: previous ? { physicalFileLocation: previous.physicalFileLocation } : null,
+      newState: { physicalFileLocation: location },
+    });
 
     revalidatePath("/mrd");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }

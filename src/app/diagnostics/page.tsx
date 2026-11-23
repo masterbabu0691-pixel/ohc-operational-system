@@ -108,21 +108,15 @@ function DiagnosticsContent() {
     barcodeInputRef.current?.focus();
   }, [selectedCampId, activeStation]);
 
+  // Phase 1: no pre-written "normal" findings. The technician records the actual result.
   useEffect(() => {
-    if (activeStation === "SPIROMETRY_PFT") {
-      setFindingsSummary("FEV1/FVC Ratio > 75%, Normal Flow-Volume curve, No airway obstruction.");
-    } else if (activeStation === "AUDIOMETRY") {
-      setFindingsSummary("Bilateral normal hearing thresholds across 500Hz to 8kHz (<25 dB).");
-    } else if (activeStation === "ECG") {
-      setFindingsSummary("Normal Sinus Rhythm, Heart Rate 72 bpm, No ST-T wave changes.");
-    } else if (activeStation === "CHEST_XRAY") {
-      setFindingsSummary("Both lung fields clear. Normal bronchovascular markings. Cardiac silhouette normal.");
-    }
+    setFindingsSummary("");
     setAttachmentPreview(null);
   }, [activeStation]);
 
   const handleSelectEmployee = (emp: any) => {
     setSelectedEmp(emp);
+    setFindingsSummary("");
     const arrived = emp.arrivalStatus === "ARRIVED" || emp.checklistStatus === "COMPLETED";
     setIsArrived(arrived);
     setAttachmentPreview(null);
@@ -227,6 +221,10 @@ function DiagnosticsContent() {
       alert("Please click 'Mark As Arrived' before saving test results.");
       return;
     }
+    if (!findingsSummary.trim()) {
+      alert("Enter the clinical findings for this test before saving.");
+      return;
+    }
 
     setIsSaving(true);
     setSuccessBanner("");
@@ -240,7 +238,6 @@ function DiagnosticsContent() {
       isAbnormal,
       attachmentUrls: attachmentPreview ? [attachmentPreview] : [],
       capturedAfterCamp,
-      enteredBy: "Diagnostic Specialist",
     });
 
     setIsSaving(false);
@@ -483,6 +480,7 @@ function DiagnosticsContent() {
                         disabled={selectedEmp.isLocked}
                         value={findingsSummary}
                         onChange={(e) => setFindingsSummary(e.target.value)}
+                        placeholder="Record the actual findings / impression for this test"
                         className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 font-medium outline-none"
                       />
                     </div>

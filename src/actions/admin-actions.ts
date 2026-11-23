@@ -1,4 +1,3 @@
-// Last Updated: 20-11-2026 16:30 IST
 // src/actions/admin-actions.ts
 "use server";
 
@@ -8,7 +7,6 @@ import {
   camps,
   clients,
   clientPackages,
-  agencies,
   employees,
   stationChecklist,
   diagnosticRecords,
@@ -22,89 +20,37 @@ import {
   stationTypeEnum,
   roleEnum,
 } from "@/db/schema";
-// Last Updated: 21-11-2026 16:14 IST
-import { eq, sql, and, desc, isNull, inArray } from "drizzle-orm";
+import { eq, sql, and, desc, isNull, inArray, ilike, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
-import { getSession } from "@/lib/auth";
+import { assertCampAccess, requireUser } from "@/lib/authz";
+import { writeAudit } from "@/lib/audit";
+import {
+  ADMIN_ROLES,
+  CAMP_STAFF_ROLES,
+  COORDINATOR_ROLES,
+  OVERSIGHT_READ_ROLES,
+  canManageUser,
+  isClientScoped,
+} from "@/lib/policy";
+import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 
-// 1. Live Operations Dashboard Numbers
-export async function getAdminDashboardStats() {
-  try {
-    const allCamps = await db
-      .select({
-        id: camps.id,
-        name: camps.name,
-        location: camps.location,
-        clientName: clients.name,
-      })
-      .from(camps)
-      .innerJoin(clients, eq(camps.clientId, clients.id));
+const MIN_PASSWORD_LENGTH = 10;
 
-    const campMetrics = await Promise.all(
-      allCamps.map(async (camp) => {
-        const empCountResult = await db
-          .select({ count: sql<number>`count(*)::int` })
-          .from(employees)
-          .where(eq(employees.campId, camp.id));
+// NOTE (Phase 1): unused actions `getAdminDashboardStats` and `getAdminCampRoster` were removed
+// (no page referenced them; they loaded entire tables without authorization). See git history.
 
-        const totalEmployees = empCountResult[0]?.count || 0;
-
-        const checkedInResult = await db
-          .select({ count: sql<number>`count(*)::int` })
-          .from(employees)
-          .where(and(eq(employees.campId, camp.id), eq(employees.checkInStatus, "CHECKED_IN")));
-
-        const checkedIn = checkedInResult[0]?.count || 0;
-
-        const stationStats = await db
-          .select({
-            station: stationChecklist.station,
-            status: stationChecklist.status,
-            count: sql<number>`count(*)::int`,
-          })
-          .from(stationChecklist)
-          .where(eq(stationChecklist.campId, camp.id))
-          .groupBy(stationChecklist.station, stationChecklist.status);
-
-        const fitnessStats = await db
-          .select({
-            status: doctorReviews.fitnessStatus,
-            count: sql<number>`count(*)::int`,
-          })
-          .from(doctorReviews)
-          .where(eq(doctorReviews.campId, camp.id))
-          .groupBy(doctorReviews.fitnessStatus);
-
-        return {
-          ...camp,
-          totalEmployees,
-          checkedIn,
-          pendingCheckIn: totalEmployees - checkedIn,
-          stationStats,
-          fitnessStats,
-        };
-      })
-    );
-
-    return campMetrics;
-  } catch (err: any) {
-    console.error("Admin stats error:", err);
-    return [];
-  }
-}
-
-// 2. Services / Tests Catalog Management (CMS)
+// 1. Services / Tests Catalog Management (CMS)
 export async function getAdminServices() {
   try {
+    await requireUser();
     return await db.select().from(services).orderBy(services.name);
   } catch {
     return [];
   }
 }
 
-// Last Updated: 20-11-2026 15:53 IST
 export async function createOrUpdateService(data: {
   id?: string;
   code: string;
@@ -116,6 +62,13 @@ export async function createOrUpdateService(data: {
   isActive?: boolean;
 }) {
   try {
+    const actor = await requireUser(ADMIN_ROLES);
+    const code = String(data.code || "").toUpperCase().trim();
+    const name = String(data.name || "").trim();
+    if (!code || !name) throw new ValidationError("Service code and name are required.");
+    if (!stationTypeEnum.enumValues.includes(data.station)) throw new ValidationError("Invalid station.");
+    const fields = (data.fields || []).map((f) => String(f).trim()).filter(Boolean);
+
     const serviceId = data.id || `srv_${nanoid(8)}`;
     const defaultMain =
       data.mainCategory ||
@@ -145,35 +98,35 @@ export async function createOrUpdateService(data: {
         ? "Audiometry"
         : "General");
 
+    const previous = (await db.select().from(services).where(eq(services.code, code)).limit(1))[0] || null;
+
     await db
       .insert(services)
       .values({
         id: serviceId,
-        code: data.code.toUpperCase().trim(),
-        name: data.name.trim(),
+        code,
+        name,
         mainCategory: defaultMain,
         subCategory: defaultSub,
         station: data.station,
-        schemaDefinition: { fields: data.fields },
+        schemaDefinition: { fields },
         isActive: data.isActive ?? true,
       })
       .onConflictDoUpdate({
         target: services.code,
         set: {
-          name: data.name.trim(),
+          name,
           mainCategory: defaultMain,
           subCategory: defaultSub,
           station: data.station,
-          schemaDefinition: { fields: data.fields },
+          schemaDefinition: { fields },
           isActive: data.isActive ?? true,
         },
       });
 
     // Auto-create default OCR alias entries for every parameter in a PATHOLOGY_LAB test
-    if (data.station === "PATHOLOGY_LAB" && data.fields.length > 0) {
-      for (const rawField of data.fields) {
-        const cleanLabel = rawField.trim();
-        if (!cleanLabel) continue;
+    if (data.station === "PATHOLOGY_LAB" && fields.length > 0) {
+      for (const cleanLabel of fields) {
         const canonicalKey = cleanLabel
           .toLowerCase()
           .replace(/[^a-z0-9]+(.)/g, (_, chr) => chr.toUpperCase())
@@ -193,18 +146,27 @@ export async function createOrUpdateService(data: {
       }
     }
 
+    await writeAudit(actor, {
+      action: previous ? "SERVICE_UPDATED" : "SERVICE_CREATED",
+      entityType: "SERVICE",
+      entityId: previous?.id || serviceId,
+      previousState: previous,
+      newState: { code, name, station: data.station, fields, isActive: data.isActive ?? true },
+    });
+
     revalidatePath("/admin/services");
     revalidatePath("/clients");
     revalidatePath("/lab");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
-// 3. User & RBAC Management (With Unique Password & Station Scoping)
+// 2. User & RBAC Management
 export async function getAdminUsers() {
   try {
+    await requireUser(ADMIN_ROLES);
     return await db
       .select({
         id: users.id,
@@ -215,6 +177,11 @@ export async function getAdminUsers() {
         isActive: users.isActive,
         assignedClientId: users.assignedClientId,
         clientName: clients.name,
+        qualification: users.qualification,
+        registrationNumber: users.registrationNumber,
+        registrationCouncil: users.registrationCouncil,
+        lockedUntil: users.lockedUntil,
+        lastLoginAt: users.lastLoginAt,
       })
       .from(users)
       .leftJoin(clients, eq(users.assignedClientId, clients.id))
@@ -231,56 +198,151 @@ export async function createOrUpdateUser(data: {
   role: (typeof roleEnum.enumValues)[number];
   assignedClientId?: string;
   assignedStation?: (typeof stationTypeEnum.enumValues)[number] | null;
+  isActive?: boolean;
+  qualification?: string;
+  registrationNumber?: string;
+  registrationCouncil?: string;
 }) {
   try {
-    const cleanEmail = data.email.toLowerCase().trim();
-    const existing = await db
-      .select({ id: users.id, passwordHash: users.passwordHash })
-      .from(users)
-      .where(eq(users.email, cleanEmail))
-      .limit(1);
+    const actor = await requireUser(ADMIN_ROLES);
 
-    let passwordHash = existing[0]?.passwordHash;
-    if (data.password && data.password.trim().length >= 6) {
-      const salt = await bcrypt.genSalt(10);
-      passwordHash = await bcrypt.hash(data.password.trim(), salt);
-    } else if (!passwordHash) {
-      return { success: false, error: "Password (min 6 characters) is required for new staff accounts." };
+    const cleanEmail = String(data.email || "").toLowerCase().trim();
+    const name = String(data.name || "").trim();
+    if (!name || !cleanEmail.includes("@")) throw new ValidationError("A valid name and email are required.");
+    if (!roleEnum.enumValues.includes(data.role)) throw new ValidationError("Invalid role.");
+
+    const existing = (
+      await db
+        .select({
+          id: users.id,
+          role: users.role,
+          isActive: users.isActive,
+          assignedClientId: users.assignedClientId,
+          passwordHash: users.passwordHash,
+          name: users.name,
+          qualification: users.qualification,
+          registrationNumber: users.registrationNumber,
+          registrationCouncil: users.registrationCouncil,
+          assignedStation: users.assignedStation,
+        })
+        .from(users)
+        .where(eq(users.email, cleanEmail))
+        .limit(1)
+    )[0];
+
+    // Privilege rules: only a Super Admin can create/modify/elevate admin accounts.
+    if (!canManageUser(actor.role, data.role) || (existing && !canManageUser(actor.role, existing.role))) {
+      throw new ValidationError("Only a Super Admin can create or modify administrator accounts.");
+    }
+    if (existing && existing.id === actor.id) {
+      if (data.role !== existing.role) throw new ValidationError("You cannot change your own role.");
+      if (data.isActive === false) throw new ValidationError("You cannot deactivate your own account.");
     }
 
-    const userId = existing[0]?.id || `usr_${nanoid(8)}`;
+    const assignedClientId = isClientScoped(data.role) ? cleanText(data.assignedClientId) : null;
+    if (isClientScoped(data.role) && !assignedClientId) {
+      throw new ValidationError("Client-side accounts must be linked to a client.");
+    }
+    if (assignedClientId) {
+      const c = await db.select({ id: clients.id }).from(clients).where(eq(clients.id, assignedClientId)).limit(1);
+      if (c.length === 0) throw new ValidationError("Selected client does not exist.");
+    }
 
-    await db
-      .insert(users)
-      .values({
-        id: userId,
-        name: data.name.trim(),
+    const password = (data.password || "").trim();
+    let passwordHash = existing?.passwordHash;
+    const passwordChanged = password.length > 0;
+    if (passwordChanged) {
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        throw new ValidationError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
+      }
+      passwordHash = await bcrypt.hash(password, 12);
+    } else if (!passwordHash) {
+      throw new ValidationError(`A password (min ${MIN_PASSWORD_LENGTH} characters) is required for new accounts.`);
+    }
+
+    const assignedStation = data.role === "DIAGNOSTIC_TECHNICIAN" ? data.assignedStation || null : null;
+    const isActive = data.isActive ?? existing?.isActive ?? true;
+    const clinician = {
+      qualification: cleanText(data.qualification),
+      registrationNumber: cleanText(data.registrationNumber),
+      registrationCouncil: cleanText(data.registrationCouncil),
+    };
+
+    // Revoke existing sessions whenever credentials or privileges change.
+    const revokeSessions =
+      Boolean(existing) &&
+      (passwordChanged ||
+        existing!.role !== data.role ||
+        existing!.isActive !== isActive ||
+        existing!.assignedClientId !== assignedClientId);
+
+    if (existing) {
+      await db
+        .update(users)
+        .set({
+          name,
+          role: data.role,
+          passwordHash: passwordHash!,
+          assignedClientId,
+          assignedStation,
+          isActive,
+          ...clinician,
+          ...(revokeSessions ? { tokenVersion: sql`${users.tokenVersion} + 1` } : {}),
+          ...(passwordChanged ? { failedAttempts: 0, lockedUntil: null } : {}),
+        })
+        .where(eq(users.id, existing.id));
+    } else {
+      await db.insert(users).values({
+        id: `usr_${nanoid(10)}`,
+        name,
         email: cleanEmail,
         role: data.role,
-        passwordHash,
-        assignedClientId: data.assignedClientId || null,
-        assignedStation: data.role === "DIAGNOSTIC_TECHNICIAN" ? data.assignedStation || null : null,
-        isActive: true,
-      })
-      .onConflictDoUpdate({
-        target: users.email,
-        set: {
-          name: data.name.trim(),
-          role: data.role,
-          passwordHash,
-          assignedClientId: data.assignedClientId || null,
-          assignedStation: data.role === "DIAGNOSTIC_TECHNICIAN" ? data.assignedStation || null : null,
-        },
+        passwordHash: passwordHash!,
+        assignedClientId,
+        assignedStation,
+        isActive,
+        ...clinician,
       });
+    }
+
+    await writeAudit(actor, {
+      action: existing ? "USER_UPDATED" : "USER_CREATED",
+      entityType: "USER",
+      entityId: existing?.id || cleanEmail,
+      previousState: existing
+        ? {
+            name: existing.name,
+            role: existing.role,
+            isActive: existing.isActive,
+            assignedClientId: existing.assignedClientId,
+            assignedStation: existing.assignedStation,
+            qualification: existing.qualification,
+            registrationNumber: existing.registrationNumber,
+            registrationCouncil: existing.registrationCouncil,
+          }
+        : null,
+      newState: {
+        name,
+        email: cleanEmail,
+        role: data.role,
+        isActive,
+        assignedClientId,
+        assignedStation,
+        ...clinician,
+        passwordChanged,
+        sessionsRevoked: revokeSessions,
+      },
+    });
 
     revalidatePath("/admin/users");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
-// 3B. Staff Onboarding Documentation
+// 2B. Staff Onboarding Documentation
+// TODO(Phase 3): move file content to object storage; currently stored as a data URL.
 export async function uploadStaffDocument(params: {
   userId: string;
   docType: string;
@@ -288,22 +350,34 @@ export async function uploadStaffDocument(params: {
   fileUrl: string;
 }) {
   try {
+    const actor = await requireUser(ADMIN_ROLES);
+    const target = await db.select({ id: users.id }).from(users).where(eq(users.id, params.userId)).limit(1);
+    if (target.length === 0) throw new ValidationError("Staff account not found.");
+
+    const id = `sdoc_${nanoid(10)}`;
     await db.insert(staffDocuments).values({
-      id: `sdoc_${nanoid(10)}`,
+      id,
       userId: params.userId,
-      docType: params.docType,
-      fileName: params.fileName,
+      docType: String(params.docType || "DOCUMENT").slice(0, 50),
+      fileName: String(params.fileName || "file").slice(0, 200),
       fileUrl: params.fileUrl,
+    });
+    await writeAudit(actor, {
+      action: "STAFF_DOCUMENT_UPLOADED",
+      entityType: "USER",
+      entityId: params.userId,
+      newState: { documentId: id, docType: params.docType, fileName: params.fileName },
     });
     revalidatePath("/admin/users");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 export async function getStaffDocuments(userId?: string) {
   try {
+    await requireUser(ADMIN_ROLES);
     const q = db
       .select({
         id: staffDocuments.id,
@@ -311,7 +385,6 @@ export async function getStaffDocuments(userId?: string) {
         userName: users.name,
         docType: staffDocuments.docType,
         fileName: staffDocuments.fileName,
-        fileUrl: staffDocuments.fileUrl,
         uploadedAt: staffDocuments.uploadedAt,
       })
       .from(staffDocuments)
@@ -325,11 +398,11 @@ export async function getStaffDocuments(userId?: string) {
   }
 }
 
-// 3C. Camp Staff Attendance & Station Login/Logout
+// 2C. Camp Staff Attendance & Station Login/Logout
 export async function staffClockIn(params: { campId: string; station?: string }) {
   try {
-    const session = await getSession();
-    if (!session) return { success: false, error: "Not authenticated." };
+    const user = await requireUser(CAMP_STAFF_ROLES);
+    await assertCampAccess(user, params.campId);
 
     const openShift = await db
       .select({ id: staffAttendance.id })
@@ -337,7 +410,7 @@ export async function staffClockIn(params: { campId: string; station?: string })
       .where(
         and(
           eq(staffAttendance.campId, params.campId),
-          eq(staffAttendance.userId, session.userId),
+          eq(staffAttendance.userId, user.id),
           isNull(staffAttendance.checkOutTime)
         )
       )
@@ -350,17 +423,15 @@ export async function staffClockIn(params: { campId: string; station?: string })
     await db.insert(staffAttendance).values({
       id: `att_${nanoid(10)}`,
       campId: params.campId,
-      userId: session.userId,
-      userName: session.name,
-      userRole: session.role,
-      station: params.station || session.role,
+      userId: user.id,
+      userName: user.name,
+      userRole: user.role,
+      station: cleanText(params.station) || user.role,
       checkInTime: new Date(),
       approvalStatus: "PENDING",
     });
 
-    await db.insert(auditLogs).values({
-      userId: session.userId,
-      userRole: session.role,
+    await writeAudit(user, {
       action: "STATION_STAFF_LOGIN",
       entityType: "CAMP",
       entityId: params.campId,
@@ -369,15 +440,15 @@ export async function staffClockIn(params: { campId: string; station?: string })
 
     revalidatePath("/admin/users");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 export async function staffClockOut(params: { campId: string }) {
   try {
-    const session = await getSession();
-    if (!session) return { success: false, error: "Not authenticated." };
+    const user = await requireUser(CAMP_STAFF_ROLES);
+    await assertCampAccess(user, params.campId);
 
     await db
       .update(staffAttendance)
@@ -385,28 +456,25 @@ export async function staffClockOut(params: { campId: string }) {
       .where(
         and(
           eq(staffAttendance.campId, params.campId),
-          eq(staffAttendance.userId, session.userId),
+          eq(staffAttendance.userId, user.id),
           isNull(staffAttendance.checkOutTime)
         )
       );
 
-    await db.insert(auditLogs).values({
-      userId: session.userId,
-      userRole: session.role,
-      action: "STATION_STAFF_LOGOUT",
-      entityType: "CAMP",
-      entityId: params.campId,
-    });
+    await writeAudit(user, { action: "STATION_STAFF_LOGOUT", entityType: "CAMP", entityId: params.campId });
 
     revalidatePath("/admin/users");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
 export async function getCampStaffAttendance(campId?: string) {
   try {
+    const user = await requireUser(OVERSIGHT_READ_ROLES);
+    if (campId) await assertCampAccess(user, campId);
+
     const q = db
       .select({
         id: staffAttendance.id,
@@ -424,7 +492,8 @@ export async function getCampStaffAttendance(campId?: string) {
       })
       .from(staffAttendance)
       .innerJoin(camps, eq(staffAttendance.campId, camps.id))
-      .orderBy(desc(staffAttendance.checkInTime));
+      .orderBy(desc(staffAttendance.checkInTime))
+      .limit(500);
 
     if (campId) return await q.where(eq(staffAttendance.campId, campId));
     return await q;
@@ -439,68 +508,78 @@ export async function approveStaffAttendance(params: {
   notes?: string;
 }) {
   try {
-    const session = await getSession();
-    if (!session || !["SUPER_ADMIN", "CAMP_COORDINATOR"].includes(session.role)) {
-      return { success: false, error: "Only Camp Coordinator or Super Admin can approve attendance." };
-    }
+    const actor = await requireUser(COORDINATOR_ROLES);
+    if (params.status !== "APPROVED" && params.status !== "REJECTED") throw new ValidationError("Invalid status.");
+
+    const row = (
+      await db.select().from(staffAttendance).where(eq(staffAttendance.id, params.attendanceId)).limit(1)
+    )[0];
+    if (!row) throw new ValidationError("Attendance record not found.");
+    await assertCampAccess(actor, row.campId);
 
     await db
       .update(staffAttendance)
       .set({
         approvalStatus: params.status,
-        approvedBy: session.name,
+        approvedBy: actor.name,
         approvedAt: new Date(),
-        notes: params.notes?.trim() || null,
+        notes: cleanText(params.notes),
       })
       .where(eq(staffAttendance.id, params.attendanceId));
 
+    await writeAudit(actor, {
+      action: `STAFF_ATTENDANCE_${params.status}`,
+      entityType: "STAFF_ATTENDANCE",
+      entityId: row.id,
+      previousState: { approvalStatus: row.approvalStatus },
+      newState: { approvalStatus: params.status, notes: cleanText(params.notes) },
+    });
+
     revalidatePath("/admin/users");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
-// 3D. Comprehensive Filtered Audit Logs (Individual Staff / Client / Employee)
+// 2D. Filtered Audit Logs (filtering now happens in SQL, not on the latest 150 rows only)
 export async function getFilteredAuditLogs(params: {
   filterType: "ALL" | "STAFF" | "CLIENT" | "EMPLOYEE";
   query?: string;
 }) {
   try {
-    const rows = await db
-      .select()
-      .from(auditLogs)
-      .orderBy(desc(auditLogs.timestamp))
-      .limit(150);
+    await requireUser([...ADMIN_ROLES, "AUDITOR"]);
+    const q = (params.query || "").trim();
+    const like = `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
 
-    const q = (params.query || "").trim().toLowerCase();
-    return rows.filter((r) => {
-      if (params.filterType === "STAFF" && q) {
-        return r.userId.toLowerCase().includes(q) || r.userRole.toLowerCase().includes(q);
-      }
-      if (params.filterType === "CLIENT" && q) {
-        return r.entityType === "CAMP" || r.entityId.toLowerCase().includes(q);
-      }
-      if (params.filterType === "EMPLOYEE" && q) {
-        return r.entityId.toLowerCase().includes(q);
-      }
-      if (q) {
-        return (
-          r.action.toLowerCase().includes(q) ||
-          r.entityId.toLowerCase().includes(q) ||
-          r.userId.toLowerCase().includes(q)
+    let where;
+    if (q) {
+      if (params.filterType === "STAFF") where = or(ilike(auditLogs.userId, like), ilike(auditLogs.userRole, like));
+      else if (params.filterType === "CLIENT" || params.filterType === "EMPLOYEE") where = ilike(auditLogs.entityId, like);
+      else
+        where = or(
+          ilike(auditLogs.action, like),
+          ilike(auditLogs.entityId, like),
+          ilike(auditLogs.userId, like),
+          ilike(auditLogs.entityType, like)
         );
-      }
-      return true;
-    });
+    } else if (params.filterType === "CLIENT") {
+      where = inArray(auditLogs.entityType, ["CAMP", "CLIENT"]);
+    } else if (params.filterType === "EMPLOYEE") {
+      where = eq(auditLogs.entityType, "EMPLOYEE");
+    }
+
+    const base = db.select().from(auditLogs);
+    return await (where ? base.where(where) : base).orderBy(desc(auditLogs.timestamp)).limit(300);
   } catch {
     return [];
   }
 }
 
-// 4. System Settings
+// 3. System Settings
 export async function getSystemSetting(key: string) {
   try {
+    await requireUser();
     const res = await db.select().from(systemSettings).where(eq(systemSettings.key, key)).limit(1);
     return res[0]?.value || null;
   } catch {
@@ -508,117 +587,45 @@ export async function getSystemSetting(key: string) {
   }
 }
 
-export async function saveSystemSetting(key: string, value: Record<string, any>) {
+export async function saveSystemSetting(key: string, value: Record<string, unknown>) {
   try {
+    const actor = await requireUser(ADMIN_ROLES);
+    const cleanKey = String(key || "").trim();
+    if (!/^[a-z0-9_.-]{1,64}$/i.test(cleanKey)) throw new ValidationError("Invalid setting key.");
+
+    const previous = (await db.select().from(systemSettings).where(eq(systemSettings.key, cleanKey)).limit(1))[0];
     await db
       .insert(systemSettings)
-      .values({ key, value, updatedAt: new Date() })
+      .values({ key: cleanKey, value, updatedAt: new Date() })
       .onConflictDoUpdate({
         target: systemSettings.key,
         set: { value, updatedAt: new Date() },
       });
 
+    await writeAudit(actor, {
+      action: "SYSTEM_SETTING_SAVED",
+      entityType: "SYSTEM_SETTING",
+      entityId: cleanKey,
+      previousState: previous?.value ?? null,
+      newState: value,
+    });
+
     revalidatePath("/admin/settings");
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
-// 5. Vyora Roster Query
-export async function getAdminCampRoster(campId: string = "all") {
-  try {
-    const campList = await db
-      .select({
-        id: camps.id,
-        campName: camps.name,
-        clientName: clients.name,
-        clientCode: clients.code,
-      })
-      .from(camps)
-      .innerJoin(clients, eq(camps.clientId, clients.id));
-
-    const baseQuery = db
-      .select({
-        id: employees.id,
-        uhid: employees.uhid,
-        empCode: employees.empCode,
-        name: employees.fullName,
-        department: employees.department,
-        checkInStatus: employees.checkInStatus,
-        campId: employees.campId,
-        agencyId: employees.agencyId,
-        agencyName: agencies.name,
-      })
-      .from(employees)
-      .leftJoin(agencies, eq(employees.agencyId, agencies.id));
-
-    const empList =
-      campId !== "all"
-        ? await baseQuery.where(eq(employees.campId, campId)).orderBy(employees.uhid)
-        : await baseQuery.orderBy(employees.uhid);
-
-    const allChecklists = await db.select().from(stationChecklist);
-    const allReviews = await db.select().from(doctorReviews);
-
-    const checkMap = new Map<string, Record<string, string>>();
-    allChecklists.forEach((chk) => {
-      const current = checkMap.get(chk.employeeId) || {};
-      current[chk.station] = chk.status;
-      checkMap.set(chk.employeeId, current);
-    });
-
-    const reviewMap = new Map(allReviews.map((r) => [r.employeeId, r.fitnessStatus]));
-
-    const formattedEmployees = empList.map((emp, index) => {
-      const empStations = checkMap.get(emp.id) || {};
-      const doctorFitness = reviewMap.get(emp.id) || null;
-
-      let pipelineStatus: "REGISTERED" | "PHLEB_DONE" | "DOC_DONE" | "LAB_DONE" | "COMPLETED" = "REGISTERED";
-      if (doctorFitness) pipelineStatus = "COMPLETED";
-      else if (empStations["DOCTOR_EXAMINATION"] === "COMPLETED") pipelineStatus = "DOC_DONE";
-      else if (empStations["PATHOLOGY_LAB"] === "COMPLETED") pipelineStatus = "LAB_DONE";
-      else if (empStations["PHLEBOTOMY"] === "COMPLETED") pipelineStatus = "PHLEB_DONE";
-
-      const getDotStatus = (stnKey: string) => {
-        const val = empStations[stnKey];
-        if (val === "COMPLETED") return "DONE";
-        if (val === "PENDING") return "PENDING";
-        return "N/A";
-      };
-
-      return {
-        id: emp.id,
-        serialNo: index + 1,
-        uhid: emp.uhid,
-        name: emp.name,
-        department: emp.department || "General",
-        agencyName: emp.agencyName || "Direct Payroll",
-        status: pipelineStatus,
-        bloodCollected: empStations["PHLEBOTOMY"] === "COMPLETED",
-        urineCollected: empStations["PHLEBOTOMY"] === "COMPLETED",
-        xrayStatus: getDotStatus("CHEST_XRAY"),
-        ecgStatus: getDotStatus("ECG"),
-        pftStatus: getDotStatus("SPIROMETRY_PFT"),
-        audioStatus: getDotStatus("AUDIOMETRY"),
-        conclusion: doctorFitness ? { fitness: doctorFitness } : null,
-      };
-    });
-
-    return { camps: campList, employees: formattedEmployees };
-  } catch (err: any) {
-    console.error("Error fetching roster:", err);
-    return { camps: [], employees: [] };
-  }
-}
-
-// 6. Vyora Camp Monitor Metrics
-// Last Updated: 21-11-2026 16:14 IST
+// 4. Camp Monitor Metrics
 export async function getCampMonitorMetrics(
   selectedClientId: string = "all",
   selectedCampId: string = "all"
 ) {
   try {
+    const user = await requireUser(OVERSIGHT_READ_ROLES);
+    if (selectedCampId !== "all") await assertCampAccess(user, selectedCampId);
+
     const [allClients, allCamps] = await Promise.all([
       db
         .select({ id: clients.id, name: clients.name, code: clients.code })
@@ -659,6 +666,7 @@ export async function getCampMonitorMetrics(
       activeServiceCodes = pkg[0]?.activeServiceIds || [];
     }
 
+    // TODO(Phase 7): derive "contracted" from service.station rather than keyword-matching ids.
     const isStationContracted = (stationKeyword: string) => {
       if (!isSpecificScope) return true;
       return activeServiceCodes.some((code) =>
@@ -750,23 +758,27 @@ export async function getCampMonitorMetrics(
         .map((c) => c.employeeId)
     );
 
+    // Phase 1 fix: counts come from real checklist rows instead of derived guesses
+    // (previously "arrived" = checkedIn - done and "pending" = preRegistered).
     const getStationCounts = (stationName: string, serviceKeyword: string) => {
       const contracted = isStationContracted(serviceKeyword);
       if (!contracted) {
         return { isContracted: false, pending: "N/A", arrived: "N/A", done: "N/A" };
       }
-
-      const completedEmpIds = new Set(
-        scopedDiagnostics
-          .filter((d) => d.station.toLowerCase().includes(stationName.toLowerCase()))
-          .map((d) => d.employeeId)
+      const rows = scopedChecklists.filter((c) => c.station === stationName);
+      const doneIds = new Set([
+        ...rows.filter((c) => c.arrivalStatus === "COMPLETED").map((c) => c.employeeId),
+        ...scopedDiagnostics.filter((d) => d.station === stationName).map((d) => d.employeeId),
+      ]);
+      const arrivedIds = new Set(
+        rows.filter((c) => c.arrivalStatus === "ARRIVED" && !doneIds.has(c.employeeId)).map((c) => c.employeeId)
       );
-
-      const done = completedEmpIds.size;
-      const arrived = Math.max(0, checkedIn - done);
-      const pending = preRegistered;
-
-      return { isContracted: true, pending, arrived, done };
+      const pendingIds = new Set(
+        rows
+          .filter((c) => c.arrivalStatus === "PENDING" && !doneIds.has(c.employeeId) && !arrivedIds.has(c.employeeId))
+          .map((c) => c.employeeId)
+      );
+      return { isContracted: true, pending: pendingIds.size, arrived: arrivedIds.size, done: doneIds.size };
     };
 
     return {
@@ -793,7 +805,7 @@ export async function getCampMonitorMetrics(
         audiometry: getStationCounts("AUDIOMETRY", "audio"),
       },
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Error fetching monitor metrics:", err);
     return null;
   }

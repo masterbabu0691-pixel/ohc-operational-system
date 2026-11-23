@@ -1,8 +1,8 @@
 // src/app/layout.tsx
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-// @ts-ignore
 import "@/app/globals.css";
+import { SessionChip } from "@/components/layout/SessionChip";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,8 +15,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Occupational Health Checkup Operations",
-  description: "Enterprise OHC Camp Management System",
+  title: "Vyora Healthcare — OHC Camp Management",
+  description: "Vyora Healthcare — Cares that never stops. Occupational health camp management.",
 };
 
 export default function RootLayout({
@@ -29,6 +29,7 @@ export default function RootLayout({
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-slate-50`}>
         {/* Upper bar removed - only your left sidebar is active */}
         {children}
+        <SessionChip />
       </body>
     </html>
   );

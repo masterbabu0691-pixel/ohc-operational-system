@@ -1,0 +1,187 @@
+// src/lib/policy.ts
+// Pure (DB-free) authorization policy shared by middleware, server actions and tests.
+// Server actions are the security boundary; middleware routing is a UX convenience only.
+
+import type { roleEnum, stationTypeEnum } from "@/db/schema";
+
+export type Role = (typeof roleEnum.enumValues)[number];
+export type Station = (typeof stationTypeEnum.enumValues)[number];
+
+export const ALL_ROLES: readonly Role[] = [
+  "SUPER_ADMIN",
+  "ADMIN",
+  "CLIENT_HR",
+  "CLIENT_COORDINATOR",
+  "CAMP_COORDINATOR",
+  "RECEPTIONIST",
+  "NURSE",
+  "FIELD_DOCTOR",
+  "OFFICE_DOCTOR",
+  "DOCTOR_EXAMINER",
+  "PHLEBOTOMIST",
+  "LAB_TECHNICIAN",
+  "DIAGNOSTIC_TECHNICIAN",
+  "MRD_OFFICER",
+  "AUDITOR",
+];
+
+export const ADMIN_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN"];
+/** Roles that only ever see data belonging to their assigned client. */
+export const CLIENT_SCOPED_ROLES: readonly Role[] = ["CLIENT_HR", "CLIENT_COORDINATOR"];
+export const DOCTOR_ROLES: readonly Role[] = ["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"];
+/** Roles allowed to issue a final fitness determination / sign-off. */
+export const SIGNING_DOCTOR_ROLES: readonly Role[] = ["OFFICE_DOCTOR", "DOCTOR_EXAMINER"];
+export const FIELD_EXAM_ROLES: readonly Role[] = ["FIELD_DOCTOR", "DOCTOR_EXAMINER"];
+export const COORDINATOR_ROLES: readonly Role[] = [...ADMIN_ROLES, "CAMP_COORDINATOR"];
+export const RECEPTION_ROLES: readonly Role[] = [...COORDINATOR_ROLES, "RECEPTIONIST"];
+export const OVERSIGHT_READ_ROLES: readonly Role[] = [...COORDINATOR_ROLES, "AUDITOR"];
+export const MRD_READ_ROLES: readonly Role[] = [
+  ...OVERSIGHT_READ_ROLES,
+  "MRD_OFFICER",
+  "OFFICE_DOCTOR",
+  "DOCTOR_EXAMINER",
+  ...CLIENT_SCOPED_ROLES,
+];
+export const MRD_WRITE_ROLES: readonly Role[] = [...ADMIN_ROLES, "MRD_OFFICER"];
+/** Every Vyora-side operational role (excludes client-side and auditor). */
+export const CAMP_STAFF_ROLES: readonly Role[] = ALL_ROLES.filter(
+  (r) => !CLIENT_SCOPED_ROLES.includes(r) && r !== "AUDITOR"
+);
+
+const DOCTOR_STATIONS: readonly Station[] = [
+  "DOCTOR_EXAMINATION",
+  "FIELD_DOCTOR_EXAM",
+  "OFFICE_DOCTOR_REVIEW",
+];
+
+const STATION_OPERATORS: Record<Station, readonly Role[]> = {
+  REGISTRATION: ["RECEPTIONIST"],
+  VITALS_ANTHROPOMETRY: ["RECEPTIONIST", "NURSE"],
+  NURSING_STATION: ["NURSE"],
+  VISION_SCREENING: ["NURSE", "DIAGNOSTIC_TECHNICIAN"],
+  PHLEBOTOMY: ["PHLEBOTOMIST", "LAB_TECHNICIAN"],
+  PATHOLOGY_LAB: ["LAB_TECHNICIAN"],
+  CHEST_XRAY: ["DIAGNOSTIC_TECHNICIAN"],
+  ECG: ["DIAGNOSTIC_TECHNICIAN"],
+  SPIROMETRY_PFT: ["DIAGNOSTIC_TECHNICIAN"],
+  AUDIOMETRY: ["DIAGNOSTIC_TECHNICIAN"],
+  DOCTOR_EXAMINATION: ["DOCTOR_EXAMINER", "FIELD_DOCTOR", "OFFICE_DOCTOR"],
+  FIELD_DOCTOR_EXAM: FIELD_EXAM_ROLES,
+  OFFICE_DOCTOR_REVIEW: SIGNING_DOCTOR_ROLES,
+};
+
+const uniq = (roles: readonly Role[]): Role[] => Array.from(new Set(roles));
+
+/**
+ * Who may record data at a station. Doctor stations are restricted to doctors
+ * (clinical authorship). Other stations also allow coordinators/admins to cover
+ * staff shortages; the actor is always recorded from the session.
+ */
+export function stationWriteRoles(station: Station): Role[] {
+  const operators = STATION_OPERATORS[station] ?? [];
+  if (DOCTOR_STATIONS.includes(station)) return uniq(operators);
+  return uniq([...operators, ...COORDINATOR_ROLES]);
+}
+
+/** Who may view a station queue / results. */
+export function stationReadRoles(station: Station): Role[] {
+  return uniq([...stationWriteRoles(station), ...DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES]);
+}
+
+export function hasRole(role: string | null | undefined, allowed: readonly Role[]): boolean {
+  return Boolean(role) && allowed.includes(role as Role);
+}
+
+export function isClientScoped(role: string): boolean {
+  return CLIENT_SCOPED_ROLES.includes(role as Role);
+}
+
+/** Tenant isolation rule: client-side users only see their assigned client. */
+export function canAccessClient(
+  user: { role: string; assignedClientId: string | null | undefined },
+  clientId: string | null | undefined
+): boolean {
+  if (!clientId) return false;
+  if (!isClientScoped(user.role)) return true;
+  return Boolean(user.assignedClientId) && user.assignedClientId === clientId;
+}
+
+/** Only a SUPER_ADMIN may create, modify, unlock or elevate SUPER_ADMIN / ADMIN accounts. */
+export function canManageUser(actorRole: string, targetRole: string | null | undefined): boolean {
+  if (!hasRole(actorRole, ADMIN_ROLES)) return false;
+  const privileged = targetRole === "SUPER_ADMIN" || targetRole === "ADMIN";
+  if (privileged) return actorRole === "SUPER_ADMIN";
+  return true;
+}
+
+/** Diagnostic technicians may be pinned to a single station. */
+export function technicianStationAllowed(
+  user: { role: string; assignedStation: string | null | undefined },
+  station: Station
+): boolean {
+  if (user.role !== "DIAGNOSTIC_TECHNICIAN") return true;
+  if (!user.assignedStation) return true;
+  return user.assignedStation === station;
+}
+
+// ---------------------------------------------------------------------------
+// Page routing (middleware UX layer)
+// ---------------------------------------------------------------------------
+
+const ALL_PAGES = [
+  "/admin",
+  "/clients",
+  "/camps",
+  "/reception",
+  "/nurse",
+  "/phlebotomy",
+  "/lab",
+  "/diagnostics",
+  "/doctor",
+  "/mrd",
+  "/coordinator",
+];
+
+/** Ordered: the first entry is the role's landing page. */
+export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
+  SUPER_ADMIN: ALL_PAGES,
+  ADMIN: ALL_PAGES,
+  CAMP_COORDINATOR: [
+    "/coordinator",
+    "/camps",
+    "/reception",
+    "/nurse",
+    "/phlebotomy",
+    "/lab",
+    "/diagnostics",
+    "/doctor",
+    "/mrd",
+  ],
+  FIELD_DOCTOR: ["/doctor/field", "/diagnostics"],
+  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd"],
+  DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd"],
+  NURSE: ["/nurse"],
+  RECEPTIONIST: ["/reception", "/camps"],
+  PHLEBOTOMIST: ["/phlebotomy"],
+  LAB_TECHNICIAN: ["/lab", "/phlebotomy"],
+  DIAGNOSTIC_TECHNICIAN: ["/diagnostics"],
+  MRD_OFFICER: ["/mrd"],
+  CLIENT_HR: ["/mrd"],
+  CLIENT_COORDINATOR: ["/mrd"],
+  AUDITOR: ["/admin", "/mrd"],
+};
+
+function matchesPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(prefix + "/");
+}
+
+export function canAccessPath(role: string, pathname: string): boolean {
+  if (pathname === "/") return true;
+  const allowed = ROUTE_PERMISSIONS[role as Role];
+  if (!allowed) return false;
+  return allowed.some((p) => matchesPrefix(pathname, p));
+}
+
+export function landingPathForRole(role: string): string {
+  return ROUTE_PERMISSIONS[role as Role]?.[0] ?? "/";
+}

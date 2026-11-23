@@ -13,6 +13,21 @@ import { Search, Building2, Edit3, CheckCircle2, Clock, Lock, AlertTriangle } fr
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
+const FINDING_FIELDS = [
+  { key: "entFinding", label: "ENT", normal: "Normal" },
+  { key: "oralFinding", label: "Oral", normal: "Normal, Good Oral Hygiene" },
+  { key: "headNeckFinding", label: "Head & Neck", normal: "Normal, No Lymphadenopathy" },
+  { key: "cvsFinding", label: "Cardiovascular (CVS)", normal: "S1 S2 Normal, No Murmurs" },
+  { key: "rsFinding", label: "Respiratory (RS / Lungs & Chest)", normal: "Bilateral Vesicular Breath Sounds Clear" },
+  { key: "abdomenFinding", label: "Abdomen", normal: "Soft, No Organomegaly" },
+  { key: "cnsFinding", label: "CNS / Reflexes", normal: "Reflexes Intact, Normal" },
+  { key: "musculoskeletal", label: "Spine & Musculoskeletal", normal: "Spine and joints range of motion normal" },
+  { key: "skinInspection", label: "Skin Inspection", normal: "Normal, No occupational dermatosis" },
+  { key: "herniaHydrocele", label: "Hernia / Hydrocele", normal: "Absent" },
+] as const;
+type FindingKey = (typeof FINDING_FIELDS)[number]["key"];
+const EMPTY_FINDINGS = Object.fromEntries(FINDING_FIELDS.map((f) => [f.key, ""])) as Record<FindingKey, string>;
+
 export default function FieldDoctorPortal() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -28,18 +43,12 @@ export default function FieldDoctorPortal() {
   const [docPulse, setDocPulse] = useState("");
   const [docSpo2, setDocSpo2] = useState("");
 
-  // Physical Examination Only
-  const [doctorName] = useState("Dr. S. Mukherjee, MBBS, AFIH");
-  const [entFinding, setEntFinding] = useState("Normal");
-  const [oralFinding, setOralFinding] = useState("Normal, Good Oral Hygiene");
-  const [headNeckFinding, setHeadNeckFinding] = useState("Normal, No Lymphadenopathy");
-  const [cvsFinding, setCvsFinding] = useState("S1 S2 Normal, No Murmurs");
-  const [rsFinding, setRsFinding] = useState("Bilateral Vesicular Breath Sounds Clear");
-  const [abdomenFinding, setAbdomenFinding] = useState("Soft, No Organomegaly");
-  const [cnsFinding, setCnsFinding] = useState("Reflexes Intact, Normal");
-  const [musculoskeletal, setMusculoskeletal] = useState("Spine and joints range of motion normal");
-  const [skinInspection] = useState("Normal, No occupational dermatosis");
-  const [herniaHydrocele, setHerniaHydrocele] = useState("Absent");
+  // Physical Examination Only. Phase 1: every finding starts EMPTY and must be entered.
+  // The doctor may explicitly apply standard "normal" wording to the fields still empty
+  // (an attested action), but nothing is pre-filled.
+  const [findings, setFindings] = useState<Record<FindingKey, string>>(EMPTY_FINDINGS);
+  const setFinding = (key: FindingKey, value: string) => setFindings((f) => ({ ...f, [key]: value }));
+  const missingFindings = FINDING_FIELDS.filter((f) => !findings[f.key].trim());
   const [clinicalRemarks, setClinicalRemarks] = useState("");
   const [isSaving, setIsSaving] = useState(false);
 
@@ -73,6 +82,8 @@ export default function FieldDoctorPortal() {
     setDocBpDia(emp.doctorBpDiastolic || emp.nurseBpDiastolic || "");
     setDocPulse(emp.doctorPulseBpm || emp.nursePulseBpm || "");
     setDocSpo2(emp.doctorSpo2 || emp.nurseSpo2 || "");
+    setFindings(EMPTY_FINDINGS);
+    setClinicalRemarks("");
   };
 
   const handleToggleArrived = async () => {
@@ -110,27 +121,22 @@ export default function FieldDoctorPortal() {
       return;
     }
 
+    if (missingFindings.length > 0) {
+      alert(`Please record every examination finding. Missing: ${missingFindings.map((f) => f.label).join(", ")}`);
+      return;
+    }
+
     setIsSaving(true);
+    // Doctor identity is taken from the signed-in account on the server.
     const res = await submitFieldDoctorExam({
       employeeId: selectedEmp.id,
       campId: selectedCampId,
-      doctorName,
-      doctorId: "doc_field_01",
       rewriteVitals,
       doctorBpSystolic: docBpSys,
       doctorBpDiastolic: docBpDia,
       doctorPulseBpm: docPulse,
       doctorSpo2: docSpo2,
-      entFinding,
-      oralFinding,
-      headNeckFinding,
-      cvsFinding,
-      rsFinding,
-      abdomenFinding,
-      cnsFinding,
-      musculoskeletal,
-      skinInspection,
-      herniaHydrocele,
+      ...findings,
       clinicalRemarks,
     });
     setIsSaving(false);
@@ -348,44 +354,51 @@ export default function FieldDoctorPortal() {
                   )}
                 </div>
 
-                {/* Physical Examination Fields (Matching Medical Examination Report) */}
+                {/* Physical Examination Fields (Matching Medical Examination Report) — no defaults */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className={missingFindings.length ? "text-amber-700 font-semibold" : "text-emerald-700 font-semibold"}>
+                    {missingFindings.length
+                      ? `${missingFindings.length} finding(s) not yet recorded`
+                      : "All findings recorded"}
+                  </span>
+                  {!selectedEmp.isLocked && missingFindings.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFindings((f) => {
+                          const next = { ...f };
+                          FINDING_FIELDS.forEach((fld) => {
+                            if (!next[fld.key].trim()) next[fld.key] = fld.normal;
+                          });
+                          return next;
+                        })
+                      }
+                      className="px-3 py-1.5 border border-emerald-300 bg-emerald-50 text-emerald-800 rounded-lg font-semibold"
+                      title="Fills only the empty fields with standard normal wording. Use only after examining the employee."
+                    >
+                      I examined these: fill remaining as normal
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block font-medium mb-1">ENT</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={entFinding} onChange={(e) => setEntFinding(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Oral</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={oralFinding} onChange={(e) => setOralFinding(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Head & Neck</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={headNeckFinding} onChange={(e) => setHeadNeckFinding(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Cardiovascular (CVS)</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={cvsFinding} onChange={(e) => setCvsFinding(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Respiratory (RS / Lungs & Chest)</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={rsFinding} onChange={(e) => setRsFinding(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Abdomen</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={abdomenFinding} onChange={(e) => setAbdomenFinding(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">CNS / Reflexes</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={cnsFinding} onChange={(e) => setCnsFinding(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Spine & Musculoskeletal</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={musculoskeletal} onChange={(e) => setMusculoskeletal(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block font-medium mb-1">Hernia / Hydrocele</label>
-                    <input type="text" disabled={selectedEmp.isLocked} value={herniaHydrocele} onChange={(e) => setHerniaHydrocele(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
-                  </div>
+                  {FINDING_FIELDS.map((fld) => (
+                    <div key={fld.key}>
+                      <label className="block font-medium mb-1">
+                        {fld.label} <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        disabled={selectedEmp.isLocked}
+                        value={findings[fld.key]}
+                        onChange={(e) => setFinding(fld.key, e.target.value)}
+                        placeholder="Not recorded"
+                        className={`w-full px-3 py-1.5 border rounded-xl ${
+                          findings[fld.key].trim() ? "border-slate-300" : "border-amber-400 bg-amber-50/40"
+                        }`}
+                      />
+                    </div>
+                  ))}
                 </div>
 
                 <div className="text-xs">

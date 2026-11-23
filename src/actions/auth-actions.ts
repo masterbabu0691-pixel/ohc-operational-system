@@ -2,119 +2,111 @@
 "use server";
 
 import { db } from "@/db";
-import { users, auditLogs } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { users, loginAttempts } from "@/db/schema";
+import { and, eq, gte, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
-import { createSession, destroySession, getSession } from "@/lib/auth";
+import { createSession, destroySession } from "@/lib/auth";
+import { getCurrentUser, requireUser } from "@/lib/authz";
+import { writeAudit, getRequestMeta } from "@/lib/audit";
+import { ADMIN_ROLES, canManageUser, landingPathForRole } from "@/lib/policy";
+import { toActionError } from "@/lib/action-errors";
 import { redirect } from "next/navigation";
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MINUTES = 30;
+const IP_WINDOW_MINUTES = 15;
+const MAX_FAILURES_PER_IP = 30;
 
-// 1. Strict Authenticated Login with 5-Attempt & 30-Min Lockout
+// Single generic message for every failure path (prevents account enumeration).
+const GENERIC_LOGIN_ERROR =
+  "Invalid email or password. Accounts are locked for 30 minutes after 5 failed attempts.";
+
+// Pre-computed hash so unknown-email logins take the same time as real ones.
+const DUMMY_HASH = bcrypt.hashSync("timing-equaliser-not-a-real-password", 10);
+
+async function recordAttempt(email: string, ipAddress: string | null, success: boolean) {
+  try {
+    await db.insert(loginAttempts).values({ email, ipAddress, success });
+  } catch (err) {
+    console.error("[login attempt log failed]", err);
+  }
+}
+
+// 1. Login: IP throttling + per-account lockout (applies to ALL roles, incl. Super Admin)
 export async function loginUser(email: string, passwordPlain: string) {
   try {
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email || "").toLowerCase().trim();
+    const password = String(passwordPlain || "");
+    if (!cleanEmail || !password) return { success: false, error: GENERIC_LOGIN_ERROR };
 
-    // Fetch user record
-    const userRecords = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, cleanEmail))
-      .limit(1);
+    const { ipAddress } = await getRequestMeta();
 
-    if (userRecords.length === 0) {
-      return { success: false, error: "Invalid email or password." };
+    if (ipAddress) {
+      const since = new Date(Date.now() - IP_WINDOW_MINUTES * 60 * 1000);
+      const ipFailures = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(loginAttempts)
+        .where(
+          and(
+            eq(loginAttempts.ipAddress, ipAddress),
+            eq(loginAttempts.success, false),
+            gte(loginAttempts.createdAt, since)
+          )
+        );
+      if ((ipFailures[0]?.count ?? 0) >= MAX_FAILURES_PER_IP) {
+        return {
+          success: false,
+          error: "Too many failed sign-in attempts from this network. Please wait 15 minutes and try again.",
+        };
+      }
     }
 
+    const userRecords = await db.select().from(users).where(eq(users.email, cleanEmail)).limit(1);
     const user = userRecords[0];
 
-    if (!user.isActive) {
-      return { success: false, error: "This staff account has been deactivated. Contact Super Admin." };
+    if (!user) {
+      await bcrypt.compare(password, DUMMY_HASH);
+      await recordAttempt(cleanEmail, ipAddress, false);
+      return { success: false, error: GENERIC_LOGIN_ERROR };
     }
 
-    const isSuperAdmin = user.role === "SUPER_ADMIN";
+    const now = new Date();
+    if (user.lockedUntil && user.lockedUntil > now) {
+      await recordAttempt(cleanEmail, ipAddress, false);
+      return { success: false, error: GENERIC_LOGIN_ERROR };
+    }
 
-    // Enforce 30-minute lock on non-admin staff
-    if (!isSuperAdmin && user.lockedUntil) {
-      const now = new Date();
-      if (user.lockedUntil > now) {
-        const remainingMinutes = Math.ceil(
-          (user.lockedUntil.getTime() - now.getTime()) / (1000 * 60)
+    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
+
+    if (!isPasswordValid || !user.isActive) {
+      await recordAttempt(cleanEmail, ipAddress, false);
+      // Lockout expired → start counting afresh.
+      const base = user.lockedUntil && user.lockedUntil <= now ? 0 : user.failedAttempts;
+      const attempts = base + 1;
+
+      if (attempts >= MAX_FAILED_ATTEMPTS) {
+        await db
+          .update(users)
+          .set({ failedAttempts: attempts, lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000) })
+          .where(eq(users.id, user.id));
+        await writeAudit(
+          { id: user.id, role: user.role },
+          { action: "SECURITY_LOCKOUT_TRIGGERED", entityType: "USER", entityId: user.id, newState: { attempts } }
         );
-        return {
-          success: false,
-          error: `Account ${user.email} is locked due to 5 consecutive failed attempts. Try again in ${remainingMinutes} minute(s).`,
-          isLocked: true,
-          lockedEmail: user.email,
-          remainingMinutes,
-        };
-      } else {
-        // Lockout expired: auto-heal and reset
-        await db
-          .update(users)
-          .set({ failedAttempts: 0, lockedUntil: null })
-          .where(eq(users.id, user.id));
-      }
-    }
-
-    // Verify Password Hash
-    const isPasswordValid = await bcrypt.compare(passwordPlain, user.passwordHash);
-
-    if (!isPasswordValid) {
-      if (isSuperAdmin) {
-        return { success: false, error: "Invalid credentials." };
-      }
-
-      const currentAttempts = user.failedAttempts + 1;
-
-      // Lock on 5th failure
-      if (currentAttempts >= MAX_FAILED_ATTEMPTS) {
-        const lockUntilDate = new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000);
-
-        await db
-          .update(users)
-          .set({
-            failedAttempts: currentAttempts,
-            lockedUntil: lockUntilDate,
-          })
-          .where(eq(users.id, user.id));
-
-        // Audit log security lockout event
-        await db.insert(auditLogs).values({
-          userId: user.id,
-          userRole: user.role,
-          action: "SECURITY_LOCKOUT_TRIGGERED",
-          entityType: "USER",
-          entityId: user.email,
-        });
-
-        return {
-          success: false,
-          error: `Security Lockout: 5 failed attempts reached. Account ${user.email} is locked for 30 minutes.`,
-          isLocked: true,
-          lockedEmail: user.email,
-          remainingMinutes: LOCKOUT_DURATION_MINUTES,
-        };
       } else {
         await db
           .update(users)
-          .set({ failedAttempts: currentAttempts })
+          .set({ failedAttempts: attempts, lockedUntil: null })
           .where(eq(users.id, user.id));
-
-        const attemptsLeft = MAX_FAILED_ATTEMPTS - currentAttempts;
-        return {
-          success: false,
-          error: `Invalid credentials. ${attemptsLeft} attempt(s) remaining before 30-minute security lockout.`,
-        };
       }
+      return { success: false, error: GENERIC_LOGIN_ERROR };
     }
 
-    // Login Succeeded: Reset attempts & initialize secure session
     await db
       .update(users)
-      .set({ failedAttempts: 0, lockedUntil: null })
+      .set({ failedAttempts: 0, lockedUntil: null, lastLoginAt: now })
       .where(eq(users.id, user.id));
+    await recordAttempt(cleanEmail, ipAddress, true);
 
     await createSession({
       userId: user.id,
@@ -122,126 +114,59 @@ export async function loginUser(email: string, passwordPlain: string) {
       email: user.email,
       role: user.role,
       assignedClientId: user.assignedClientId,
+      tv: user.tokenVersion,
     });
 
-    await db.insert(auditLogs).values({
-      userId: user.id,
-      userRole: user.role,
-      action: "LOGIN_SUCCESS",
-      entityType: "AUTH",
-      entityId: user.id,
-    });
+    await writeAudit({ id: user.id, role: user.role }, { action: "LOGIN_SUCCESS", entityType: "AUTH", entityId: user.id });
 
-    return { success: true, role: user.role };
+    return { success: true, role: user.role, landingPath: landingPathForRole(user.role) };
   } catch (err: unknown) {
     console.error("Login action error:", err);
-    return { success: false, error: "Authentication system error." };
+    return { success: false, error: "The sign-in service is unavailable. Please try again shortly." };
   }
 }
 
-// 2. Strict In-App Unlock (Only callable by active Super Admin session)
+// 2. Unlock an account (Admin only; only a Super Admin may unlock Super Admin/Admin accounts)
 export async function secureUnlockAccount(targetEmail: string) {
   try {
-    const session = await getSession();
+    const actor = await requireUser(ADMIN_ROLES);
+    const cleanEmail = String(targetEmail || "").toLowerCase().trim();
 
-    // Boundary check: strictly verify caller is Super Admin
-    if (!session || session.role !== "SUPER_ADMIN") {
-      return {
-        success: false,
-        error: "Unauthorized: Only an authenticated Super Administrator can reset account locks.",
-      };
+    const target = (
+      await db.select({ id: users.id, role: users.role }).from(users).where(eq(users.email, cleanEmail)).limit(1)
+    )[0];
+    if (!target) return { success: false, error: "Account not found." };
+    if (!canManageUser(actor.role, target.role)) {
+      return { success: false, error: "Only a Super Admin can unlock administrator accounts." };
     }
 
-    const cleanEmail = targetEmail.toLowerCase().trim();
-
-    await db
-      .update(users)
-      .set({
-        failedAttempts: 0,
-        lockedUntil: null,
-      })
-      .where(eq(users.email, cleanEmail));
-
-    await db.insert(auditLogs).values({
-      userId: session.userId,
-      userRole: session.role,
-      action: "ADMIN_MANUAL_ACCOUNT_UNLOCK",
-      entityType: "USER",
-      entityId: cleanEmail,
-    });
+    await db.update(users).set({ failedAttempts: 0, lockedUntil: null }).where(eq(users.id, target.id));
+    await writeAudit(actor, { action: "ADMIN_MANUAL_ACCOUNT_UNLOCK", entityType: "USER", entityId: target.id });
 
     return { success: true };
   } catch (err: unknown) {
-    console.error("Secure unlock error:", err);
-    return { success: false, error: "Failed to unlock account." };
+    return { success: false, error: toActionError(err, "Failed to unlock account.") };
   }
 }
 
-// 3. Secure Logout
+// 3. Logout
 export async function logoutUser() {
+  const user = await getCurrentUser().catch(() => null);
+  if (user) await writeAudit(user, { action: "LOGOUT", entityType: "AUTH", entityId: user.id });
   await destroySession();
   redirect("/login");
 }
 
-// 4. Default Accounts Initializer
-export async function seedInitialAdmin() {
+// 4. Current user (for role-aware navigation). Returns only non-sensitive fields.
+export async function getCurrentUserSummary() {
   try {
-    const salt = await bcrypt.genSalt(10);
-    const hash = await bcrypt.hash("Admin@123", salt);
-
-    // Super Admin
-    await db
-      .insert(users)
-      .values({
-        id: "usr_superadmin",
-        name: "Super Administrator",
-        email: "admin@ohc.com",
-        passwordHash: hash,
-        role: "SUPER_ADMIN",
-        isActive: true,
-      })
-      .onConflictDoUpdate({
-        target: users.email,
-        set: { passwordHash: hash, failedAttempts: 0, lockedUntil: null },
-      });
-
-    // Doctor
-    await db
-      .insert(users)
-      .values({
-        id: "usr_doctor",
-        name: "Dr.Ronaksinh Solanki, MBBS, CIH",
-        email: "doctor@ohc.com",
-        passwordHash: hash,
-        role: "DOCTOR_EXAMINER",
-        isActive: true,
-      })
-      .onConflictDoUpdate({
-        target: users.email,
-        set: { passwordHash: hash, failedAttempts: 0, lockedUntil: null },
-      });
-
-    // Receptionist
-    await db
-      .insert(users)
-      .values({
-        id: "usr_reception",
-        name: "Camp Receptionist",
-        email: "reception@ohc.com",
-        passwordHash: hash,
-        role: "RECEPTIONIST",
-        isActive: true,
-      })
-      .onConflictDoUpdate({
-        target: users.email,
-        set: { passwordHash: hash, failedAttempts: 0, lockedUntil: null },
-      });
-
-    return { success: true };
-  } catch (err: unknown) {
-    return {
-      success: false,
-      error: err instanceof Error ? err.message : "Failed to seed initial accounts.",
-    };
+    const user = await getCurrentUser();
+    if (!user) return null;
+    return { name: user.name, email: user.email, role: user.role };
+  } catch {
+    return null;
   }
 }
+
+// NOTE: The former `seedInitialAdmin()` server action (which reset default accounts to a
+// hardcoded password) has been removed. Use the one-time CLI: `npm run admin:bootstrap`.

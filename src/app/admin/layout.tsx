@@ -2,7 +2,7 @@
 // src/app/admin/layout.tsx
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -23,9 +23,16 @@ import {
   ShieldAlert,
   LogOut,
 } from "lucide-react";
+import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
+import { canAccessPath } from "@/lib/policy";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const [me, setMe] = useState<{ name: string; email: string; role: string } | null>(null);
+
+  useEffect(() => {
+    getCurrentUserSummary().then(setMe);
+  }, []);
 
   const routineItems = [
     { title: "Dashboard Home", href: "/admin", icon: LayoutDashboard },
@@ -45,6 +52,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Camp Coordinator", href: "/coordinator", icon: ShieldAlert, color: "text-amber-400" },
   ];
 
+  // Navigation is filtered by role for convenience; the server enforces access on every action.
+  const visibleItems = me ? routineItems.filter((item) => canAccessPath(me.role, item.href.split("?")[0])) : [];
+
   return (
     <div className="h-screen w-screen bg-[#F8FAFC] flex flex-col md:flex-row antialiased font-sans overflow-hidden">
       {/* Dark Navy Routine Sidebar */}
@@ -57,14 +67,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
             <div className="mt-2">
               <span className="inline-block px-2 py-0.5 rounded text-[9px] font-bold bg-[#005f5f] text-teal-200 uppercase tracking-wider">
-                ROLE: SUPER_ADMIN
+                ROLE: {me?.role ?? "…"}
               </span>
             </div>
           </div>
 
           {/* Routine Workstation Links */}
           <nav className="space-y-0.5 overflow-y-auto flex-1 pr-1">
-            {routineItems.map((item) => {
+            {visibleItems.map((item) => {
               const Icon = item.icon;
               const isActive =
                 pathname === item.href ||
@@ -89,14 +99,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
         {/* User Info & Logout */}
         <div className="pt-2 border-t border-slate-800/80 px-2 space-y-1 shrink-0">
-          <div className="text-[11px] font-bold text-slate-300 truncate">DR Ankit Patel</div>
-          <Link
-            href="/login"
-            className="flex items-center space-x-1.5 text-[11px] font-bold text-rose-400 hover:text-rose-300 transition"
-          >
-            <LogOut className="w-3 h-3" />
-            <span>Log Out</span>
-          </Link>
+          <div className="text-[11px] font-bold text-slate-300 truncate" title={me?.email}>
+            {me?.name ?? ""}
+          </div>
+          {/* Real logout: server action destroys the session cookie (a plain link to /login did not). */}
+          <form action={logoutUser}>
+            <button
+              type="submit"
+              className="flex items-center space-x-1.5 text-[11px] font-bold text-rose-400 hover:text-rose-300 transition"
+            >
+              <LogOut className="w-3 h-3" />
+              <span>Log Out</span>
+            </button>
+          </form>
         </div>
       </aside>
 

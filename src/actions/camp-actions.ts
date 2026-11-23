@@ -1,4 +1,3 @@
-// Last Updated: 21-11-2026 16:14 IST
 // src/actions/camp-actions.ts
 "use server";
 
@@ -6,34 +5,38 @@ import { db } from "@/db";
 import { camps, clients, clientPackages, agencies, employees, services } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and, inArray } from "drizzle-orm";
+import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser } from "@/lib/authz";
+import { writeAudit } from "@/lib/audit";
+import { COORDINATOR_ROLES, RECEPTION_ROLES } from "@/lib/policy";
+import { CLINICAL_RANGES, ValidationError, cleanText, toActionError } from "@/lib/action-errors";
+
+const MAX_IMPORT_ROWS = 5000;
+const ALLOWED_GENDERS = new Set(["MALE", "FEMALE", "OTHER"]);
 
 export async function getClientsForCamp() {
   try {
-    const allClients = await db.select().from(clients).where(eq(clients.isActive, true));
+    const user = await requireUser(RECEPTION_ROLES);
+    const scope = clientScopeOf(user);
 
-    const list = await Promise.all(
-      allClients.map(async (client) => {
-        const pkgs = await db
-          .select()
-          .from(clientPackages)
-          .where(eq(clientPackages.clientId, client.id));
+    const allClients = await db
+      .select()
+      .from(clients)
+      .where(scope ? and(eq(clients.isActive, true), eq(clients.id, scope)) : eq(clients.isActive, true));
+    if (allClients.length === 0) return [];
 
-        const agns = await db
-          .select()
-          .from(agencies)
-          .where(eq(agencies.clientId, client.id));
+    const ids = allClients.map((c) => c.id);
+    const [pkgs, agns] = await Promise.all([
+      db.select().from(clientPackages).where(inArray(clientPackages.clientId, ids)),
+      db.select().from(agencies).where(inArray(agencies.clientId, ids)),
+    ]);
 
-        return {
-          ...client,
-          packages: pkgs,
-          agencies: agns,
-        };
-      })
-    );
-
-    return list;
-  } catch (err: any) {
+    return allClients.map((client) => ({
+      ...client,
+      packages: pkgs.filter((p) => p.clientId === client.id),
+      agencies: agns.filter((a) => a.clientId === client.id),
+    }));
+  } catch (err: unknown) {
     console.error("Error fetching clients for camp:", err);
     return [];
   }
@@ -48,32 +51,49 @@ export async function createCamp(formData: {
   endDate: string;
 }) {
   try {
-    const campId = `cmp_${nanoid(10)}`;
+    const actor = await requireUser(COORDINATOR_ROLES);
+    assertClientAccess(actor, formData.clientId);
 
-    await db.insert(camps).values({
+    const name = cleanText(formData.name);
+    const location = cleanText(formData.location);
+    if (!name || !location) throw new ValidationError("Camp name and location are required.");
+    if (!formData.startDate || !formData.endDate) throw new ValidationError("Start and end dates are required.");
+    if (formData.endDate < formData.startDate) throw new ValidationError("End date cannot be before start date.");
+
+    const pkg = await db
+      .select({ id: clientPackages.id })
+      .from(clientPackages)
+      .where(and(eq(clientPackages.id, formData.packageId), eq(clientPackages.clientId, formData.clientId)))
+      .limit(1);
+    if (pkg.length === 0) throw new ValidationError("The selected package does not belong to this client.");
+
+    const campId = `cmp_${nanoid(10)}`;
+    const values = {
       id: campId,
       clientId: formData.clientId,
       packageId: formData.packageId,
-      name: formData.name.trim(),
-      location: formData.location.trim(),
+      name,
+      location,
       startDate: formData.startDate,
       endDate: formData.endDate,
       status: "ACTIVE",
-    });
+    };
+    await db.insert(camps).values(values);
+    await writeAudit(actor, { action: "CAMP_CREATED", entityType: "CAMP", entityId: campId, newState: values });
 
     revalidatePath("/camps");
     revalidatePath("/admin");
     return { success: true, campId };
-  } catch (error: any) {
-    console.error("Error creating camp:", error);
-    const msg = error.cause?.message || error.detail || error.message;
-    return { success: false, error: msg };
+  } catch (error: unknown) {
+    return { success: false, error: toActionError(error) };
   }
 }
 
 export async function getCampsList() {
   try {
-    return await db
+    const user = await requireUser();
+    const scope = clientScopeOf(user);
+    const q = db
       .select({
         id: camps.id,
         name: camps.name,
@@ -87,8 +107,8 @@ export async function getCampsList() {
         packageId: camps.packageId,
       })
       .from(camps)
-      .innerJoin(clients, eq(camps.clientId, clients.id))
-      .orderBy(desc(camps.createdAt));
+      .innerJoin(clients, eq(camps.clientId, clients.id));
+    return await (scope ? q.where(eq(camps.clientId, scope)) : q).orderBy(desc(camps.createdAt));
   } catch {
     return [];
   }
@@ -96,12 +116,12 @@ export async function getCampsList() {
 
 export async function bulkUploadEmployees(
   campId: string,
-  clientId: string,
+  _clientIdFromClient: string,
   rows: Array<{
     empCode: string;
     fullName: string;
-    age: number;
-    gender: string;
+    age?: number | string | null;
+    gender?: string | null;
     department?: string;
     designation?: string;
     agencyName?: string;
@@ -111,6 +131,14 @@ export async function bulkUploadEmployees(
   }>
 ) {
   try {
+    const actor = await requireUser(RECEPTION_ROLES);
+    // The client is always derived from the camp; the client-supplied id is ignored.
+    const camp = await assertCampAccess(actor, campId);
+    const clientId = camp.clientId;
+
+    if (!Array.isArray(rows) || rows.length === 0) throw new ValidationError("No rows to import.");
+    if (rows.length > MAX_IMPORT_ROWS) throw new ValidationError(`Import is limited to ${MAX_IMPORT_ROWS} rows per file.`);
+
     const [clientAgencies, campRows, allServices] = await Promise.all([
       db.select().from(agencies).where(eq(agencies.clientId, clientId)),
       db.select({ packageId: camps.packageId }).from(camps).where(eq(camps.id, campId)).limit(1),
@@ -128,84 +156,142 @@ export async function bulkUploadEmployees(
     }
 
     const defaultAgency = clientAgencies[0]?.id || null;
+    const rowErrors: string[] = [];
+    let missingAge = 0;
+    let missingGender = 0;
 
-    const recordsToInsert = rows
-      .filter((r) => r.empCode && r.fullName)
-      .map((row) => {
-        const matchedAgency =
-          clientAgencies.find(
-            (a) => a.name.toLowerCase() === (row.agencyName || "").trim().toLowerCase()
-          )?.id || defaultAgency;
+    const recordsToInsert = rows.flatMap((row, idx) => {
+      const lineNo = idx + 2; // header is row 1 in the spreadsheet
+      const empCode = cleanText(row.empCode)?.toUpperCase();
+      const fullName = cleanText(row.fullName);
+      if (!empCode || !fullName) {
+        rowErrors.push(`Row ${lineNo}: Employee code and full name are required.`);
+        return [];
+      }
 
-        const cleanCode = row.empCode.trim().toUpperCase();
-        const uniquePreUhid = `PRE-${clientId.slice(-4)}-${cleanCode}-${nanoid(4)}`;
+      // Never invent demographics: blank → NULL, invalid → row rejected.
+      let age: number | null = null;
+      const rawAge = row.age === null || row.age === undefined ? "" : String(row.age).trim();
+      if (rawAge) {
+        const n = Number(rawAge);
+        if (!Number.isInteger(n) || n < CLINICAL_RANGES.age.min || n > CLINICAL_RANGES.age.max) {
+          rowErrors.push(`Row ${lineNo} (${empCode}): invalid age "${rawAge}".`);
+          return [];
+        }
+        age = n;
+      } else missingAge++;
 
-        let assignedServiceIds: string[] | null = null;
-        let specialContainerRequired = false;
-        let specialContainerName: string | null = null;
+      let gender: string | null = null;
+      const rawGender = cleanText(row.gender)?.toUpperCase() || null;
+      if (rawGender) {
+        const normalized = rawGender === "M" ? "MALE" : rawGender === "F" ? "FEMALE" : rawGender;
+        if (!ALLOWED_GENDERS.has(normalized)) {
+          rowErrors.push(`Row ${lineNo} (${empCode}): unrecognised gender "${rawGender}".`);
+          return [];
+        }
+        gender = normalized;
+      } else missingGender++;
 
-        if (row.tests && row.tests.trim()) {
-          const tokens = row.tests
-            .split(/[,;|]+/)
-            .map((t) => t.trim().toLowerCase())
-            .filter(Boolean);
+      const matchedAgency =
+        clientAgencies.find((a) => a.name.toLowerCase() === (row.agencyName || "").trim().toLowerCase())?.id ||
+        defaultAgency;
 
-          const extraIds: string[] = [];
-          for (const tok of tokens) {
-            const matchedSrv = allServices.find(
-              (s) =>
-                s.code.toLowerCase() === tok ||
-                s.id.toLowerCase() === tok ||
-                s.name.toLowerCase().includes(tok)
-            );
-            if (matchedSrv) {
-              extraIds.push(matchedSrv.id);
-              if (matchedSrv.subCategory === "Special Test") {
-                specialContainerRequired = true;
-                specialContainerName = matchedSrv.name;
-              }
+      const uniquePreUhid = `PRE-${clientId.slice(-4)}-${empCode}-${nanoid(4)}`;
+
+      let assignedServiceIds: string[] | null = null;
+      let specialContainerRequired = false;
+      let specialContainerName: string | null = null;
+
+      if (row.tests && row.tests.trim()) {
+        const tokens = row.tests
+          .split(/[,;|]+/)
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean);
+
+        const extraIds: string[] = [];
+        for (const tok of tokens) {
+          const matchedSrv = allServices.find(
+            (s) => s.code.toLowerCase() === tok || s.id.toLowerCase() === tok || s.name.toLowerCase().includes(tok)
+          );
+          if (matchedSrv) {
+            extraIds.push(matchedSrv.id);
+            if (matchedSrv.subCategory === "Special Test") {
+              specialContainerRequired = true;
+              specialContainerName = matchedSrv.name;
             }
-          }
-
-          if (extraIds.length > 0) {
-            assignedServiceIds = Array.from(new Set([...basePackageServiceIds, ...extraIds]));
+          } else {
+            rowErrors.push(`Row ${lineNo} (${empCode}): test "${tok}" not found in the service catalogue (ignored).`);
           }
         }
 
-        return {
+        if (extraIds.length > 0) {
+          assignedServiceIds = Array.from(new Set([...basePackageServiceIds, ...extraIds]));
+        }
+      }
+
+      return [
+        {
           id: `emp_${nanoid(10)}`,
           uhid: uniquePreUhid,
-          clientId: clientId,
+          clientId,
           agencyId: matchedAgency,
-          campId: campId,
-          empCode: cleanCode,
-          fullName: row.fullName.trim(),
-          age: Number(row.age) || 30,
-          gender: (row.gender || "MALE").toUpperCase().trim(),
-          department: row.department?.trim() || null,
-          designation: row.designation?.trim() || null,
-          phone: row.phone?.trim() || null,
-          bloodGroup: row.bloodGroup?.trim() || null,
+          campId,
+          empCode,
+          fullName,
+          age,
+          gender,
+          department: cleanText(row.department),
+          designation: cleanText(row.designation),
+          phone: cleanText(row.phone),
+          bloodGroup: cleanText(row.bloodGroup),
           assignedServiceIds,
           specialContainerRequired,
           specialContainerName,
           checkInStatus: "PRE_REGISTERED" as const,
-        };
-      });
+        },
+      ];
+    });
 
     if (recordsToInsert.length === 0) {
-      return { success: false, error: "No valid employee rows to insert" };
+      return { success: false, error: "No valid employee rows to insert.", rowErrors };
     }
 
-    await db.insert(employees).values(recordsToInsert).onConflictDoNothing();
+    // (client_id, emp_code) is unique: existing employees are skipped, not overwritten.
+    // TODO(Phase 2): Person/CampVisit split so returning employees can join a new camp.
+    const inserted = await db
+      .insert(employees)
+      .values(recordsToInsert)
+      .onConflictDoNothing()
+      .returning({ id: employees.id });
+
+    const skippedExisting = recordsToInsert.length - inserted.length;
+
+    await writeAudit(actor, {
+      action: "EMPLOYEE_BULK_IMPORT",
+      entityType: "CAMP",
+      entityId: campId,
+      newState: {
+        submittedRows: rows.length,
+        inserted: inserted.length,
+        skippedExisting,
+        rejectedRows: rows.length - recordsToInsert.length,
+        missingAge,
+        missingGender,
+      },
+    });
 
     revalidatePath("/camps");
     revalidatePath("/reception");
-    return { success: true, count: recordsToInsert.length };
-  } catch (error: any) {
-    console.error("Bulk upload error:", error);
-    const detailedMessage =
-      error.cause?.message || error.detail || error.message || "Database query failed";
-    return { success: false, error: detailedMessage };
+    return {
+      success: true,
+      count: inserted.length,
+      skippedExisting,
+      rejected: rows.length - recordsToInsert.length,
+      missingAge,
+      missingGender,
+      rowErrors: rowErrors.slice(0, 200),
+    };
+  } catch (error: unknown) {
+    return { success: false, error: toActionError(error) };
   }
 }

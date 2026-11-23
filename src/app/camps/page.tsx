@@ -94,8 +94,9 @@ export default function CampsPage() {
         .map((row: any) => ({
           empCode: String(row["Emp Code"] || row["Employee Code"] || row["emp_code"] || "").trim(),
           fullName: String(row["Full Name"] || row["Name"] || row["full_name"] || "").trim(),
-          age: Number(row["Age"] || row["age"] || 30),
-          gender: String(row["Gender"] || row["gender"] || "MALE").toUpperCase(),
+          // Blank cells stay blank: the server stores NULL instead of inventing values.
+          age: String(row["Age"] ?? row["age"] ?? "").trim() || null,
+          gender: String(row["Gender"] ?? row["gender"] ?? "").trim() || null,
           department: String(row["Department"] || row["dept"] || ""),
           designation: String(row["Designation"] || row["role"] || ""),
           agencyName: String(row["Agency"] || row["Contractor"] || ""),
@@ -128,7 +129,13 @@ export default function CampsPage() {
     setIsUploading(false);
 
     if (res.success) {
-      setMessage(`Successfully pre-registered ${res.count} employees!`);
+      const parts = [`Pre-registered ${res.count} new employee(s).`];
+      if (res.skippedExisting) parts.push(`${res.skippedExisting} already existed for this client and were skipped.`);
+      if (res.rejected) parts.push(`${res.rejected} row(s) rejected.`);
+      if (res.missingAge || res.missingGender)
+        parts.push(`Missing data left blank — age: ${res.missingAge ?? 0}, gender: ${res.missingGender ?? 0}.`);
+      if (res.rowErrors?.length) parts.push(`First issues: ${res.rowErrors.slice(0, 5).join(" | ")}`);
+      setMessage(parts.join(" "));
       setParsedRows([]);
       setFileName("");
     } else {

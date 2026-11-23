@@ -1,10 +1,13 @@
 // src/lib/auth.ts
+// Session cookie creation & signature verification. NOTE: a valid signature alone is
+// not sufficient authorization — server actions must call requireUser() (src/lib/authz.ts),
+// which re-validates the user row (active, current role, token version) on every call.
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import { getJwtSecretKey } from "@/lib/env";
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || "ohc-super-secure-production-jwt-secret-key-32chars"
-);
+export const SESSION_COOKIE = "ohc_session";
+const SESSION_HOURS = 8;
 
 export interface UserSession {
   userId: string;
@@ -12,44 +15,53 @@ export interface UserSession {
   email: string;
   role: string;
   assignedClientId?: string | null;
+  /** users.token_version at login time; a mismatch revokes the session. */
+  tv: number;
 }
 
-// 1. Create secure HTTP-only encrypted session cookie
 export async function createSession(user: UserSession) {
   const token = await new SignJWT({ ...user })
     .setProtectedHeader({ alg: "HS256" })
+    .setSubject(user.userId)
     .setIssuedAt()
-    .setExpirationTime("8h") // 8-hour shift duration
-    .sign(JWT_SECRET);
+    .setExpirationTime(`${SESSION_HOURS}h`)
+    .sign(getJwtSecretKey());
 
   const cookieStore = await cookies();
-  cookieStore.set("ohc_session", token, {
+  cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 60 * 60 * 8, // 8 hours
+    maxAge: 60 * 60 * SESSION_HOURS,
   });
 
   return token;
 }
 
-// 2. Read and verify active session
+/** Verifies the cookie signature/expiry only. Use requireUser() for authorization. */
 export async function getSession(): Promise<UserSession | null> {
   const cookieStore = await cookies();
-  const token = cookieStore.get("ohc_session")?.value;
+  const token = cookieStore.get(SESSION_COOKIE)?.value;
   if (!token) return null;
 
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
-    return payload as unknown as UserSession;
-  } catch (err) {
+    const { payload } = await jwtVerify(token, getJwtSecretKey(), { algorithms: ["HS256"] });
+    if (typeof payload.userId !== "string" || typeof payload.role !== "string") return null;
+    return {
+      userId: payload.userId,
+      name: String(payload.name ?? ""),
+      email: String(payload.email ?? ""),
+      role: payload.role,
+      assignedClientId: (payload.assignedClientId as string | null | undefined) ?? null,
+      tv: typeof payload.tv === "number" ? payload.tv : -1,
+    };
+  } catch {
     return null;
   }
 }
 
-// 3. Destroy session cookie on logout
 export async function destroySession() {
   const cookieStore = await cookies();
-  cookieStore.delete("ohc_session");
+  cookieStore.delete(SESSION_COOKIE);
 }
