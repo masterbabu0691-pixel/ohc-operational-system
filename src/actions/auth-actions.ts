@@ -133,7 +133,7 @@ export async function loginUser(email: string, passwordPlain: string) {
     });
 
     return { success: true, role: user.role };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Login action error:", err);
     return { success: false, error: "Authentication system error." };
   }
@@ -171,7 +171,7 @@ export async function secureUnlockAccount(targetEmail: string) {
     });
 
     return { success: true };
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("Secure unlock error:", err);
     return { success: false, error: "Failed to unlock account." };
   }
@@ -210,7 +210,7 @@ export async function seedInitialAdmin() {
       .insert(users)
       .values({
         id: "usr_doctor",
-        name: "Dr. S. Mukherjee, MBBS, AFIH",
+        name: "Dr.Ronaksinh Solanki, MBBS, CIH",
         email: "doctor@ohc.com",
         passwordHash: hash,
         role: "DOCTOR_EXAMINER",
@@ -238,7 +238,10 @@ export async function seedInitialAdmin() {
       });
 
     return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err.message };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to seed initial accounts.",
+    };
   }
 }
