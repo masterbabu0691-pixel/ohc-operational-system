@@ -3,6 +3,7 @@ import {
   ALL_ROLES,
   canAccessClient,
   canAccessPath,
+  canApproveUnlock,
   canManageUser,
   landingPathForRole,
   ROUTE_PERMISSIONS,
@@ -80,6 +81,27 @@ describe("station permissions", () => {
     expect(technicianStationAllowed(tech, "ECG")).toBe(true);
     expect(technicianStationAllowed(tech, "CHEST_XRAY")).toBe(false);
     expect(technicianStationAllowed({ role: "DIAGNOSTIC_TECHNICIAN", assignedStation: null }, "CHEST_XRAY")).toBe(true);
+  });
+});
+
+describe("editing saved data (owner decision 24-11-2026)", () => {
+  it("Camp Coordinator and Super Admin approve station unlocks; Admin does not", () => {
+    expect(canApproveUnlock("CAMP_COORDINATOR", "NURSING_STATION")).toBe(true);
+    expect(canApproveUnlock("SUPER_ADMIN", "PHLEBOTOMY")).toBe(true);
+    expect(canApproveUnlock("ADMIN", "NURSING_STATION")).toBe(false);
+  });
+  it("only Super Admin reopens a signed doctor report", () => {
+    for (const st of ["OFFICE_DOCTOR_REVIEW", "DOCTOR_EXAMINATION"] as const) {
+      expect(canApproveUnlock("SUPER_ADMIN", st)).toBe(true);
+      expect(canApproveUnlock("CAMP_COORDINATOR", st)).toBe(false);
+      expect(canApproveUnlock("ADMIN", st)).toBe(false);
+      expect(canApproveUnlock("OFFICE_DOCTOR", st)).toBe(false);
+    }
+  });
+  it("desk roles never approve unlocks", () => {
+    for (const role of ["NURSE", "RECEPTIONIST", "PHLEBOTOMIST", "LAB_TECHNICIAN", "AUDITOR", "CLIENT_HR"]) {
+      expect(canApproveUnlock(role, "NURSING_STATION")).toBe(false);
+    }
   });
 });
 

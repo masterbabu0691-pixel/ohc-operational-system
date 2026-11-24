@@ -4,13 +4,14 @@
 
 import { db } from "@/db";
 import { employees, diagnosticRecords, doctorReviews, stationChecklist } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
 import { assertCampAccess, assertEmployeeInCamp, clinicianDisplayName, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { DOCTOR_ROLES, OVERSIGHT_READ_ROLES, SIGNING_DOCTOR_ROLES } from "@/lib/policy";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
+import { SIGNED_REPORT_LOCKED_MESSAGE, isSignedReportReopenedSince } from "@/lib/signed-records";
 
 // 1. Get Doctor Review Queue with diagnostic status
 export async function getDoctorQueue(campId: string) {
@@ -112,13 +113,19 @@ export async function saveDoctorReview(formData: {
       recommendations: cleanText(formData.recommendations),
       doctorSignatureUrl: formData.signatureDataUrl || null,
       isSigned: true,
-      signedAt: new Date(),
+      // Database clock (not the app server's) so it compares reliably with audit timestamps.
+      signedAt: sql`now()`,
     };
 
-    // TODO(Phase 4): versioned reviews; the previous signed review is preserved in the audit log.
+    // TODO(Phase 5): versioned reviews; the previous signed review is preserved in the audit log.
     const previousReview = (
       await db.select().from(doctorReviews).where(eq(doctorReviews.employeeId, formData.employeeId)).limit(1)
     )[0];
+
+    // A signed report cannot be silently re-signed: a Super Admin must reopen it first.
+    if (previousReview?.isSigned && !(await isSignedReportReopenedSince(formData.employeeId, previousReview.signedAt))) {
+      throw new ValidationError(SIGNED_REPORT_LOCKED_MESSAGE);
+    }
 
     await db
       .insert(doctorReviews)
@@ -127,7 +134,7 @@ export async function saveDoctorReview(formData: {
 
     await db
       .update(stationChecklist)
-      .set({ status: "COMPLETED", arrivalStatus: "COMPLETED", completedAt: new Date(), completedBy: doctorName })
+      .set({ status: "COMPLETED", arrivalStatus: "COMPLETED", isLocked: true, completedAt: new Date(), completedBy: doctorName })
       .where(
         and(
           eq(stationChecklist.employeeId, formData.employeeId),
@@ -143,7 +150,11 @@ export async function saveDoctorReview(formData: {
       previousState: previousReview
         ? { ...previousReview, doctorSignatureUrl: previousReview.doctorSignatureUrl ? "[signature image]" : null }
         : null,
-      newState: { ...values, doctorSignatureUrl: values.doctorSignatureUrl ? "[signature image]" : null },
+      newState: {
+        ...values,
+        signedAt: undefined,
+        doctorSignatureUrl: values.doctorSignatureUrl ? "[signature image]" : null,
+      },
     });
 
     revalidatePath("/doctor");

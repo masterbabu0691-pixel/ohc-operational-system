@@ -18,7 +18,8 @@ for (const [id, v] of Object.entries(manifest.node)) {
 let pass = 0, fail = 0;
 const results = [];
 function check(name, ok, detail = "") {
-  ok ? pass++ : fail++;
+  if (ok) pass++;
+  else fail++;
   results.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
 }
 
@@ -162,8 +163,10 @@ let uhidA1;
   check("Check-in without height/weight stores NO BMI (previously 22.0)", r1.value?.success === true && (r1.value?.bmi === null || r1.value?.bmi === "$undefined" || r1.value?.bmi === undefined), JSON.stringify(r1.value));
   uhidA1 = r1.value?.uhid;
   check("Permanent UHID issued from the DB sequence", /^UHID-\d{4}-\d{6}$/.test(uhidA1 || ""), uhidA1);
-  const r2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.reception });
-  check("Repeat check-in keeps the SAME UHID (previously regenerated)", r2.value?.uhid === uhidA1, `${uhidA1} -> ${r2.value?.uhid}`);
+  const recepEdit = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.reception });
+  check("RECEPTIONIST cannot change an existing check-in (needs Coordinator/Super Admin)", refused(recepEdit), recepEdit.value?.error);
+  const r2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.coordinator, path: "/reception" });
+  check("Coordinator correction keeps the SAME UHID (previously regenerated)", r2.value?.uhid === uhidA1, `${uhidA1} -> ${r2.value?.uhid}`);
   check("BMI is calculated when height and weight are entered", r2.value?.bmi === "23.7", r2.value?.bmi);
   const bad = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA2", campId: "cmp_testA", heightCm: "1720", weightKg: "70" }], { cookie: S.reception });
   check("Implausible height (1720 cm) is rejected, not stored", bad.value?.success === false, bad.value?.error);
@@ -230,8 +233,33 @@ const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "N
   check("Office doctor signs; spoofed name/reg-no in the request are IGNORED",
     sign.value?.success === true && sign.value?.doctorName === "TEST Dr Office Doctor, MBBS, AFIH" && /TEST-OD-2002/.test(sign.value?.doctorRegNo || ""),
     `${sign.value?.doctorName} / ${sign.value?.doctorRegNo}`);
+  // --- Phase 1.1: signed report is locked; only Super Admin can reopen
+  const silent = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT_WITH_CONDITION", adviceSummary: "Use hearing protection" }], { cookie: S.officedoctor });
+  check("Signed report cannot be silently re-signed", refused(silent) && /Super Admin must reopen/.test(silent.value.error), silent.value?.error);
+  const reqReopen = await call("clinical-actions.requestCorrectionUnlock", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "OFFICE_DOCTOR_REVIEW", reason: "Audiometry result reviewed late" }], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Doctor can request a reopen with a reason", reqReopen.value?.success === true, reqReopen.value?.error);
+  const list = await call("clinical-actions.getCorrectionRequests", ["cmp_testA"], { cookie: S.superadmin, path: "/coordinator" });
+  const reqRow = (list.value || []).find((r) => r.station === "OFFICE_DOCTOR_REVIEW" && r.status === "PENDING");
+  const coordApprove = await call("clinical-actions.resolveCorrectionRequest", [{ requestId: reqRow?.id, action: "APPROVE" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("Camp Coordinator cannot reopen a signed report", refused(coordApprove), coordApprove.value?.error);
+  const adminApprove = await call("clinical-actions.resolveCorrectionRequest", [{ requestId: reqRow?.id, action: "APPROVE" }], { cookie: S.admin, path: "/coordinator" });
+  check("ADMIN cannot approve unlocks at all", refused(adminApprove), adminApprove.value?.error);
+  const superApprove = await call("clinical-actions.resolveCorrectionRequest", [{ requestId: reqRow?.id, action: "APPROVE", resolutionNote: "Approved" }], { cookie: S.superadmin, path: "/coordinator" });
+  check("Super Admin reopens the signed report", superApprove.value?.success === true, superApprove.value?.error);
   const amend = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT_WITH_CONDITION", adviceSummary: "Use hearing protection" }], { cookie: S.officedoctor });
-  check("Re-signing (amendment) succeeds", amend.value?.success === true);
+  check("After reopen, the doctor can amend and re-sign", amend.value?.success === true, amend.value?.error);
+  const again = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "UNFIT", adviceSummary: "x" }], { cookie: S.officedoctor });
+  check("The amended report is locked again", refused(again));
+  const noReason = await call("clinical-actions.coordinatorDirectTestOverride", [{ employeeId: "emp_testA1", campId: "cmp_testA", unlockStation: "NURSING_STATION" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("Direct unlock without a reason is refused", refused(noReason), noReason.value?.error);
+  const adminDirect = await call("clinical-actions.coordinatorDirectTestOverride", [{ employeeId: "emp_testA1", campId: "cmp_testA", unlockStation: "NURSING_STATION", reason: "typo" }], { cookie: S.admin, path: "/coordinator" });
+  check("ADMIN cannot directly unlock saved data", refused(adminDirect), adminDirect.value?.error);
+  const coordDirectSigned = await call("clinical-actions.coordinatorDirectTestOverride", [{ employeeId: "emp_testA1", campId: "cmp_testA", unlockStation: "OFFICE_DOCTOR_REVIEW", reason: "x" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("Coordinator cannot directly reopen a signed report", refused(coordDirectSigned), coordDirectSigned.value?.error);
+  const coordNurse = await call("clinical-actions.coordinatorDirectTestOverride", [{ employeeId: "emp_testA1", campId: "cmp_testA", unlockStation: "NURSING_STATION", reason: "BP typed wrongly" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("Coordinator can unlock a nurse entry with a reason", coordNurse.value?.success === true, coordNurse.value?.error);
+  const corrected = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "118", bpDiastolic: "78", pulseBpm: "72", spo2: "98", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "", visionNearLeft: "", colorVision: "Normal" }], { cookie: S.nurse });
+  check("Nurse corrects after unlock", corrected.value?.success === true, corrected.value?.error);
 }
 
 // ---------------------------------------------------------------- SESSION REVOCATION
@@ -250,7 +278,7 @@ const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "N
   const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.superadmin });
   const rows = Array.isArray(logs.value) ? logs.value : [];
   const actionsSeen = new Set(rows.map((r) => r.action));
-  for (const a of ["LOGIN_SUCCESS", "RECEPTION_CHECKIN", "NURSE_VITALS_RECORDED", "PHLEBOTOMY_COLLECTION_SAVED", "FIELD_DOCTOR_VITALS_REWRITE", "FIELD_DOCTOR_EXAM_RECORDED", "FITNESS_REVIEW_SIGNED", "FITNESS_REVIEW_AMENDED", "SECURITY_LOCKOUT_TRIGGERED", "USER_UPDATED"]) {
+  for (const a of ["LOGIN_SUCCESS", "RECEPTION_CHECKIN", "NURSE_VITALS_RECORDED", "PHLEBOTOMY_COLLECTION_SAVED", "FIELD_DOCTOR_VITALS_REWRITE", "FIELD_DOCTOR_EXAM_RECORDED", "FITNESS_REVIEW_SIGNED", "FITNESS_REVIEW_AMENDED", "SECURITY_LOCKOUT_TRIGGERED", "USER_UPDATED", "SIGNED_REPORT_REOPENED", "NURSE_VITALS_CORRECTED"]) {
     check(`Audit log records ${a}`, actionsSeen.has(a));
   }
   const amended = rows.find((r) => r.action === "FITNESS_REVIEW_AMENDED");

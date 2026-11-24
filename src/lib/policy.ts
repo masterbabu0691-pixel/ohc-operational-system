@@ -43,6 +43,22 @@ export const MRD_READ_ROLES: readonly Role[] = [
   ...CLIENT_SCOPED_ROLES,
 ];
 export const MRD_WRITE_ROLES: readonly Role[] = [...ADMIN_ROLES, "MRD_OFFICER"];
+
+/**
+ * Who may approve changes to data that has already been saved/locked (unlock requests,
+ * direct overrides, re-check-in edits). Owner decision 24-11-2026: ADMIN is deliberately excluded.
+ */
+export const UNLOCK_APPROVER_ROLES: readonly Role[] = ["SUPER_ADMIN", "CAMP_COORDINATOR"];
+/** Who may reopen a SIGNED doctor report for amendment: Super Admin only. */
+export const SIGNED_REOPEN_ROLES: readonly Role[] = ["SUPER_ADMIN"];
+/** Stations whose completed record is a signed medical determination. */
+export const SIGNED_STATIONS: readonly Station[] = ["OFFICE_DOCTOR_REVIEW", "DOCTOR_EXAMINATION"];
+
+/** Whether a role may approve unlocking saved data at a given station. */
+export function canApproveUnlock(role: string, station: Station): boolean {
+  if (SIGNED_STATIONS.includes(station)) return hasRole(role, SIGNED_REOPEN_ROLES);
+  return hasRole(role, UNLOCK_APPROVER_ROLES);
+}
 /** Every Vyora-side operational role (excludes client-side and auditor). */
 export const CAMP_STAFF_ROLES: readonly Role[] = ALL_ROLES.filter(
   (r) => !CLIENT_SCOPED_ROLES.includes(r) && r !== "AUDITOR"

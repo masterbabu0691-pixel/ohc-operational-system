@@ -87,10 +87,14 @@ export default function CampCoordinatorPage() {
 
   const handleDirectUnlock = async (station: any) => {
     if (!empResult?.employee) return;
+    // A reason is mandatory and is kept in the audit trail.
+    const reason = prompt(`Reason for unlocking ${station} for ${empResult.employee.fullName}:`);
+    if (!reason?.trim()) return;
     const res = await coordinatorDirectTestOverride({
       campId: selectedCampId,
       employeeId: empResult.employee.id,
       unlockStation: station,
+      reason,
     });
     if (res.success) {
       setOverrideMsg(`Unlocked ${station} for ${empResult.employee.fullName}!`);

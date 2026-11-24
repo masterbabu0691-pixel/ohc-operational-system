@@ -32,6 +32,15 @@ import {
 import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import {
+  SIGNED_REPORT_LOCKED_MESSAGE,
+  isSignedReportReopenedSince,
+  recordSignedReportReopened,
+} from "@/lib/signed-records";
+import {
+  SIGNED_STATIONS,
+  UNLOCK_APPROVER_ROLES,
+  canApproveUnlock,
+  hasRole,
   COORDINATOR_ROLES,
   OVERSIGHT_READ_ROLES,
   RECEPTION_ROLES,
@@ -105,6 +114,13 @@ export async function receptionCheckIn(params: {
         .where(eq(employees.id, params.employeeId))
         .limit(1)
     )[0];
+
+    // Changing an existing check-in rewrites saved data → Camp Coordinator / Super Admin only.
+    if (current.checkInStatus === "CHECKED_IN" && !hasRole(actor.role, UNLOCK_APPROVER_ROLES)) {
+      throw new ValidationError(
+        "This employee is already checked in. Changes to saved check-in details need the Camp Coordinator or Super Admin."
+      );
+    }
 
     // A permanent UHID is issued once. Pre-registration placeholders ("PRE-…") are replaced;
     // an already-issued UHID is never regenerated on a repeat check-in.
@@ -1048,14 +1064,20 @@ export async function submitOfficeDoctorReview(params: {
       // TODO(Phase 3/4): signature image to object storage + versioned signed report.
       doctorSignatureUrl: params.doctorSignatureUrl || null,
       isSigned: true,
-      signedAt: new Date(),
+      // Database clock (not the app server's) so it compares reliably with audit timestamps.
+      signedAt: sql`now()`,
     };
 
-    // TODO(Phase 4): versioned reviews + amendment workflow. Until then the complete previous
-    // signed review is preserved in the audit log before it is replaced.
+    // TODO(Phase 5): versioned reviews table. Until then the complete previous signed review
+    // is preserved in the audit log before it is replaced.
     const previousReview = (
       await db.select().from(doctorReviews).where(eq(doctorReviews.employeeId, params.employeeId)).limit(1)
     )[0];
+
+    // A signed report cannot be silently re-signed: a Super Admin must reopen it first.
+    if (previousReview?.isSigned && !(await isSignedReportReopenedSince(params.employeeId, previousReview.signedAt))) {
+      throw new ValidationError(SIGNED_REPORT_LOCKED_MESSAGE);
+    }
 
     await db
       .insert(doctorReviews)
@@ -1064,7 +1086,7 @@ export async function submitOfficeDoctorReview(params: {
 
     await db
       .update(stationChecklist)
-      .set({ arrivalStatus: "COMPLETED", completedAt: new Date(), completedBy: doctorName })
+      .set({ arrivalStatus: "COMPLETED", isLocked: true, completedAt: new Date(), completedBy: doctorName })
       .where(
         and(
           eq(stationChecklist.employeeId, params.employeeId),
@@ -1073,8 +1095,9 @@ export async function submitOfficeDoctorReview(params: {
         )
       );
 
-    const { doctorSignatureUrl: _sig, ...auditNew } = reviewValues;
+    const { doctorSignatureUrl: _sig, signedAt: _at, ...auditNew } = reviewValues;
     void _sig;
+    void _at;
     await writeAudit(user, {
       action: previousReview ? "FITNESS_REVIEW_AMENDED" : "FITNESS_REVIEW_SIGNED",
       entityType: "EMPLOYEE",
@@ -1174,18 +1197,34 @@ export async function resolveCorrectionRequest(params: {
   resolutionNote?: string;
 }) {
   try {
-    const user = await requireUser(COORDINATOR_ROLES);
+    // Owner decision: Camp Coordinator + Super Admin approve unlocks (not Admin);
+    // signed doctor reports: Super Admin only.
+    const user = await requireUser(UNLOCK_APPROVER_ROLES);
     if (params.action !== "APPROVE" && params.action !== "REJECT") throw new ValidationError("Invalid action.");
 
     const req = (await db.select().from(correctionRequests).where(eq(correctionRequests.id, params.requestId)).limit(1))[0];
     if (!req) return { success: false, error: "Request not found." };
     await assertCampAccess(user, req.campId);
     if (req.status !== "PENDING") return { success: false, error: `This request was already ${req.status.toLowerCase()}.` };
+    if (!canApproveUnlock(user.role, req.station)) {
+      return { success: false, error: "Only a Super Admin can reopen a signed doctor report." };
+    }
+
+    if (params.action === "APPROVE" && SIGNED_STATIONS.includes(req.station)) {
+      await recordSignedReportReopened(user, {
+        employeeId: req.employeeId,
+        campId: req.campId,
+        station: req.station,
+        reason: `${req.reason}${params.resolutionNote ? ` | Approval note: ${params.resolutionNote}` : ""}`,
+        via: `correction_request:${req.id}`,
+      });
+    }
 
     if (params.action === "APPROVE") {
       await db
         .update(stationChecklist)
-        .set({ isLocked: false })
+        // Unlocking reopens the entry for correction (a COMPLETED entry could not be re-saved before).
+        .set({ isLocked: false, arrivalStatus: "ARRIVED", completedAt: null })
         .where(
           and(
             eq(stationChecklist.employeeId, req.employeeId),
@@ -1367,10 +1406,22 @@ export async function coordinatorDirectTestOverride(params: {
   employeeId: string;
   serviceId?: string;
   unlockStation?: StationType;
+  /** Required when unlocking: why the saved entry must be changed. */
+  reason?: string;
 }) {
   try {
-    const user = await requireUser(COORDINATOR_ROLES);
+    // Owner decision: Camp Coordinator + Super Admin only (not Admin).
+    const user = await requireUser(UNLOCK_APPROVER_ROLES);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
+
+    let unlockReason: string | null = null;
+    if (params.unlockStation) {
+      const station = assertStation(params.unlockStation);
+      if (!canApproveUnlock(user.role, station)) {
+        return { success: false, error: "Only a Super Admin can reopen a signed doctor report." };
+      }
+      unlockReason = requireText(params.reason, "Reason for unlocking");
+    }
 
     let previousServiceIds: string[] | null = null;
     if (params.serviceId) {
@@ -1412,7 +1463,8 @@ export async function coordinatorDirectTestOverride(params: {
       const station = assertStation(params.unlockStation);
       await db
         .update(stationChecklist)
-        .set({ isLocked: false })
+        // Unlocking reopens the entry for correction (a COMPLETED entry could not be re-saved before).
+        .set({ isLocked: false, arrivalStatus: "ARRIVED", completedAt: null })
         .where(
           and(
             eq(stationChecklist.employeeId, params.employeeId),
@@ -1422,6 +1474,15 @@ export async function coordinatorDirectTestOverride(params: {
         );
       if (station === "PHLEBOTOMY") {
         await db.update(employees).set({ barcodeLocked: false }).where(eq(employees.id, params.employeeId));
+      }
+      if (SIGNED_STATIONS.includes(station)) {
+        await recordSignedReportReopened(user, {
+          employeeId: params.employeeId,
+          campId: params.campId,
+          station,
+          reason: unlockReason!,
+          via: "direct_override",
+        });
       }
     }
 

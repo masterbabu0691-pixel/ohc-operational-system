@@ -5,7 +5,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import { getCampReceptionList } from "@/actions/reception-actions";
-import { submitOfficeDoctorReview } from "@/actions/clinical-actions";
+import { submitOfficeDoctorReview, requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
   getEmployeeFullDossier,
   officeDoctorUpdateEmployeeData,
@@ -173,6 +173,20 @@ export default function OfficeDoctorPortal() {
       canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
       setSignatureData(null);
     }
+  };
+
+  // Signed reports are locked; the doctor asks a Super Admin to reopen with a reason.
+  const handleRequestReopen = async () => {
+    if (!selectedEmp) return;
+    const reason = prompt(`Why does the signed report for ${selectedEmp.fullName} need to be amended?`);
+    if (!reason?.trim()) return;
+    const res = await requestCorrectionUnlock({
+      campId: selectedCampId,
+      employeeId: selectedEmp.id,
+      station: "OFFICE_DOCTOR_REVIEW",
+      reason,
+    });
+    alert(res.success ? "Reopen request sent to Super Admin." : res.error || "Request failed.");
   };
 
   const handleSaveDoctorEdits = async () => {
@@ -521,7 +535,21 @@ export default function OfficeDoctorPortal() {
                     </div>
                   </div>
 
-                  <div className="pt-4 border-t border-slate-100 flex justify-end">
+                  <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-3">
+                    {signer && (
+                      <>
+                        <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          Signed by {signer.name}. Amending requires Super Admin to reopen it.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRequestReopen}
+                          className="px-4 py-2.5 border border-amber-300 text-amber-900 bg-white hover:bg-amber-50 rounded-xl text-xs font-bold"
+                        >
+                          Request reopen for amendment
+                        </button>
+                      </>
+                    )}
                     <button
                       type="submit"
                       disabled={isSubmitting}
