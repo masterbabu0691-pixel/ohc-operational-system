@@ -1,0 +1,14 @@
+import { createRequire } from "module"; import fs from "fs";
+const [root] = process.argv.slice(2);
+const require = createRequire(root + "/package.json"); const { neon } = require("@neondatabase/serverless");
+const env = (f) => Object.fromEntries(fs.readFileSync(f, "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; }));
+const live = env(root + "/.env.local"), test = env(root + "/.env.branch");
+const h = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
+if (h(test.DATABASE_URL) === h(live.DIRECT_URL || live.DATABASE_URL)) { console.error("REFUSING: live host"); process.exit(2); }
+const sql = neon(test.DATABASE_URL);
+const marker = await sql.query("select count(*)::int n from clients where id not like 'cli_test%'");
+if (marker[0].n > 0) { console.error("REFUSING: test DB contains non-test clients"); process.exit(3); }
+await sql.query(`TRUNCATE audit_logs, login_attempts, correction_requests, phlebotomy_handovers, mrd_dossiers, doctor_reviews,
+  field_doctor_exams, diagnostic_records, station_checklist, staff_attendance, staff_documents, employees, camps,
+  client_packages, agencies, users, clients, services, lab_parameter_aliases, system_settings, uhid_sequence RESTART IDENTITY CASCADE`);
+console.log("test DB reset");

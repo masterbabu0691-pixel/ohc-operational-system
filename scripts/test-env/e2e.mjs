@@ -1,0 +1,267 @@
+// End-to-end Phase 1 acceptance test against the running app (TEST database only).
+// Calls real server actions over HTTP the same way the browser does.
+import fs from "fs";
+import { createRequire } from "module";
+const [projectRoot, credsFile, baseUrl = "http://localhost:3100"] = process.argv.slice(2);
+const require = createRequire(projectRoot + "/package.json");
+const manifest = JSON.parse(fs.readFileSync(projectRoot + "/.next/server/server-reference-manifest.json", "utf8"));
+const creds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
+const { SignJWT } = require("jose");
+
+const actions = {};
+for (const [id, v] of Object.entries(manifest.node)) {
+  const w = Object.values(v.workers)[0];
+  const pages = Object.keys(v.workers).map((k) => "/" + k.replace(/^app\//, "").replace(/\/?page$/, ""));
+  actions[`${w.filename.split("/").pop().replace(".ts", "")}.${w.exportedName}`] = { id, pages };
+}
+
+let pass = 0, fail = 0;
+const results = [];
+function check(name, ok, detail = "") {
+  ok ? pass++ : fail++;
+  results.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+}
+
+async function postOnce(a, args, cookie, path) {
+  const res = await fetch(baseUrl + path, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      "Next-Action": a.id,
+      "Content-Type": "text/plain;charset=UTF-8",
+      Accept: "text/x-component",
+      Origin: baseUrl,
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+    body: JSON.stringify(args),
+  });
+  const text = await res.text();
+  // RSC flight: line "0:" holds {"a":"$@N"} pointing at the line carrying the action's return value.
+  const lines = new Map(text.split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]));
+  let value;
+  let executed = false;
+  try {
+    const head = JSON.parse(lines.get("0") ?? "null");
+    const ref = typeof head?.a === "string" ? head.a.replace("$@", "") : null;
+    if (ref !== null && lines.has(ref)) {
+      executed = true;
+      const raw = lines.get(ref);
+      value = raw === '"$undefined"' ? null : JSON.parse(raw);
+    }
+  } catch { /* not an action response */ }
+  return { status: res.status, value, executed, setCookie: res.headers.get("set-cookie"), location: res.headers.get("location") };
+}
+
+// Uses an explicit path, otherwise the first page (that renders the action) which middleware lets this user open.
+async function call(action, args, { cookie, path } = {}) {
+  const a = actions[action];
+  if (!a) throw new Error("unknown action " + action);
+  if (path) return postOnce(a, args, cookie, path);
+  let last;
+  for (const p of a.pages) {
+    last = await postOnce(a, args, cookie, p);
+    if (!(last.status >= 300 && last.status < 400)) return last;
+  }
+  return { ...last, blockedByMiddleware: true };
+}
+/** An attack must reach the action AND be refused by it (proves server-side authorization, not just routing). */
+const refused = (r) => r.executed && r.value && r.value.success === false && typeof r.value.error === "string";
+const emptyOrNull = (r) => r.executed && (r.value === null || (Array.isArray(r.value) && r.value.length === 0));
+
+async function login(email, password) {
+  const r = await call("auth-actions.loginUser", [email, password], { path: "/login" });
+  const cookie = r.setCookie?.match(/ohc_session=[^;]+/)?.[0] ?? null;
+  return { ...r, cookie };
+}
+const pw = (email) => creds[email].password;
+const S = {};
+for (const email of Object.keys(creds)) {
+  if (email.startsWith("noreg") || email.startsWith("auditor") || true) {
+    const r = await login(email, pw(email));
+    S[email.split("@")[0]] = r.cookie;
+  }
+}
+
+// ---------------------------------------------------------------- AUTHENTICATION
+{
+  check("All 13 test accounts can sign in", Object.values(S).every(Boolean), Object.entries(S).filter(([, c]) => !c).map(([k]) => k).join(",") || "");
+  const r = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.nurse });
+  check("Session resolves the correct user from the DB", r.value?.role === "NURSE", JSON.stringify(r.value));
+
+  const unknown = await login("nobody@test.vyora.local", "whatever-123");
+  const wrong = await login("reception@test.vyora.local", "wrong-password");
+  check("Unknown email and wrong password give the SAME generic message", unknown.value?.error === wrong.value?.error && !unknown.cookie, unknown.value?.error);
+
+  const page = await fetch(baseUrl + "/admin", { redirect: "manual" });
+  check("Unauthenticated page request redirects to /login", page.status >= 300 && page.status < 400 && /\/login/.test(page.headers.get("location") || ""));
+
+  // /login is the one page middleware never guards; the summary action is rendered there (root layout).
+  const noAuth = await call("auth-actions.getCurrentUserSummary", [], { path: "/login" });
+  check("Unauthenticated action call on the unguarded /login page returns nothing", emptyOrNull(noAuth), JSON.stringify(noAuth.value));
+
+  // Forged token: right shape, wrong secret, claims SUPER_ADMIN
+  const forged = await new SignJWT({ userId: "usr_t_super", role: "SUPER_ADMIN", tv: 0, name: "x", email: "x" })
+    .setProtectedHeader({ alg: "HS256" }).setExpirationTime("1h").sign(new TextEncoder().encode("attacker-secret-attacker-secret-1234"));
+  const f = await fetch(baseUrl + "/admin", { redirect: "manual", headers: { Cookie: `ohc_session=${forged}` } });
+  check("Forged token (wrong secret) is rejected", f.status >= 300 && /\/login/.test(f.headers.get("location") || ""));
+
+  // Lockout applies to SUPER_ADMIN too
+  for (let i = 0; i < 5; i++) await login("admin@test.vyora.local", "wrong-" + i);
+  const locked = await login("admin@test.vyora.local", pw("admin@test.vyora.local"));
+  check("Account locks after 5 failures (ADMIN role; previously admins were exempt)", !locked.cookie && locked.value?.success === false);
+  const unlock = await call("auth-actions.secureUnlockAccount", ["admin@test.vyora.local"], { cookie: S.superadmin });
+  const after = await login("admin@test.vyora.local", pw("admin@test.vyora.local"));
+  check("Super Admin can unlock; the correct password then works", unlock.value?.success === true && Boolean(after.cookie));
+  S.admin = after.cookie;
+  const adminUnlocksSuper = await call("auth-actions.secureUnlockAccount", ["superadmin@test.vyora.local"], { cookie: S.admin });
+  check("ADMIN cannot unlock a SUPER_ADMIN account", adminUnlocksSuper.value?.success === false, adminUnlocksSuper.value?.error);
+}
+
+// ---------------------------------------------------------------- PRIVILEGE ESCALATION
+{
+  // AUDITOR is allowed onto /admin/* pages by middleware, so these reach the action itself.
+  const esc = await call("admin-actions.createOrUpdateUser", [{ name: "Evil", email: "evil@test.vyora.local", password: "evil-password-123", role: "SUPER_ADMIN" }], { cookie: S.auditor, path: "/admin/users" });
+  check("AUDITOR on the Staff page cannot create a SUPER_ADMIN (refused by the action)", refused(esc), esc.value?.error);
+  const takeover = await call("admin-actions.createOrUpdateUser", [{ name: "x", email: "superadmin@test.vyora.local", password: "takeover-pass-123", role: "SUPER_ADMIN" }], { cookie: S.auditor, path: "/admin/users" });
+  check("AUDITOR cannot overwrite the Super Admin password", refused(takeover), takeover.value?.error);
+  const coordSign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT" }], { cookie: S.coordinator, path: "/doctor/office" });
+  check("CAMP_COORDINATOR on the Office Doctor page cannot sign (refused by the action)", refused(coordSign), coordSign.value?.error);
+  const nurseBlocked = await call("admin-actions.createOrUpdateUser", [{ name: "Evil", email: "evil@test.vyora.local", password: "evil-password-123", role: "SUPER_ADMIN" }], { cookie: S.nurse });
+  check("NURSE cannot even reach the Staff page action", !nurseBlocked.executed);
+  const adminMakesSuper = await call("admin-actions.createOrUpdateUser", [{ name: "x", email: "newsuper@test.vyora.local", password: "some-password-123", role: "SUPER_ADMIN" }], { cookie: S.admin });
+  check("ADMIN cannot create a SUPER_ADMIN", adminMakesSuper.value?.success === false, adminMakesSuper.value?.error);
+  const shortPw = await call("admin-actions.createOrUpdateUser", [{ name: "Short", email: "short@test.vyora.local", password: "abc123", role: "NURSE" }], { cookie: S.superadmin });
+  check("Passwords shorter than 10 characters are rejected", shortPw.value?.success === false, shortPw.value?.error);
+  const settings = await call("admin-actions.saveSystemSetting", ["print_branding", { hacked: true }], { cookie: S.auditor, path: "/admin/settings" });
+  check("AUDITOR cannot change system settings (refused by the action)", refused(settings), settings.value?.error);
+  const users = await call("admin-actions.getAdminUsers", [], { cookie: S.auditor, path: "/admin/users" });
+  check("AUDITOR cannot list staff accounts", emptyOrNull(users));
+  const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.auditor, path: "/admin/users" });
+  check("AUDITOR can read audit logs (oversight role)", logs.executed && Array.isArray(logs.value) && logs.value.length > 0);
+}
+
+// ---------------------------------------------------------------- CLIENT ISOLATION
+{
+  const campsA = await call("camp-actions.getCampsList", [], { cookie: S["hr-a"] });
+  const ids = (campsA.value || []).map((c) => c.id);
+  check("Client HR A sees only Client A camps", ids.length === 1 && ids[0] === "cmp_testA", ids.join(","));
+  const mrdB = await call("mrd-actions.getCampMrdRecords", ["cmp_testB"], { cookie: S["hr-a"] });
+  check("Client HR A cannot open Client B medical records (previously possible)", mrdB.value === null || mrdB.value === "$undefined");
+  const mrdA = await call("mrd-actions.getCampMrdRecords", ["cmp_testA"], { cookie: S["hr-a"] });
+  check("Client HR A can open own client's records", mrdA.value?.camp?.campId === "cmp_testA");
+  const hrClinical = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "120", bpDiastolic: "80", pulseBpm: "70", spo2: "98", visionDistRight: "", visionDistLeft: "", visionNearRight: "", visionNearLeft: "", colorVision: "" }], { cookie: S["hr-a"] });
+  check("Client HR cannot write clinical data", !hrClinical.executed || refused(hrClinical));
+  const mrdWriteB = await call("mrd-actions.updateMrdPhysicalLocation", [{ employeeId: "emp_testB1", campId: "cmp_testB", location: "Shelf X" }], { cookie: S["hr-a"], path: "/mrd" });
+  check("Client HR A (on /mrd) cannot write to Client B's MRD (refused by the action)", refused(mrdWriteB), mrdWriteB.value?.error);
+}
+
+// ---------------------------------------------------------------- RECEPTION (no fabricated values, stable UHID)
+let uhidA1;
+{
+  const r1 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "", weightKg: "" }], { cookie: S.reception });
+  check("Check-in without height/weight stores NO BMI (previously 22.0)", r1.value?.success === true && (r1.value?.bmi === null || r1.value?.bmi === "$undefined" || r1.value?.bmi === undefined), JSON.stringify(r1.value));
+  uhidA1 = r1.value?.uhid;
+  check("Permanent UHID issued from the DB sequence", /^UHID-\d{4}-\d{6}$/.test(uhidA1 || ""), uhidA1);
+  const r2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.reception });
+  check("Repeat check-in keeps the SAME UHID (previously regenerated)", r2.value?.uhid === uhidA1, `${uhidA1} -> ${r2.value?.uhid}`);
+  check("BMI is calculated when height and weight are entered", r2.value?.bmi === "23.7", r2.value?.bmi);
+  const bad = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA2", campId: "cmp_testA", heightCm: "1720", weightKg: "70" }], { cookie: S.reception });
+  check("Implausible height (1720 cm) is rejected, not stored", bad.value?.success === false, bad.value?.error);
+  await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA2", campId: "cmp_testA", heightCm: "165", weightKg: "60" }], { cookie: S.reception });
+  await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testB1", campId: "cmp_testB", heightCm: "170", weightKg: "65" }], { cookie: S.reception });
+  const cross = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testB2", campId: "cmp_testA", heightCm: "170", weightKg: "65" }], { cookie: S.reception });
+  check("Employee from camp B cannot be checked in under camp A", cross.value?.success === false, cross.value?.error);
+}
+
+// ---------------------------------------------------------------- NURSE
+{
+  const notArrived = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "120", bpDiastolic: "80", pulseBpm: "72", spo2: "98", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "", visionNearLeft: "", colorVision: "Normal" }], { cookie: S.nurse });
+  check("Nurse vitals require 'Mark as Arrived' first", notArrived.value?.success === false);
+  await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "NURSING_STATION" }], { cookie: S.nurse });
+  const badSpo2 = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "120", bpDiastolic: "80", pulseBpm: "72", spo2: "150", visionDistRight: "", visionDistLeft: "", visionNearRight: "", visionNearLeft: "", colorVision: "" }], { cookie: S.nurse });
+  check("Impossible SpO2 (150) is rejected", badSpo2.value?.success === false, badSpo2.value?.error);
+  const ok = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "120", bpDiastolic: "80", pulseBpm: "72", spo2: "98", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "", visionNearLeft: "", colorVision: "Normal", nurseName: "SPOOFED NAME" }], { cookie: S.nurse });
+  check("Nurse saves valid vitals", ok.value?.success === true, ok.value?.error);
+  const relock = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "130", bpDiastolic: "85", pulseBpm: "72", spo2: "98", visionDistRight: "", visionDistLeft: "", visionNearRight: "", visionNearLeft: "", colorVision: "" }], { cookie: S.nurse });
+  check("Saved nurse entry is locked against silent edits", relock.value?.success === false && relock.value?.isLocked === true);
+  const phleboAsNurse = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testA1", campId: "cmp_testA", scannedBarcode: "KIT-1", bloodCollected: true, urineCollected: true }], { cookie: S.nurse });
+  check("NURSE cannot record phlebotomy", !phleboAsNurse.executed || refused(phleboAsNurse));
+  // FIELD_DOCTOR may open /doctor/field, where the shared station actions live; nursing writes must still be refused.
+  const docAsNurse = await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "NURSING_STATION" }], { cookie: S.fielddoctor, path: "/doctor/field" });
+  check("FIELD_DOCTOR cannot change nursing-station status via the shared arrival action", refused(docAsNurse), docAsNurse.value?.error);
+  const phleboAsNurse2 = await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "NURSING_STATION" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("PHLEBOTOMIST cannot change nursing-station status via the shared arrival action", refused(phleboAsNurse2), phleboAsNurse2.value?.error);
+  const queueRead = await call("clinical-actions.getStationEmployeesWithStatus", ["cmp_testA", "NURSING_STATION"], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("PHLEBOTOMIST cannot read the nursing queue via the shared queue action", emptyOrNull(queueRead));
+}
+
+// ---------------------------------------------------------------- PHLEBOTOMY barcode
+{
+  await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "PHLEBOTOMY" }], { cookie: S.phlebo });
+  const c1 = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testA1", campId: "cmp_testA", scannedBarcode: "TESTKIT-0001", bloodCollected: true, urineCollected: false }], { cookie: S.phlebo });
+  check("Phlebotomist links a barcode (partial collection allowed)", c1.value?.success === true, c1.value?.error);
+  await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testB1", campId: "cmp_testB", station: "PHLEBOTOMY" }], { cookie: S.phlebo });
+  const dup = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testB1", campId: "cmp_testB", scannedBarcode: "TESTKIT-0001", bloodCollected: true, urineCollected: true }], { cookie: S.phlebo });
+  check("Duplicate barcode across camps is blocked", dup.value?.success === false && dup.value?.isDuplicate === true);
+  check("…without revealing the other client's employee name/UHID", !/Test Employee A1|UHID-/.test(dup.value?.error || ""), dup.value?.error);
+}
+
+// ---------------------------------------------------------------- FIELD DOCTOR (no default normal)
+const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "NAD", cvsFinding: "S1 S2 heard", rsFinding: "Clear", abdomenFinding: "Soft", cnsFinding: "Intact", musculoskeletal: "Normal ROM", skinInspection: "No lesions", herniaHydrocele: "Absent" };
+{
+  await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "FIELD_DOCTOR_EXAM" }], { cookie: S.fielddoctor });
+  const missing = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA1", campId: "cmp_testA", rewriteVitals: false, ...allFindings, cvsFinding: "" }], { cookie: S.fielddoctor });
+  check("Field exam with a missing finding is rejected (no default 'Normal')", missing.value?.success === false, missing.value?.error);
+  const adminExam = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA1", campId: "cmp_testA", rewriteVitals: false, ...allFindings }], { cookie: S.superadmin });
+  check("SUPER_ADMIN cannot author a doctor's examination", adminExam.value?.success === false);
+  const ok = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA1", campId: "cmp_testA", rewriteVitals: true, doctorBpSystolic: "128", doctorBpDiastolic: "82", doctorPulseBpm: "74", doctorSpo2: "98", vitalsRewriteReason: "Re-measured after rest", ...allFindings, doctorName: "Dr. Spoofed", doctorId: "doc_spoof" }], { cookie: S.fielddoctor });
+  check("Field doctor saves a complete exam", ok.value?.success === true, ok.value?.error);
+}
+
+// ---------------------------------------------------------------- OFFICE DOCTOR sign-off
+{
+  const noReg = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT" }], { cookie: S.noreg });
+  check("Doctor without a registration number cannot sign", noReg.value?.success === false, noReg.value?.error);
+  const adminSign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT" }], { cookie: S.superadmin });
+  check("SUPER_ADMIN cannot sign a fitness certificate", adminSign.value?.success === false);
+  const unfitNoReason = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "UNFIT" }], { cookie: S.officedoctor });
+  check("UNFIT without a reason is rejected", unfitNoReason.value?.success === false);
+  const sign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "Fit for current duties", officeDoctorName: "Dr. S. Mukherjee, MBBS, AFIH", officeDoctorRegNo: "G-44210", officeDoctorId: "doc_office_01" }], { cookie: S.officedoctor });
+  check("Office doctor signs; spoofed name/reg-no in the request are IGNORED",
+    sign.value?.success === true && sign.value?.doctorName === "TEST Dr Office Doctor, MBBS, AFIH" && /TEST-OD-2002/.test(sign.value?.doctorRegNo || ""),
+    `${sign.value?.doctorName} / ${sign.value?.doctorRegNo}`);
+  const amend = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT_WITH_CONDITION", adviceSummary: "Use hearing protection" }], { cookie: S.officedoctor });
+  check("Re-signing (amendment) succeeds", amend.value?.success === true);
+}
+
+// ---------------------------------------------------------------- SESSION REVOCATION
+{
+  const before = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.auditor });
+  await call("admin-actions.createOrUpdateUser", [{ name: "TEST Auditor", email: "auditor@test.vyora.local", role: "AUDITOR", isActive: false }], { cookie: S.superadmin });
+  const after = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.auditor });
+  check("Deactivating a user ends their existing session immediately", before.value?.role === "AUDITOR" && (after.value === null || after.value === "$undefined"));
+  const relogin = await login("auditor@test.vyora.local", pw("auditor@test.vyora.local"));
+  check("Deactivated user cannot sign in", !relogin.cookie);
+  await call("admin-actions.createOrUpdateUser", [{ name: "TEST Auditor", email: "auditor@test.vyora.local", role: "AUDITOR", isActive: true }], { cookie: S.superadmin });
+}
+
+// ---------------------------------------------------------------- AUDIT TRAIL
+{
+  const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.superadmin });
+  const rows = Array.isArray(logs.value) ? logs.value : [];
+  const actionsSeen = new Set(rows.map((r) => r.action));
+  for (const a of ["LOGIN_SUCCESS", "RECEPTION_CHECKIN", "NURSE_VITALS_RECORDED", "PHLEBOTOMY_COLLECTION_SAVED", "FIELD_DOCTOR_VITALS_REWRITE", "FIELD_DOCTOR_EXAM_RECORDED", "FITNESS_REVIEW_SIGNED", "FITNESS_REVIEW_AMENDED", "SECURITY_LOCKOUT_TRIGGERED", "USER_UPDATED"]) {
+    check(`Audit log records ${a}`, actionsSeen.has(a));
+  }
+  const amended = rows.find((r) => r.action === "FITNESS_REVIEW_AMENDED");
+  check("Amendment audit keeps the PREVIOUS signed review", amended?.previousState?.fitnessStatus === "FIT", amended?.previousState?.fitnessStatus);
+  const rewrite = rows.find((r) => r.action === "FIELD_DOCTOR_VITALS_REWRITE");
+  check("Doctor vitals rewrite keeps nurse originals + reason", rewrite?.previousState?.nurseBpSystolic === "120" && rewrite?.newState?.reason === "Re-measured after rest");
+  const nurseRec = rows.find((r) => r.action === "NURSE_VITALS_RECORDED");
+  check("Audit entries carry the real actor (not a spoofed name)", nurseRec?.userId === "usr_t_nurse");
+  check("Audit entries carry IP / user agent", Boolean(nurseRec?.userAgent));
+}
+
+console.log(results.join("\n"));
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
