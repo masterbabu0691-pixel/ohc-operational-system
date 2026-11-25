@@ -14,7 +14,7 @@ import {
   files,
   stationTypeEnum,
 } from "@/db/schema";
-import { eq, and, desc, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
 import {
@@ -36,37 +36,35 @@ import {
   OVERSIGHT_READ_ROLES,
   SIGNING_DOCTOR_ROLES,
   type Station,
+  stationReadRoles,
 } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, optionalNumber, toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
 import { diagnosticListColumns, filesForRecords, isFinalReviewLocked, linkFilesToRecord, pendingReportStations } from "@/lib/diagnostic-files";
+import { contractedLabTests, labTestCatalogue, loadLabLibrary, toLabTest, type LabTest } from "@/lib/lab-library";
+import { abnormalKeysOf, type LabParameter } from "@/lib/lab-params";
 
 function assertStation(station: string): Station {
   if (!stationTypeEnum.enumValues.includes(station as Station)) throw new ValidationError("Invalid station.");
   return station as Station;
 }
 
-// Fallback dictionary shown only when the DB alias table is empty (reference only; editable by admins).
-const DEFAULT_LAB_ALIASES = [
-  { canonicalKey: "hb", displayLabel: "Hemoglobin (Hb)", unit: "g/dL", normalMin: "12", normalMax: "16", normalText: "", aliases: ["HAEMOGLOBIN (HB)", "HEMOGLOBIN", "HAEMOGLOBIN", "HB"] },
-  { canonicalKey: "wbc", displayLabel: "WBC / TLC", unit: "10^3/uL", normalMin: "4.0", normalMax: "10.0", normalText: "", aliases: ["TOTAL LEUCOCYTE COUNT (TLC)", "TOTAL LEUCOCYTE COUNT", "WBC", "TLC", "WHITE BLOOD CELL"] },
-  { canonicalKey: "platelets", displayLabel: "Platelets", unit: "10^3/µl", normalMin: "150", normalMax: "410", normalText: "", aliases: ["PLATELET COUNT(PLT)", "PLATELET COUNT", "PLATELETS", "PLATELET", "PLT"] },
-  { canonicalKey: "esr", displayLabel: "ESR", unit: "mm/hr", normalMin: "0", normalMax: "12", normalText: "", aliases: ["ERYTHROCYTE SEDIMENTATION RATE", "ESR"] },
-  { canonicalKey: "sgpt", displayLabel: "SGPT / ALT", unit: "U/L", normalMin: "3", normalMax: "35", normalText: "", aliases: ["ALANINE AMINOTRANSFERASE (ALT/SGPT)", "ALT (SGPT) SERUM", "ALT (SGPT)", "SGPT", "ALT"] },
-  { canonicalKey: "creatinine", displayLabel: "S. Creatinine", unit: "mg/dl", normalMin: "0.3", normalMax: "1.2", normalText: "", aliases: ["SERUM CREATININE", "S. CREATININE", "S.CREAT", "CREATININE"] },
-  { canonicalKey: "rbs", displayLabel: "RBS / FBS (Blood Sugar)", unit: "mg/dl", normalMin: "70", normalMax: "140", normalText: "", aliases: ["GLUCOSE, FASTING", "FASTING BLOOD SUGAR", "RANDOM BLOOD SUGAR", "BLOOD GLUCOSE RANDOM", "RBS", "FBS"] },
-  { canonicalKey: "hba1c", displayLabel: "HbA1c", unit: "%", normalMin: "4.2", normalMax: "5.7", normalText: "", aliases: ["HBA1C (GLYCOSYLATED HEMOGLOBIN)", "GLYCOSYLATED HEMOGLOBIN", "HBA1C"] },
-  { canonicalKey: "widal", displayLabel: "Widal Profile", unit: "", normalMin: "", normalMax: "", normalText: "Negative", aliases: ["WIDAL PROFILE", "WIDAL TEST", "WIDAL"] },
-  { canonicalKey: "bloodGroup", displayLabel: "Blood Group", unit: "", normalMin: "", normalMax: "", normalText: "", aliases: ["BLOOD GROUP", "ABO GROUP", "BLOOD TYPE"] },
-  { canonicalKey: "urineRm", displayLabel: "Urine R/M", unit: "", normalMin: "", normalMax: "", normalText: "Normal", aliases: ["URINE ROUTINE", "URINE R/M", "PUS CELLS"] },
-];
-
-export async function getLabParameterAliases() {
+/** Lab parameter library: database edits over the standard defaults (names, units, ranges). */
+export async function getLabParameterAliases(): Promise<LabParameter[]> {
   try {
     await requireUser();
-    const rows = await db.select().from(labParameterAliases).orderBy(labParameterAliases.displayLabel);
-    if (rows.length === 0) return DEFAULT_LAB_ALIASES;
-    return rows;
+    return await loadLabLibrary();
+  } catch {
+    return [];
+  }
+}
+
+/** Active lab tests that can be added at the lab desk as "Extra (not in package)". */
+export async function getLabTestCatalogue(): Promise<LabTest[]> {
+  try {
+    await requireUser(stationReadRoles("PATHOLOGY_LAB"));
+    const lib = await loadLabLibrary();
+    return await labTestCatalogue(new Set(lib.map((p) => p.canonicalKey)));
   } catch {
     return [];
   }
@@ -80,6 +78,11 @@ export async function saveLabParameterAlias(params: {
   normalMax?: string;
   normalText?: string;
   aliases: string[];
+  normalMinFemale?: string;
+  normalMaxFemale?: string;
+  paramGroup?: string;
+  /** Name of the doctor who checked this range now (records the check with today's date). */
+  checkedByDoctor?: string;
 }) {
   try {
     const actor = await requireUser(ADMIN_ROLES);
@@ -93,13 +96,26 @@ export async function saveLabParameterAlias(params: {
       await db.select().from(labParameterAliases).where(eq(labParameterAliases.canonicalKey, cleanKey)).limit(1)
     )[0];
 
+    const range = {
+      normalMin: cleanText(params.normalMin),
+      normalMax: cleanText(params.normalMax),
+      normalMinFemale: cleanText(params.normalMinFemale),
+      normalMaxFemale: cleanText(params.normalMaxFemale),
+      normalText: cleanText(params.normalText),
+    };
+    const rangeChanged =
+      !previous ||
+      (Object.keys(range) as (keyof typeof range)[]).some((k) => (previous[k] ?? null) !== range[k]);
+    const doctor = cleanText(params.checkedByDoctor);
     const values = {
       displayLabel,
       unit: cleanText(params.unit),
-      normalMin: cleanText(params.normalMin),
-      normalMax: cleanText(params.normalMax),
-      normalText: cleanText(params.normalText),
+      ...range,
+      paramGroup: cleanText(params.paramGroup) ?? previous?.paramGroup ?? null,
       aliases: cleanAliases,
+      // A doctor's check stays only while the range is unchanged; a changed range needs a new check.
+      reviewedByName: doctor ?? (rangeChanged ? null : previous?.reviewedByName ?? null),
+      reviewedAt: doctor ? new Date() : rangeChanged ? null : previous?.reviewedAt ?? null,
       updatedAt: new Date(),
     };
 
@@ -265,7 +281,7 @@ export async function lookupEmployeeByBarcode(campId: string, barcodeOrUhid: str
   }
 }
 
-export async function saveDiagnosticResult(params: {
+type DiagnosticSaveParams = {
   employeeId: string;
   campId: string;
   station: (typeof stationTypeEnum.enumValues)[number];
@@ -284,7 +300,19 @@ export async function saveDiagnosticResult(params: {
   attachLater?: boolean;
   /** Ignored: the author is always the signed-in user. */
   enteredBy?: string;
-}) {
+};
+
+export async function saveDiagnosticResult(params: DiagnosticSaveParams) {
+  // Lab values must go through saveLabPathologyResult (package-only parameters, abnormal flags).
+  if (params.station === "PATHOLOGY_LAB") {
+    return { success: false, error: "Lab results are saved from the Laboratory desk." };
+  }
+  return storeDiagnosticResult(params);
+}
+
+async function storeDiagnosticResult(
+  params: DiagnosticSaveParams & { extraServiceIds?: string[]; abnormalKeys?: string[] }
+) {
   try {
     const station = assertStation(params.station);
     const { user } = await requireStationWrite(station, params.campId);
@@ -346,6 +374,8 @@ export async function saveDiagnosticResult(params: {
         capturedAfterCamp: params.capturedAfterCamp || false,
         extractedViaOcr: params.extractedViaOcr || false,
         reportStatus: params.attachLater ? "REPORT_PENDING" : "COMPLETE",
+        extraServiceIds: params.extraServiceIds ?? [],
+        abnormalKeys: params.abnormalKeys ?? [],
         enteredBy: user.name,
       });
       await linkFilesToRecord(tx, fileIds, { recordId, employeeId: params.employeeId, campId: params.campId, station });
@@ -382,6 +412,9 @@ export async function saveDiagnosticResult(params: {
         extractedViaOcr: params.extractedViaOcr || false,
         files: fileIds,
         reportStatus: params.attachLater ? "REPORT_PENDING" : "COMPLETE",
+        ...(station === "PATHOLOGY_LAB"
+          ? { extraServiceIds: params.extraServiceIds ?? [], abnormalKeys: params.abnormalKeys ?? [] }
+          : {}),
       },
     });
 
@@ -398,7 +431,7 @@ export async function saveDiagnosticResult(params: {
 export async function getLabQueue(campId: string) {
   try {
     await requireStationRead("PATHOLOGY_LAB", campId);
-    const [rows, labRecords, campConfig, allServices] = await Promise.all([
+    const [rows, labRecords, campConfig, allServices, library] = await Promise.all([
       db
         .select({
           employeeId: employees.id,
@@ -440,7 +473,9 @@ export async function getLabQueue(campId: string) {
         .orderBy(desc(diagnosticRecords.createdAt)),
       getCampServiceConfig(campId),
       db.select().from(services).where(eq(services.isActive, true)),
+      loadLabLibrary(),
     ]);
+    const knownKeys = new Set(library.map((p) => p.canonicalKey));
 
     // This camp's frozen package (Phase 2); snapshot definitions take precedence over the
     // live catalogue, which only supplies person-specific extras.
@@ -473,8 +508,9 @@ export async function getLabQueue(campId: string) {
           checklistStatus: r.checklistStatus || "PENDING",
           arrivalStatus: r.arrivalStatus || "PENDING",
           isLocked: Boolean(r.isLocked),
-          contractedLabServices,
-          savedLabData: savedRec?.structuredData || null,
+          labTests: contractedLabServices.map((s) => toLabTest(s, knownKeys)),
+          savedExtraServiceIds: savedRec?.extraServiceIds ?? [],
+          savedLabData: (savedRec?.structuredData as Record<string, string> | null) || null,
           savedFindings: savedRec?.findingsSummary || null,
           savedAbnormal: Boolean(savedRec?.isAbnormal),
           identityMismatch: Boolean(savedRec?.identityMismatch),
@@ -502,10 +538,46 @@ export async function saveLabPathologyResult(params: {
   attachmentUrls?: string[];
   /** Lab report PDFs uploaded for this patient (kept as the patient's lab report files). */
   fileIds?: string[];
+  /** Lab tests added at the desk that are not in the patient's package ("Extra"). */
+  extraServiceIds?: string[];
 }) {
+  let values: Record<string, string> = {};
+  let extraIds: string[] = [];
+  let abnormal: string[] = [];
   try {
     const { user } = await requireStationWrite("PATHOLOGY_LAB", params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    const gender = (
+      await db.select({ gender: employees.gender }).from(employees).where(eq(employees.id, params.employeeId)).limit(1)
+    )[0]?.gender;
+
+    // Only parameters of tests in this patient's package, or of tests added as "Extra".
+    const library = await loadLabLibrary();
+    const knownKeys = new Set(library.map((p) => p.canonicalKey));
+    const [contracted, catalogue] = await Promise.all([
+      contractedLabTests(params.employeeId, params.campId, knownKeys),
+      labTestCatalogue(knownKeys),
+    ]);
+    const contractedIds = new Set(contracted.map((t) => t.id));
+    extraIds = Array.from(new Set(params.extraServiceIds ?? [])).filter((id) => !contractedIds.has(id));
+    const extras = extraIds.map((id) => catalogue.find((t) => t.id === id));
+    if (extras.some((t) => !t)) throw new ValidationError("An added test is not an active lab test.");
+    const allowed = new Set([...contracted, ...(extras as LabTest[])].flatMap((t) => t.keys));
+
+    for (const [k, v] of Object.entries(params.labValues || {})) {
+      const val = String(v ?? "").trim();
+      if (!val) continue;
+      if (!allowed.has(k)) {
+        const label = library.find((p) => p.canonicalKey === k)?.displayLabel || k;
+        throw new ValidationError(`${label} is not in this patient's package. Add the test as "Extra" first.`);
+      }
+      if (val.length > 60) throw new ValidationError(`Value for ${k} is too long.`);
+      values[k] = val;
+    }
+    if (allowed.size === 0) {
+      throw new ValidationError("No lab tests in this patient's package. Add a test as \"Extra\" to enter values.");
+    }
+    abnormal = abnormalKeysOf(values, library, gender);
 
     const bloodGroup = cleanText(params.bloodGroup);
     if (bloodGroup) {
@@ -527,19 +599,22 @@ export async function saveLabPathologyResult(params: {
     return { success: false, error: toActionError(err) };
   }
 
-  return await saveDiagnosticResult({
+  return await storeDiagnosticResult({
     employeeId: params.employeeId,
     campId: params.campId,
     station: "PATHOLOGY_LAB",
     serviceCode: "SRV_PATHOLOGY_LAB",
-    structuredData: params.labValues,
+    structuredData: values,
     findingsSummary: params.findingsSummary,
-    isAbnormal: params.isAbnormal,
+    // Abnormal when the technician says so OR any value is outside its range.
+    isAbnormal: Boolean(params.isAbnormal) || abnormal.length > 0,
     identityMismatch: params.identityMismatch,
     identityMismatchNote: params.identityMismatchNote,
     extractedViaOcr: params.extractedViaOcr,
     attachmentUrls: params.attachmentUrls || [],
     fileIds: params.fileIds ?? [],
+    extraServiceIds: extraIds,
+    abnormalKeys: abnormal,
   });
 }
 
@@ -604,7 +679,16 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
 
     // File metadata only (opened on demand via /api/files/:id — never re-sent as content).
     const fileRows = await filesForRecords(diagRows.map((d) => d.id));
+    // Lab tests added at the desk that are not in the package (latest lab result).
+    const latestLab = diagRows
+      .filter((d) => d.station === "PATHOLOGY_LAB")
+      .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))[0];
+    const extraIds = latestLab?.extraServiceIds ?? [];
+    const labExtraTests = extraIds.length
+      ? (await db.select({ name: services.name }).from(services).where(inArray(services.id, extraIds))).map((r) => r.name)
+      : [];
     return {
+      labExtraTests,
       employee: emp,
       agencyName: empRows[0]?.agencyName || "Direct Payroll",
       fieldExam: fieldExamRows[0] || null,

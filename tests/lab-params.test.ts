@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import {
+  STANDARD_LAB_PARAMETERS,
+  STANDARD_LAB_TESTS,
+  abnormalKeysOf,
+  isParamAbnormal,
+  mergeLibrary,
+  rangeLabel,
+  resolveFieldKey,
+  urineSummary,
+} from "@/lib/lab-params";
+import { parseLabTextWithAliases } from "@/lib/lab-reader";
+
+const lib = STANDARD_LAB_PARAMETERS;
+const P = (k: string) => lib.find((p) => p.canonicalKey === k)!;
+
+describe("standard lab library", () => {
+  it("every test only uses parameters that exist in the library (no placeholders)", () => {
+    const keys = new Set(lib.map((p) => p.canonicalKey));
+    for (const t of STANDARD_LAB_TESTS) for (const f of t.fields) expect(keys.has(f), `${t.code}: ${f}`).toBe(true);
+    expect(STANDARD_LAB_TESTS.find((t) => t.code === "SRV_CBC")!.fields).toEqual(["hb", "rbcCount", "wbc", "platelets"]); // short CBC
+    expect(STANDARD_LAB_TESTS.find((t) => t.code === "SRV_LIPID")!.fields).toContain("hdl");
+  });
+
+  it("old value names map to the library (earlier results still display)", () => {
+    const keys = new Set(lib.map((p) => p.canonicalKey));
+    expect(resolveFieldKey("hemoglobin", keys)).toBe("hb");
+    expect(resolveFieldKey("wbc_count", keys)).toBe("wbc");
+    expect(resolveFieldKey("fasting_glucose_mg_dl", keys)).toBe("fbs");
+    expect(resolveFieldKey("rbcCount", keys)).toBe("rbcCount");
+    expect(resolveFieldKey("Hb", keys)).toBe("hb");
+  });
+
+  it("database edits override the standard defaults", () => {
+    const merged = mergeLibrary([{ canonicalKey: "hb", displayLabel: "Hb", normalMin: "12.5", aliases: [] }]);
+    expect(merged.find((p) => p.canonicalKey === "hb")!.normalMin).toBe("12.5");
+    expect(merged.find((p) => p.canonicalKey === "hb")!.aliases.length).toBeGreaterThan(0); // keeps standard names
+    expect(merged.length).toBe(lib.length);
+  });
+});
+
+describe("abnormal values", () => {
+  it("uses male / female ranges", () => {
+    expect(isParamAbnormal("12.5", P("hb"), "MALE")).toBe(true);
+    expect(isParamAbnormal("12.5", P("hb"), "FEMALE")).toBe(false);
+    expect(isParamAbnormal("12.5", P("hb"), null)).toBe(false); // unknown gender: no false alarm
+    expect(isParamAbnormal("11.0", P("hb"), null)).toBe(true); // low for everyone
+    expect(rangeLabel(P("hb"), "FEMALE")).toBe("12.0 – 15.0 g/dL");
+  });
+
+  it("handles counts printed in thousands or lakhs", () => {
+    expect(isParamAbnormal("7.5", P("wbc"), "MALE")).toBe(false); // 7,500
+    expect(isParamAbnormal("7500", P("wbc"), "MALE")).toBe(false);
+    expect(isParamAbnormal("13,200", P("wbc"), "MALE")).toBe(true);
+    expect(isParamAbnormal("2.5", P("platelets"), "MALE")).toBe(false); // 2.5 lakh
+    expect(isParamAbnormal("90", P("platelets"), "MALE")).toBe(true); // 90,000
+  });
+
+  it("handles words, '<' values, urine ranges and one-sided ranges", () => {
+    expect(isParamAbnormal("Negative", P("widal"))).toBe(false);
+    expect(isParamAbnormal("1:160", P("widal"))).toBe(true);
+    expect(isParamAbnormal("Nil", P("urineSugar"))).toBe(false);
+    expect(isParamAbnormal("++", P("urineSugar"))).toBe(true);
+    expect(isParamAbnormal("2-4", P("urinePusCells"))).toBe(false);
+    expect(isParamAbnormal("8-10", P("urinePusCells"))).toBe(true);
+    expect(isParamAbnormal("Plenty", P("urinePusCells"))).toBe(true);
+    expect(isParamAbnormal("Occasional", P("urinePusCells"))).toBe(false);
+    expect(isParamAbnormal("35", P("hdl"), "MALE")).toBe(true);
+    expect(isParamAbnormal("45", P("hdl"), "FEMALE")).toBe(true);
+    expect(isParamAbnormal("45", P("hdl"), "MALE")).toBe(false);
+    expect(isParamAbnormal("<5", P("sgpt"))).toBe(false);
+    expect(isParamAbnormal("", P("hb"))).toBe(false); // empty is never abnormal
+  });
+
+  it("lists the abnormal keys for a result", () => {
+    expect(abnormalKeysOf({ hb: "11", rbs: "120", sgpt: "75" }, lib, "MALE").sort()).toEqual(["hb", "sgpt"]);
+  });
+});
+
+describe("urine summary", () => {
+  it("prints Normal when every item is normal, otherwise only the abnormal items", () => {
+    expect(urineSummary({ urineColour: "Pale yellow", urineSugar: "Nil", urinePusCells: "1-2" }, lib)).toBe("Normal");
+    expect(urineSummary({ urineColour: "Pale yellow", urineAlbumin: "+", urinePusCells: "8-10" }, lib)).toBe("Albumin / Protein +, Pus Cells 8-10 /hpf");
+    expect(urineSummary({ hb: "14" }, lib)).toBeNull();
+  });
+});
+
+describe("reading values from report text", () => {
+  it("never puts the HbA1c value into Hb, and matches names as whole words", () => {
+    const text = ["HbA1c (Glycosylated Haemoglobin)  5.9  %", "Haemoglobin  14.1  g/dL  13.0 - 17.0"].join("\n");
+    const r = parseLabTextWithAliases(text, lib);
+    expect(r.hba1c).toBe("5.9");
+    expect(r.hb).toBe("14.1");
+  });
+
+  it("finds urine items only in the urine section (blood 'Glucose' is not urine sugar)", () => {
+    const text = [
+      "Glucose, Fasting  96  mg/dL",
+      "URINE ROUTINE EXAMINATION",
+      "Colour  Pale Yellow",
+      "Glucose  Nil",
+      "Pus Cells  2-4  /hpf",
+      "Blood  Negative",
+    ].join("\n");
+    const r = parseLabTextWithAliases(text, lib);
+    expect(r.fbs).toBe("96");
+    expect(r.urineSugar).toBe("Nil");
+    expect(r.urineColour).toBe("Pale Yellow");
+    expect(r.urinePusCells).toBe("2-4");
+    expect(r.urineBlood).toBe("Negative");
+  });
+
+  it("reads counts with commas and values on the next line", () => {
+    const text = "Total Leucocyte Count (TLC)\n7,800\ncells/cumm\nPlatelet Count  2.45  lakh/cumm";
+    const r = parseLabTextWithAliases(text, lib);
+    expect(r.wbc).toBe("7,800");
+    expect(r.platelets).toBe("2.45");
+  });
+
+  it("reads blood group in common layouts", () => {
+    expect(parseLabTextWithAliases("Blood Group  B +ve", lib).bloodGroup).toBe("B +ve");
+    expect(parseLabTextWithAliases("ABO Group : O\nRh Type : Positive", lib).bloodGroup).toBe("O +ve");
+  });
+
+  it("leaves a parameter empty when the report does not contain it", () => {
+    expect(parseLabTextWithAliases("Haemoglobin  13.2", lib).sgpt).toBeUndefined();
+  });
+});

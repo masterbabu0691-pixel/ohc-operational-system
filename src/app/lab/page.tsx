@@ -7,12 +7,15 @@ import { getCampsList } from "@/actions/camp-actions";
 import {
   getLabQueue,
   getLabParameterAliases,
+  getLabTestCatalogue,
   markDiagnosticArrived,
   saveLabPathologyResult,
 } from "@/actions/diagnostic-actions";
 import { requestCorrectionUnlock } from "@/actions/clinical-actions";
 import { checkPdfIdentityMatch, parseLabTextWithAliases, readLabReportText } from "@/lib/lab-reader";
 import { fileUrl, uploadClinicalFile } from "@/lib/upload-client";
+import { isParamAbnormal, rangeLabel, type LabParameter } from "@/lib/lab-params";
+import type { LabTest } from "@/lib/lab-library";
 import {
   Microscope,
   Upload,
@@ -26,30 +29,6 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
-
-function toCamelKey(label: string) {
-  return label
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+(.)/g, (_, chr) => chr.toUpperCase())
-    .replace(/[^a-zA-Z0-9]/g, "");
-}
-
-function isValueAbnormal(val: string, alias?: any): boolean {
-  if (!val?.trim() || !alias) return false;
-  const clean = val.trim();
-  if (alias.normalText) {
-    const allowed = alias.normalText.toLowerCase().split(",").map((s: string) => s.trim());
-    return !allowed.includes(clean.toLowerCase());
-  }
-  const num = parseFloat(clean);
-  if (isNaN(num)) return false;
-  const min = alias.normalMin ? parseFloat(alias.normalMin) : null;
-  const max = alias.normalMax ? parseFloat(alias.normalMax) : null;
-  if (min !== null && !isNaN(min) && num < min) return true;
-  if (max !== null && !isNaN(max) && num > max) return true;
-  return false;
-}
 
 /**
  * One patient's report reading. Each job belongs to ONE patient only: its values can only ever be
@@ -68,23 +47,15 @@ type LabReadJob = {
   error?: string;
 };
 
-const FALLBACK_FIELDS = [
-  { key: "hb", label: "Hb (g/dL)", group: "Blood Test" },
-  { key: "wbc", label: "WBC / TLC", group: "Blood Test" },
-  { key: "platelets", label: "Platelets", group: "Blood Test" },
-  { key: "esr", label: "ESR (mm/hr)", group: "Blood Test" },
-  { key: "sgpt", label: "SGPT / ALT (U/L)", group: "Blood Test" },
-  { key: "creatinine", label: "S. Creatinine", group: "Blood Test" },
-  { key: "rbs", label: "RBS (Blood Sugar)", group: "Blood Test" },
-  { key: "widal", label: "Widal Profile", group: "Blood Test" },
-  { key: "urineRm", label: "Urine R/M", group: "Urine Test" },
-];
-
 export default function LaboratoryQueuePage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
   const [queue, setQueue] = useState<any[]>([]);
-  const [aliases, setAliases] = useState<any[]>([]);
+  const [aliases, setAliases] = useState<LabParameter[]>([]);
+  // Lab tests that can be added as "Extra (not in package)", and the extras chosen for the open patient.
+  const [catalogue, setCatalogue] = useState<LabTest[]>([]);
+  const [extraTestIds, setExtraTestIds] = useState<string[]>([]);
+  const [extraPick, setExtraPick] = useState("");
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -107,6 +78,7 @@ export default function LaboratoryQueuePage() {
         getCampsList(),
         getLabParameterAliases(),
       ]);
+      getLabTestCatalogue().then(setCatalogue);
       setCamps(data);
       setAliases(aliasRows);
       if (data.length > 0) setSelectedCampId(data[0].id);
@@ -129,40 +101,39 @@ export default function LaboratoryQueuePage() {
   }, [selectedCampId]);
 
   const aliasMap = useMemo(() => {
-    const m = new Map<string, any>();
+    const m = new Map<string, LabParameter>();
     aliases.forEach((a) => m.set(a.canonicalKey, a));
     return m;
   }, [aliases]);
 
+  /** This patient's tests: package tests first, then tests added here as "Extra". */
+  const patientTests = useMemo(() => {
+    if (!selectedEmp) return [] as (LabTest & { extra: boolean })[];
+    const pkg: LabTest[] = selectedEmp.labTests || [];
+    const pkgIds = new Set(pkg.map((t) => t.id));
+    const extras = extraTestIds
+      .filter((id) => !pkgIds.has(id))
+      .map((id) => catalogue.find((t) => t.id === id))
+      .filter((t): t is LabTest => Boolean(t));
+    return [...pkg.map((t) => ({ ...t, extra: false })), ...extras.map((t) => ({ ...t, extra: true }))];
+  }, [selectedEmp, extraTestIds, catalogue]);
+
   const dynamicFields = useMemo(() => {
-    if (!selectedEmp) return [];
-    const contracted: any[] = selectedEmp.contractedLabServices || [];
-    if (contracted.length === 0) return FALLBACK_FIELDS;
-
-    const list: { key: string; label: string; group: string; alias?: any }[] = [];
     const seen = new Set<string>();
-
-    contracted.forEach((srv) => {
-      const fields: string[] = srv.schemaDefinition?.fields || [];
-      fields.forEach((f) => {
-        const key = toCamelKey(f);
-        if (!key || key === "bloodGroup" || seen.has(key)) return;
+    const list: { key: string; label: string; test: string; alias?: LabParameter }[] = [];
+    for (const t of patientTests) {
+      for (const key of t.keys) {
+        if (seen.has(key)) continue;
         seen.add(key);
         const alias = aliasMap.get(key);
-        list.push({
-          key,
-          label: alias?.displayLabel || f.trim(),
-          group: srv.subCategory || "Blood Test",
-          alias,
-        });
-      });
-    });
+        list.push({ key, label: alias?.displayLabel || key, test: t.name, alias });
+      }
+    }
+    return list;
+  }, [patientTests, aliasMap]);
 
-    return list.length > 0 ? list : FALLBACK_FIELDS;
-  }, [selectedEmp, aliasMap]);
-
-  const valuesAbnormal = (values: Record<string, string>) =>
-    Object.entries(values).some(([k, v]) => isValueAbnormal(v || "", aliasMap.get(k)));
+  const valuesAbnormal = (values: Record<string, string>, gender?: string | null) =>
+    Object.entries(values).some(([k, v]) => isParamAbnormal(v, aliasMap.get(k), gender));
 
   const handleSelectEmp = (emp: any) => {
     setSelectedEmp(emp);
@@ -174,6 +145,8 @@ export default function LaboratoryQueuePage() {
     setIsAbnormal(Boolean(emp.savedAbnormal));
     setIdentityMismatch(Boolean(emp.identityMismatch));
     setIdentityMismatchNote(emp.identityMismatchNote || "");
+    setExtraTestIds(emp.savedExtraServiceIds || []);
+    setExtraPick("");
     // A finished reading for THIS patient fills THIS patient's form (for checking before saving).
     const job = jobs[emp.employeeId];
     if (job?.status === "done") {
@@ -181,14 +154,14 @@ export default function LaboratoryQueuePage() {
       if (job.bloodGroup) setBloodGroup(job.bloodGroup);
       setIdentityMismatch(job.mismatch);
       setIdentityMismatchNote(job.mismatchNote);
-      if (valuesAbnormal(job.values)) setIsAbnormal(true);
+      if (valuesAbnormal(job.values, emp.gender)) setIsAbnormal(true);
     }
   };
 
   const handleValueChange = (key: string, val: string) => {
     const next = { ...labValues, [key]: val };
     setLabValues(next);
-    const anyAbn = dynamicFields.some((f) => isValueAbnormal(next[f.key] || "", aliasMap.get(f.key)));
+    const anyAbn = dynamicFields.some((f) => isParamAbnormal(next[f.key], aliasMap.get(f.key), selectedEmp?.gender));
     if (anyAbn) setIsAbnormal(true);
   };
 
@@ -214,6 +187,10 @@ export default function LaboratoryQueuePage() {
     const emp = selectedEmp;
     const fields = dynamicFields;
     if (picked.length === 0 || !emp) return;
+    if (fields.length === 0) {
+      alert("No lab tests in this patient's package. Add a test as \"Extra\" first, then upload the report.");
+      return;
+    }
     if (emp.isLocked || emp.checklistStatus === "COMPLETED") {
       alert("Lab values for this patient are already saved. Ask the coordinator to unlock before changing them.");
       return;
@@ -267,7 +244,7 @@ export default function LaboratoryQueuePage() {
         if (parsed.bloodGroup) setBloodGroup(parsed.bloodGroup);
         setIdentityMismatch(idCheck.mismatch);
         setIdentityMismatchNote(idCheck.note);
-        if (valuesAbnormal(values)) setIsAbnormal(true);
+        if (valuesAbnormal(values, emp.gender)) setIsAbnormal(true);
       }
     } catch (err: any) {
       updateJob(id, { status: "failed", progress: "", error: err?.message || "Could not read the file." });
@@ -299,6 +276,7 @@ export default function LaboratoryQueuePage() {
       identityMismatchNote,
       extractedViaOcr: job?.status === "done",
       fileIds: job?.status === "done" ? job.files.map((f) => f.id) : [],
+      extraServiceIds: patientTests.filter((t) => t.extra).map((t) => t.id),
     });
     setIsSaving(false);
 
@@ -538,33 +516,92 @@ export default function LaboratoryQueuePage() {
                     <label className="block font-semibold text-slate-600 mb-1">Blood Group</label>
                     <input type="text" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} placeholder="e.g. O +ve" disabled={selectedEmp.isLocked} className="w-full px-3 py-1.5 border rounded-xl" />
                   </div>
-
-                  {dynamicFields.map((field) => {
-                    const val = labValues[field.key] || "";
-                    const alias = aliasMap.get(field.key);
-                    const abnormal = isValueAbnormal(val, alias);
-                    return (
-                      <div key={field.key}>
-                        <label className="block font-semibold text-slate-600 mb-1 truncate" title={field.label}>
-                          {field.label} {alias?.unit ? `(${alias.unit})` : ""}
-                        </label>
-                        <input
-                          type="text"
-                          value={val}
-                          onChange={(e) => handleValueChange(field.key, e.target.value)}
-                          placeholder={alias?.normalText ? `e.g. ${alias.normalText}` : alias?.normalMin ? `${alias.normalMin}-${alias.normalMax}` : "Enter result"}
-                          disabled={selectedEmp.isLocked}
-                          className={`w-full px-3 py-1.5 border rounded-xl ${
-                            abnormal ? "border-rose-500 bg-rose-50 font-bold text-rose-900" : "border-slate-300"
-                          }`}
-                        />
-                      </div>
-                    );
-                  })}
                 </div>
 
+                {patientTests.length === 0 && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-900">
+                    No lab tests in this patient&apos;s package. If a test was done anyway, add it below as &quot;Extra&quot;.
+                  </div>
+                )}
+
+                {patientTests.map((t) => (
+                  <div key={t.id} className="border border-slate-200 rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-black text-[#002642]">{t.name}</span>
+                      {t.extra && (
+                        <span className="flex items-center gap-2">
+                          <span className="px-1.5 py-0.5 bg-amber-500 text-white text-[10px] font-bold rounded">Extra (not in package)</span>
+                          {!selectedEmp.isLocked && (
+                            <button type="button" onClick={() => setExtraTestIds((ids) => ids.filter((id) => id !== t.id))} className="text-[11px] font-bold text-rose-700 underline">
+                              Remove
+                            </button>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                      {dynamicFields
+                        .filter((f) => f.test === t.name)
+                        .map((field) => {
+                          const val = labValues[field.key] || "";
+                          const alias = field.alias;
+                          const abnormal = isParamAbnormal(val, alias, selectedEmp.gender);
+                          const range = alias ? rangeLabel(alias, selectedEmp.gender) : "";
+                          return (
+                            <div key={field.key}>
+                              <label className="block font-semibold text-slate-600 mb-1 truncate" title={field.label}>
+                                {field.label}
+                              </label>
+                              <input
+                                type="text"
+                                value={val}
+                                onChange={(e) => handleValueChange(field.key, e.target.value)}
+                                placeholder={range || "Enter result"}
+                                disabled={selectedEmp.isLocked}
+                                className={`w-full px-3 py-1.5 border rounded-xl ${
+                                  abnormal ? "border-rose-500 bg-rose-50 font-bold text-rose-900" : "border-slate-300"
+                                }`}
+                              />
+                              <div className={`mt-0.5 text-[10px] ${abnormal ? "font-bold text-rose-700" : "text-slate-400"}`}>
+                                {abnormal ? "Abnormal · " : ""}
+                                {range ? `Normal: ${range}` : alias?.unit || ""}
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+                ))}
+
+                {!selectedEmp.isLocked && selectedEmp.checklistStatus !== "COMPLETED" && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <select value={extraPick} onChange={(e) => setExtraPick(e.target.value)} className="px-2 py-1.5 border border-slate-300 rounded-lg">
+                      <option value="">Add a test not in the package…</option>
+                      {catalogue
+                        .filter((t) => !patientTests.some((pt) => pt.id === t.id))
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!extraPick}
+                      onClick={() => {
+                        setExtraTestIds((ids) => Array.from(new Set([...ids, extraPick])));
+                        setExtraPick("");
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 text-white font-bold disabled:opacity-40"
+                    >
+                      Add as Extra
+                    </button>
+                    <span className="text-slate-500">Extra tests are shown to the Office Doctor and billing as &quot;not in package&quot;.</span>
+                  </div>
+                )}
+
                 <div className="space-y-1 text-xs">
-                  <label className="block font-semibold text-slate-600">Pathology Impression *</label>
+                  <label className="block font-semibold text-slate-600">Pathology Impression (optional)</label>
                   <textarea rows={2} value={findingsSummary} onChange={(e) => setFindingsSummary(e.target.value)} disabled={selectedEmp.isLocked} className="w-full px-3 py-2 border rounded-xl" />
                 </div>
 

@@ -370,6 +370,10 @@ export const diagnosticRecords = pgTable("diagnostic_records", {
   extractedViaOcr: boolean("extracted_via_ocr").default(false).notNull(),
   // Phase 3: "COMPLETE" or "REPORT_PENDING" (test done at the desk, report file attached later).
   reportStatus: text("report_status").default("COMPLETE").notNull(),
+  // Phase 3B (lab): tests added at the lab desk that are NOT in the package (marked "Extra"),
+  // and the parameter keys found abnormal by the reference ranges (for reports / urine summary).
+  extraServiceIds: jsonb("extra_service_ids").$type<string[]>().default([]).notNull(),
+  abnormalKeys: jsonb("abnormal_keys").$type<string[]>().default([]).notNull(),
   enteredBy: text("entered_by").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -601,6 +605,13 @@ export const labParameterAliases = pgTable("lab_parameter_aliases", {
   normalMax: text("normal_max"),
   normalText: text("normal_text"),
   aliases: jsonb("aliases").$type<string[]>().default([]).notNull(),
+  // Phase 3B: female range (when different), grouping, order, and the doctor's check of the range.
+  normalMinFemale: text("normal_min_female"),
+  normalMaxFemale: text("normal_max_female"),
+  paramGroup: text("param_group"),
+  sortOrder: integer("sort_order"),
+  reviewedByName: text("reviewed_by_name"),
+  reviewedAt: timestamp("reviewed_at"),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 

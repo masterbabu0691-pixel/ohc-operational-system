@@ -37,11 +37,13 @@ const services = [
   ["srv_vision", "SRV_VISION", "Vision Screening", "VISION_SCREENING", "VITALS_ANTHROPOMETRY", "General"],
   ["srv_doctor_exam", "SRV_DOC_EXAM", "Doctor Systemic Exam & Fitness", "DOCTOR_EXAMINATION", "DOCTOR_FITNESS", "General"],
 ];
+// The CBC copies the LIVE setup (old value names) so migration 0008's repair is tested too.
+const fieldsOf = (id) => (id === "srv_cbc" ? ["hemoglobin", "rbc_count", "wbc_count", "platelet_count"] : []);
 for (const [id, code, name, station, main, sub] of services) {
   await q(
     `insert into services (id, code, name, station, main_category, sub_category, schema_definition, is_active)
      values ($1,$2,$3,$4,$5,$6,$7,true) on conflict (code) do nothing`,
-    [id, code, name, station, main, sub, JSON.stringify({ fields: [] })]
+    [id, code, name, station, main, sub, JSON.stringify({ fields: fieldsOf(id) })]
   );
 }
 // Package mirrors the LIVE layout; desks come from the routing map
@@ -65,7 +67,7 @@ for (const c of ["A", "B"]) {
     packageName: `TEST Package ${c}`,
     serviceIds: pkgServices,
     services: services.filter((s) => pkgServices.includes(s[0])).map(([id, code, name, station, main, sub]) => ({
-      id, code, name, station, mainCategory: main, subCategory: sub, schemaDefinition: { fields: [] }, isActive: true,
+      id, code, name, station, mainCategory: main, subCategory: sub, schemaDefinition: { fields: fieldsOf(id) }, isActive: true,
     })),
     snapshotAt: new Date().toISOString(),
     source: "test-seed",

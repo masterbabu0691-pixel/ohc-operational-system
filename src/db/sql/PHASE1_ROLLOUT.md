@@ -152,3 +152,12 @@ The cloud driver is the planned next step and needs the account keys from the pr
 ## Database
 
 Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re-runnable, and was verified on the test database.
+
+# Phase 3B (lab) — standard parameter library, package-only lab values
+
+- Run `0008_phase3b_lab_library.sql` after 0007 (split into statements; re-runnable).
+  It is generated from `src/lib/lab-params.ts` by `npx tsx scripts/gen-0008-lab-library.ts`.
+  - It adds the standard parameter list and standard lab tests (short CBC, real Lipid Profile).
+  - It corrects SRV_CBC / SRV_BS / SRV_LIPID on live, including camps' frozen package copies.
+- Reference ranges are DEFAULTS marked "Not checked by doctor". A doctor must check them, and Super Admin records the doctor's name in Admin > Services.
+- Verified on the private test database (e2e 183/183). Not yet run on the anonymised live copy.

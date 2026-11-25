@@ -26,6 +26,7 @@ import {
 import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { fileUrl } from "@/lib/upload-client";
+import { LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
 
 type FitnessOption = "FIT" | "FIT_WITH_CONDITION" | "TEMPORARILY_UNFIT_FOLLOW_UP" | "UNFIT";
 // Data shapes come straight from the server actions, so the editor catches mismatches.
@@ -34,22 +35,6 @@ type LabAlias = Awaited<ReturnType<typeof getLabParameterAliases>>[number];
 type ListEmployee = Awaited<ReturnType<typeof getCampReceptionList>>[number];
 type Dossier = NonNullable<Awaited<ReturnType<typeof getEmployeeFullDossier>>>;
 type DiagnosticRow = Dossier["diagnostics"][number];
-
-function isValueAbnormal(val: string, alias?: LabAlias): boolean {
-  if (!val?.trim() || !alias) return false;
-  const clean = val.trim();
-  if (alias.normalText) {
-    const allowed = alias.normalText.toLowerCase().split(",").map((s: string) => s.trim());
-    return !allowed.includes(clean.toLowerCase());
-  }
-  const num = parseFloat(clean);
-  if (isNaN(num)) return false;
-  const min = alias.normalMin ? parseFloat(alias.normalMin) : null;
-  const max = alias.normalMax ? parseFloat(alias.normalMax) : null;
-  if (min !== null && !isNaN(min) && num < min) return true;
-  if (max !== null && !isNaN(max) && num > max) return true;
-  return false;
-}
 
 export default function OfficeDoctorPortal() {
   const [camps, setCamps] = useState<Camp[]>([]);
@@ -267,11 +252,24 @@ export default function OfficeDoctorPortal() {
       (e.agencyName && e.agencyName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  const labDiag = dossier?.diagnostics?.find((d) => d.station === "PATHOLOGY_LAB");
-  const labData = labDiag?.structuredData || {};
+  // Latest lab result (a correction after unlock adds a newer row).
+  const labDiag = [...(dossier?.diagnostics || [])]
+    .filter((d) => d.station === "PATHOLOGY_LAB")
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
+  const labData = (labDiag?.structuredData || {}) as Record<string, string>;
+  const labKey = (k: string) => LEGACY_KEY_ALIASES[k] ?? k;
+  const gender = dossier?.employee?.gender;
+  // Urine routine prints one line: "Normal", or only the abnormal items (owner decision).
+  const urineLine = urineSummary(
+    Object.fromEntries(Object.entries(labData).map(([k, v]) => [labKey(k), String(v ?? "")])),
+    aliases,
+    gender
+  );
   const activeCamp = camps.find((c) => c.id === selectedCampId);
   const nonLabDiagnostics = (dossier?.diagnostics || []).filter((d) => d.station !== "PATHOLOGY_LAB");
-  const filledLabEntries = Object.entries(labData).filter(([, val]) => String(val || "").trim() !== "");
+  const filledLabEntries = Object.entries(labData).filter(
+    ([key, val]) => String(val || "").trim() !== "" && !isUrineKey(labKey(key))
+  );
 
   // One-tap "All Normal": fills only EMPTY remark boxes, and only for tests that were actually
   // done with a final result that is NOT flagged abnormal. Everything else is left for the doctor.
@@ -775,9 +773,9 @@ export default function OfficeDoctorPortal() {
                 <div>
                   <div className="p-1.5 font-bold text-center border-b border-slate-800 bg-slate-100">Pathology / Lab Investigation</div>
                   {filledLabEntries.map(([key, val]) => {
-                    const alias = aliases.find((a) => a.canonicalKey === key);
+                    const alias = aliases.find((a) => a.canonicalKey === labKey(key));
                     const label = alias?.displayLabel || key.toUpperCase();
-                    const abnormal = isValueAbnormal(String(val), alias);
+                    const abnormal = (labDiag?.abnormalKeys ?? []).includes(key) || isParamAbnormal(String(val), alias, gender);
                     return (
                       <div key={key} className="p-1.5 border-b border-slate-300 flex justify-between gap-2">
                         <span>{label}:</span>
@@ -787,7 +785,18 @@ export default function OfficeDoctorPortal() {
                       </div>
                     );
                   })}
-                  {filledLabEntries.length === 0 && (
+                  {urineLine && (
+                    <div className="p-1.5 border-b border-slate-300 flex justify-between gap-2">
+                      <span>Urine R/M:</span>
+                      <span className={urineLine === "Normal" ? "font-normal text-slate-800" : "font-black text-slate-950 underline"}>{urineLine}</span>
+                    </div>
+                  )}
+                  {(dossier.labExtraTests?.length ?? 0) > 0 && (
+                    <div className="p-1.5 border-b border-slate-300 text-[10px] font-bold">
+                      Extra (not in package): {dossier.labExtraTests.join(", ")}
+                    </div>
+                  )}
+                  {filledLabEntries.length === 0 && !urineLine && (
                     <div className="p-2 text-slate-500 italic">No pathology results recorded.</div>
                   )}
                 </div>

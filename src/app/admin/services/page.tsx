@@ -48,6 +48,9 @@ export default function AdminServicesPage() {
   const [aliasMin, setAliasMin] = useState("3");
   const [aliasMax, setAliasMax] = useState("35");
   const [aliasNormalText, setAliasNormalText] = useState("");
+  const [aliasMinF, setAliasMinF] = useState("");
+  const [aliasMaxF, setAliasMaxF] = useState("");
+  const [aliasDoctor, setAliasDoctor] = useState("");
   const [aliasValues, setAliasValues] = useState("ALANINE AMINOTRANSFERASE (ALT/SGPT), ALT (SGPT) SERUM, SGPT, ALT");
 
   const load = async () => {
@@ -121,6 +124,9 @@ export default function AdminServicesPage() {
       setAliasMin("");
       setAliasMax("");
       setAliasNormalText("");
+      setAliasMinF("");
+      setAliasMaxF("");
+      setAliasDoctor("");
       setAliasValues("");
       return;
     }
@@ -131,6 +137,9 @@ export default function AdminServicesPage() {
       setAliasMin(found.normalMin || "");
       setAliasMax(found.normalMax || "");
       setAliasNormalText(found.normalText || "");
+      setAliasMinF(found.normalMinFemale || "");
+      setAliasMaxF(found.normalMaxFemale || "");
+      setAliasDoctor("");
       setAliasValues((found.aliases || []).join(", "));
     } else {
       const fromSvc = availableParamKeys.find((p) => p.key === selectedKey);
@@ -188,6 +197,9 @@ export default function AdminServicesPage() {
       normalMin: aliasMin,
       normalMax: aliasMax,
       normalText: aliasNormalText,
+      normalMinFemale: aliasMinF,
+      normalMaxFemale: aliasMaxF,
+      checkedByDoctor: aliasDoctor,
       aliases: aliasValues.split(",").map((a) => a.trim()).filter(Boolean),
     });
     if (res.success) {
@@ -378,6 +390,21 @@ export default function AdminServicesPage() {
               <input type="text" placeholder="e.g. Negative" value={aliasNormalText} onChange={(e) => setAliasNormalText(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
             </div>
           </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Female Min (if different)</label>
+              <input type="text" placeholder="blank = same as above" value={aliasMinF} onChange={(e) => setAliasMinF(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">Female Max (if different)</label>
+              <input type="text" placeholder="blank = same as above" value={aliasMaxF} onChange={(e) => setAliasMaxF(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs text-slate-400 mb-1">Range checked by doctor (name)</label>
+            <input type="text" placeholder="e.g. Dr. A. Shah — leave blank if not checked" value={aliasDoctor} onChange={(e) => setAliasDoctor(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
+            <div className="text-[10px] text-slate-500 mt-1">Changing a range without a doctor&apos;s name marks it &quot;Not checked&quot; again.</div>
+          </div>
           <div>
             <label className="block text-xs text-slate-400 mb-1">Lab Report Name Variants (comma-separated)</label>
             <textarea rows={3} value={aliasValues} onChange={(e) => setAliasValues(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
@@ -388,7 +415,13 @@ export default function AdminServicesPage() {
         </form>
 
         <div className="lg:col-span-2 bg-slate-950 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-3">
-          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Active Lab OCR Aliases ({aliases.length})</div>
+          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Lab Parameters ({aliases.length})</div>
+          {aliases.filter((a) => !a.reviewedByName).length > 0 && (
+            <div className="p-2.5 rounded-lg border border-amber-500/60 bg-amber-500/10 text-amber-200 text-xs font-semibold">
+              {aliases.filter((a) => !a.reviewedByName).length} normal range(s) are standard defaults NOT yet checked by a doctor.
+              Ask your doctor to check them, then enter the doctor&apos;s name when saving each one.
+            </div>
+          )}
           <div className="divide-y divide-slate-800 text-xs">
             {aliases.map((a) => (
               <div key={a.canonicalKey} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -398,8 +431,14 @@ export default function AdminServicesPage() {
                     <span className="text-white font-semibold">({a.displayLabel})</span>
                     {(a.normalMin || a.normalMax || a.normalText) && (
                       <span className="px-2 py-0.5 bg-slate-900 border border-slate-700 rounded text-[10px] text-emerald-300 font-mono">
-                        Ref: {a.normalText ? a.normalText : `${a.normalMin || "?"} - ${a.normalMax || "?"}`} {a.unit || ""}
+                        Ref: {a.normalMin || a.normalMax ? `${a.normalMin || "–"} - ${a.normalMax || "–"}` : a.normalText} {a.unit || ""}
+                        {a.normalMinFemale || a.normalMaxFemale ? ` · F: ${a.normalMinFemale || a.normalMin || "–"} - ${a.normalMaxFemale || a.normalMax || "–"}` : ""}
                       </span>
+                    )}
+                    {a.reviewedByName ? (
+                      <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-900/60 text-emerald-200">Checked: {a.reviewedByName}</span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded text-[10px] bg-amber-900/60 text-amber-200">Not checked by doctor</span>
                     )}
                   </div>
                   <div className="text-slate-400 font-mono text-[11px] break-words">

@@ -471,11 +471,48 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     const pdfA1 = await upload(S.lab, lab("emp_testA1"), PDF, "lab-A1.pdf");
     const pdfA2 = await upload(S.lab, lab("emp_testA2"), PDF, "lab-A2.pdf");
     check("Lab uploads each patient's report PDF", pdfA1.status === 200 && pdfA2.status === 200, `${pdfA1.status}/${pdfA2.status}`);
-    const labSave = (fileIds) => call("diagnostic-actions.saveLabPathologyResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", labValues: { hb: "14.2" }, findingsSummary: "", isAbnormal: false, extractedViaOcr: true, fileIds }], { cookie: S.lab, path: "/lab" });
+    const labSave = (fileIds, extra = {}) => call("diagnostic-actions.saveLabPathologyResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", labValues: { hb: "14.2" }, findingsSummary: "", isAbnormal: false, extractedViaOcr: true, fileIds, ...extra }], { cookie: S.lab, path: "/lab" });
     const wrong = await labSave([pdfA1.body.file?.id]);
     check("Another patient's lab PDF cannot be saved into this patient's record", refused(wrong), wrong.value?.error);
-    const ok = await labSave([pdfA2.body.file?.id]);
-    check("Lab values saved with this patient's own PDF", ok.value?.success === true, ok.value?.error);
+
+    // --- Phase 3B: standard library, package-only parameters, extras, abnormal flags
+    const cbc = (await dbq("select schema_definition s from services where code='SRV_CBC'"))[0]?.s?.fields;
+    check("0008 corrected the CBC to the short CBC (Hb, RBC, WBC, Platelets)", JSON.stringify(cbc) === JSON.stringify(["hb", "rbcCount", "wbc", "platelets"]), JSON.stringify(cbc));
+    const snapCbc = (await dbq("select s->'schemaDefinition'->'fields' f from camps c, jsonb_array_elements(c.config_snapshot->'services') s where c.id='cmp_testA' and s->>'code'='SRV_CBC'"))[0]?.f;
+    check("…also inside the camp's frozen package copy", JSON.stringify(snapCbc) === JSON.stringify(cbc), JSON.stringify(snapCbc));
+    const libRows = (await dbq("select count(*)::int n, count(*) filter (where reviewed_by_name is null)::int unchecked from lab_parameter_aliases"))[0];
+    check("Standard lab library loaded (all ranges marked 'not checked by doctor')", libRows.n >= 30 && libRows.unchecked === libRows.n, JSON.stringify(libRows));
+    const q = await call("diagnostic-actions.getLabQueue", ["cmp_testA"], { cookie: S.lab, path: "/lab" });
+    const qa2 = (q.value || []).find((e) => e.employeeId === "emp_testA2");
+    const keys = (qa2?.labTests || []).flatMap((t) => t.keys);
+    check("Lab screen shows ONLY the package's parameters (no Widal fallback)", keys.join(",") === "hb,rbcCount,wbc,platelets", keys.join(","));
+    const widalNotInPkg = await labSave([pdfA2.body.file?.id], { labValues: { hb: "14.2", widal: "Negative" } });
+    check("A value for a test not in the package is refused", refused(widalNotInPkg) && /not in this patient's package/.test(widalNotInPkg.value.error), widalNotInPkg.value?.error);
+    const cat = await call("diagnostic-actions.getLabTestCatalogue", [], { cookie: S.lab, path: "/lab" });
+    const widalTest = (cat.value || []).find((t) => t.code === "SRV_WIDAL");
+    check("Standard lab tests are in the catalogue (e.g. Widal, Lipid Profile)", Boolean(widalTest) && (cat.value || []).some((t) => t.code === "SRV_LIPID" && t.keys.includes("hdl")));
+    const ok = await labSave([pdfA2.body.file?.id], { labValues: { hb: "11.0", wbc: "7.5", widal: "1:160" }, extraServiceIds: [widalTest?.id] });
+    check("Lab values saved with this patient's own PDF (+ Widal added as Extra)", ok.value?.success === true, ok.value?.error);
+    const saved = (await dbq("select abnormal_keys a, extra_service_ids x, is_abnormal ab from diagnostic_records where employee_id='emp_testA2' and station='PATHOLOGY_LAB' order by created_at desc limit 1"))[0];
+    check("Abnormal values flagged by range (Hb 11 low, Widal 1:160), normal WBC '7.5' (thousands) not flagged",
+      JSON.stringify((saved?.a || []).sort()) === JSON.stringify(["hb", "widal"]) && saved?.ab === true, JSON.stringify(saved?.a));
+    check("…the Extra test is recorded as not in package", JSON.stringify(saved?.x) === JSON.stringify([widalTest?.id]));
+    await dbq("update employees set assigned_service_ids = '[\"srv_vitals\"]'::jsonb where id = 'emp_testA3'");
+    const noPkg = await call("diagnostic-actions.saveLabPathologyResult", [{ employeeId: "emp_testA3", campId: "cmp_testA", labValues: { hb: "14" }, findingsSummary: "", isAbnormal: false, extractedViaOcr: false }], { cookie: S.lab, path: "/lab" });
+    check("Patient with no lab test in the package: values refused unless a test is added as Extra", refused(noPkg), noPkg.value?.error);
+    await dbq("update employees set assigned_service_ids = '[]'::jsonb where id = 'emp_testA3'");
+    const direct = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "PATHOLOGY_LAB", serviceCode: "SRV_PATHOLOGY_LAB", structuredData: { widal: "x" }, findingsSummary: "x" }], { cookie: S.superadmin, path: "/diagnostics" });
+    check("Lab values cannot bypass the lab rules through the general diagnostic save", refused(direct), JSON.stringify(direct).slice(0, 300));
+
+    // Range editing: a changed range is 'not checked' until a doctor's name is given
+    const edit = (extra) => call("diagnostic-actions.saveLabParameterAlias", [{ canonicalKey: "esr", displayLabel: "ESR", unit: "mm/hr", normalMin: "0", normalMax: "15", normalMinFemale: "0", normalMaxFemale: "20", aliases: ["ESR"], ...extra }], { cookie: S.superadmin, path: "/admin/services" });
+    await edit({ checkedByDoctor: "TEST Dr Checker" });
+    const r1 = (await dbq("select reviewed_by_name n from lab_parameter_aliases where canonical_key='esr'"))[0]?.n;
+    await edit({ normalMax: "12" });
+    const r2 = (await dbq("select reviewed_by_name n from lab_parameter_aliases where canonical_key='esr'"))[0]?.n;
+    check("Doctor's range check is recorded, and cleared when the range is changed later", r1 === "TEST Dr Checker" && r2 === null, `${r1} / ${r2}`);
+    const labEdit = await call("diagnostic-actions.saveLabParameterAlias", [{ canonicalKey: "esr", displayLabel: "ESR", normalMax: "99", aliases: ["ESR"] }], { cookie: S.lab, path: "/lab" });
+    check("Lab technician cannot change reference ranges (page and action both blocked)", !labEdit.executed || refused(labEdit), JSON.stringify(labEdit).slice(0, 200));
     const linked = (await dbq("select f.entity_id, d.employee_id, d.extracted_via_ocr from files f join diagnostic_records d on d.id = f.entity_id where f.id = $1", [pdfA2.body.file?.id]))[0];
     check("…PDF is linked to this patient's lab result", linked?.employee_id === "emp_testA2" && linked?.extracted_via_ocr === true, JSON.stringify(linked));
     const a1Free = (await dbq("select entity_id from files where id = $1", [pdfA1.body.file?.id]))[0];
@@ -483,6 +520,7 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     const dzLab = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA2", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
     const labRec = (dzLab.value?.diagnostics || []).find((d) => d.station === "PATHOLOGY_LAB");
     check("Office Doctor sees the lab PDF as a link", labRec?.files?.length === 1 && labRec.files[0].id === pdfA2.body.file?.id);
+    check("Office Doctor sees the Extra test named", (dzLab.value?.labExtraTests || []).includes("Widal Test"), JSON.stringify(dzLab.value?.labExtraTests));
   }
 
   await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA2", "cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
