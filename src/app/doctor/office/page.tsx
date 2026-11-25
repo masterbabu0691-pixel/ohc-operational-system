@@ -2,7 +2,7 @@
 // src/app/doctor/office/page.tsx
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import { getCampReceptionList } from "@/actions/reception-actions";
 import { submitOfficeDoctorReview, requestCorrectionUnlock } from "@/actions/clinical-actions";
@@ -28,8 +28,14 @@ import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { fileUrl } from "@/lib/upload-client";
 
 type FitnessOption = "FIT" | "FIT_WITH_CONDITION" | "TEMPORARILY_UNFIT_FOLLOW_UP" | "UNFIT";
+// Data shapes come straight from the server actions, so the editor catches mismatches.
+type Camp = Awaited<ReturnType<typeof getCampsList>>[number];
+type LabAlias = Awaited<ReturnType<typeof getLabParameterAliases>>[number];
+type ListEmployee = Awaited<ReturnType<typeof getCampReceptionList>>[number];
+type Dossier = NonNullable<Awaited<ReturnType<typeof getEmployeeFullDossier>>>;
+type DiagnosticRow = Dossier["diagnostics"][number];
 
-function isValueAbnormal(val: string, alias?: any): boolean {
+function isValueAbnormal(val: string, alias?: LabAlias): boolean {
   if (!val?.trim() || !alias) return false;
   const clean = val.trim();
   if (alias.normalText) {
@@ -46,12 +52,12 @@ function isValueAbnormal(val: string, alias?: any): boolean {
 }
 
 export default function OfficeDoctorPortal() {
-  const [camps, setCamps] = useState<any[]>([]);
-  const [aliases, setAliases] = useState<any[]>([]);
+  const [camps, setCamps] = useState<Camp[]>([]);
+  const [aliases, setAliases] = useState<LabAlias[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
-  const [employees, setEmployees] = useState<any[]>([]);
-  const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
-  const [dossier, setDossier] = useState<any | null>(null);
+  const [employees, setEmployees] = useState<ListEmployee[]>([]);
+  const [selectedEmp, setSelectedEmp] = useState<ListEmployee | null>(null);
+  const [dossier, setDossier] = useState<Dossier | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
   // Editable Clinical Fields (Office Doctor Override)
@@ -98,15 +104,15 @@ export default function OfficeDoctorPortal() {
     load();
   }, []);
 
-  const loadList = async () => {
+  const loadList = useCallback(async () => {
     if (!selectedCampId) return;
     const list = await getCampReceptionList(selectedCampId);
-    setEmployees(list.filter((e: any) => e.checkInStatus === "CHECKED_IN"));
-  };
+    setEmployees(list.filter((e) => e.checkInStatus === "CHECKED_IN"));
+  }, [selectedCampId]);
 
   useEffect(() => {
     loadList();
-  }, [selectedCampId]);
+  }, [loadList]);
 
   useEffect(() => {
     async function loadDossier() {
@@ -261,19 +267,19 @@ export default function OfficeDoctorPortal() {
       (e.agencyName && e.agencyName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  const labDiag = dossier?.diagnostics?.find((d: any) => d.station === "PATHOLOGY_LAB");
+  const labDiag = dossier?.diagnostics?.find((d) => d.station === "PATHOLOGY_LAB");
   const labData = labDiag?.structuredData || {};
   const activeCamp = camps.find((c) => c.id === selectedCampId);
-  const nonLabDiagnostics = (dossier?.diagnostics || []).filter((d: any) => d.station !== "PATHOLOGY_LAB");
+  const nonLabDiagnostics = (dossier?.diagnostics || []).filter((d) => d.station !== "PATHOLOGY_LAB");
   const filledLabEntries = Object.entries(labData).filter(([, val]) => String(val || "").trim() !== "");
 
   // One-tap "All Normal": fills only EMPTY remark boxes, and only for tests that were actually
   // done with a final result that is NOT flagged abnormal. Everything else is left for the doctor.
   const fillAllNormal = () => {
-    const latest = new Map<string, any>();
+    const latest = new Map<string, DiagnosticRow>();
     [...(dossier?.diagnostics || [])]
-      .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)))
-      .forEach((d: any) => { if (!latest.has(d.station)) latest.set(d.station, d); });
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .forEach((d) => { if (!latest.has(d.station)) latest.set(d.station, d); });
     const rows: { label: string; value: string; set: (v: string) => void; status: "ok" | "not done" | "abnormal" | "pending" }[] = [];
     const diagStatus = (station: string) => {
       const d = latest.get(station);
@@ -433,13 +439,13 @@ export default function OfficeDoctorPortal() {
                 </div>
 
                 {/* Uploaded Diagnostic & Lab Media Viewer */}
-                {dossier?.diagnostics?.length > 0 && (
+                {dossier && dossier.diagnostics.length > 0 && (
                   <div className="space-y-2">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                       Uploaded Diagnostic Reports & Films ({dossier.diagnostics.length})
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {dossier.diagnostics.map((diag: any) => (
+                      {dossier.diagnostics.map((diag) => (
                         <div key={diag.id} className="p-3 border border-slate-200 rounded-xl text-xs space-y-2">
                           <div className="flex justify-between font-bold text-[#002642]">
                             <span>{diag.station.replace("_", " ")}</span>
@@ -634,7 +640,7 @@ export default function OfficeDoctorPortal() {
                   </div>
 
                   <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-3">
-                    {dossier?.pendingReports?.length > 0 && (
+                    {dossier && dossier.pendingReports.length > 0 && (
                       <span className="w-full text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
                         Cannot sign yet: report(s) pending for{" "}
                         {dossier.pendingReports.map((s: string) => s.replace(/_/g, " ")).join(", ")}. Ask the desk to attach them.
@@ -656,7 +662,7 @@ export default function OfficeDoctorPortal() {
                     )}
                     <button
                       type="submit"
-                      disabled={isSubmitting || dossier?.pendingReports?.length > 0}
+                      disabled={isSubmitting || (dossier?.pendingReports.length ?? 0) > 0}
                       className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md disabled:opacity-40"
                     >
                       {isSubmitting ? "Certifying..." : "Sign & Generate Medical Examination Report"}
@@ -792,7 +798,7 @@ export default function OfficeDoctorPortal() {
                   <div className="p-1.5 font-bold bg-slate-100 border-b border-slate-800">
                     Diagnostic Investigations
                   </div>
-                  {nonLabDiagnostics.map((diag: any) => (
+                  {nonLabDiagnostics.map((diag) => (
                     <div key={diag.id} className="p-1.5 border-b border-slate-300 last:border-b-0 flex justify-between gap-3">
                       <span className="font-semibold">{diag.station.replace(/_/g, " ")}:</span>
                       <span className={diag.isAbnormal ? "font-black text-slate-950" : "font-normal text-slate-800"}>
@@ -813,6 +819,8 @@ export default function OfficeDoctorPortal() {
                     {signer ? `${signer.name} — Reg. No. ${signer.regNo}` : "Not yet signed"}
                   </div>
                 </div>
+                {/* The doctor's drawn signature is an in-page drawing, not a web image, so a plain img is correct. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 {signatureData && <img src={signatureData} alt="Doctor Signature" className="h-10 object-contain" />}
               </div>
             </div>

@@ -49,7 +49,7 @@ describe("lab report reader", () => {
       { x: 50, y: 700, s: "Haemoglobin" }, { x: 300, y: 700, s: "14.2" }, { x: 400, y: 700, s: "g/dL  13.0 - 17.0" },
       { x: 50, y: 680, s: "Random Blood Sugar" }, { x: 300, y: 680, s: "212" }, { x: 400, y: 680, s: "mg/dL  70 - 140" },
       { x: 50, y: 660, s: "Blood Group" }, { x: 300, y: 660, s: "B +ve" },
-    ]), useWorkerFetch: false, isEvalSupported: false }).promise;
+    ]), useWorkerFetch: false }).promise;
     const page = await pdf.getPage(1);
     const content = await page.getTextContent();
     const text = itemsToLines(content.items as { str: string; transform: number[] }[]);
