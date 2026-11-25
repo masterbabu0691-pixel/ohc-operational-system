@@ -15,7 +15,7 @@ const readEnv = (f) =>
       .map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; })
   );
 const live = readEnv(projectRoot + "/.env.local");
-const test = readEnv(projectRoot + "/.env.branch");
+const test = readEnv(projectRoot + "/" + (process.env.TEST_ENV_FILE || ".env.branch"));
 const host = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
 if (host(test.DATABASE_URL) === host(live.DIRECT_URL || live.DATABASE_URL)) {
   console.error("REFUSING: .env.branch points at the live database host.");

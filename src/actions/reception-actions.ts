@@ -42,7 +42,6 @@ export async function getCampReceptionList(campId: string) {
         designation: employees.designation,
         phone: employees.phone,
         bloodGroup: employees.bloodGroup,
-        photoUrl: employees.photoUrl,
         heightCm: employees.heightCm,
         weightKg: employees.weightKg,
         bmi: employees.bmi,

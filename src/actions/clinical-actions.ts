@@ -15,6 +15,7 @@ import {
   phlebotomyHandovers,
   correctionRequests,
   stationTypeEnum,
+  systemSettings,
 } from "@/db/schema";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -35,6 +36,16 @@ import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { pendingReportStations } from "@/lib/diagnostic-files";
 import { stationsForServiceStations } from "@/lib/station-routing";
+import {
+  PAST_HISTORY_NONE,
+  DEFAULT_COMORBIDITIES,
+  DEFAULT_PAST_HISTORY_ITEMS,
+  LIST_SETTING_KEYS,
+  comorbiditySummary,
+  pastHistorySummary,
+  type ComorbidityEntry,
+  type PastHistoryEntry,
+} from "@/lib/clinical-lists";
 import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds } from "@/lib/visits";
 import {
   SIGNED_REPORT_LOCKED_MESSAGE,
@@ -971,6 +982,12 @@ export async function submitFieldDoctorExam(params: {
   skinInspection: string;
   herniaHydrocele: string;
   clinicalRemarks?: string;
+  /** Phase 3: tick list + notes. Must contain at least one item ("No significant history" is explicit). */
+  pastHistory?: PastHistoryEntry[];
+  presentComplaints?: string;
+  /** Explicit "no co-morbidities" — otherwise the list below must be filled. */
+  noComorbidities?: boolean;
+  comorbidities?: ComorbidityEntry[];
 }) {
   try {
     const { user } = await requireStationWrite("FIELD_DOCTOR_EXAM", params.campId);
@@ -1009,6 +1026,8 @@ export async function submitFieldDoctorExam(params: {
       herniaHydrocele: requireText(params.herniaHydrocele, "Hernia / hydrocele finding"),
       clinicalRemarks: cleanText(params.clinicalRemarks),
     };
+    const history = validateFieldHistory(params);
+    Object.assign(findings, history);
 
     const doctorName = clinicianDisplayName(user);
 
@@ -1080,6 +1099,24 @@ export async function submitFieldDoctorExam(params: {
         )
       );
 
+    // Give the Office Doctor a readable summary — only where they have not written their own.
+    const visitHistory = (
+      await db
+        .select({ pastHistory: employees.pastHistory, coMorbidities: employees.coMorbidities })
+        .from(employees)
+        .where(eq(employees.id, params.employeeId))
+        .limit(1)
+    )[0];
+    await db
+      .update(employees)
+      .set({
+        ...(!cleanText(visitHistory?.pastHistory) ? { pastHistory: pastHistorySummary(history.pastHistory) } : {}),
+        ...(!cleanText(visitHistory?.coMorbidities)
+          ? { coMorbidities: history.hasComorbidities ? comorbiditySummary(history.comorbidities) : "No co-morbidities" }
+          : {}),
+      })
+      .where(eq(employees.id, params.employeeId));
+
     await writeAudit(user, {
       action: previousExam ? "FIELD_DOCTOR_EXAM_AMENDED" : "FIELD_DOCTOR_EXAM_RECORDED",
       entityType: "EMPLOYEE",
@@ -1093,6 +1130,58 @@ export async function submitFieldDoctorExam(params: {
   } catch (err: unknown) {
     return { success: false, error: toActionError(err) };
   }
+}
+
+/**
+ * Field doctor history rules (owner decisions 25-11-2026): nothing is assumed — the doctor
+ * must tick past history (or "No significant history"), record complaints, and either tick
+ * "no co-morbidities" or list each one with medicine and duration (number + months/years).
+ */
+function validateFieldHistory(params: {
+  pastHistory?: PastHistoryEntry[];
+  presentComplaints?: string;
+  noComorbidities?: boolean;
+  comorbidities?: ComorbidityEntry[];
+}) {
+  const past = (params.pastHistory ?? [])
+    .map((p) => ({ item: String(p.item || "").trim(), note: cleanText(p.note) ?? undefined }))
+    .filter((p) => p.item);
+  if (past.length === 0) throw new ValidationError("Record past history (or tick 'No significant history').");
+  if (past.some((p) => p.item === PAST_HISTORY_NONE) && past.length > 1) {
+    throw new ValidationError("'No significant history' cannot be combined with other past history items.");
+  }
+  const needsNote = past.find((p) => p.item !== PAST_HISTORY_NONE && !p.note);
+  if (needsNote) throw new ValidationError(`Add a short note for past history: ${needsNote.item}.`);
+
+  const presentComplaints = requireText(params.presentComplaints, "Present complaints (or 'No complaints')");
+
+  const list = (params.comorbidities ?? []).map((c) => ({
+    name: String(c.name || "").trim(),
+    medicine: String(c.medicine || "").trim(),
+    durationValue: Number(c.durationValue),
+    durationUnit: c.durationUnit,
+  }));
+  if (params.noComorbidities && list.length) {
+    throw new ValidationError("Either tick 'No co-morbidities' or list them, not both.");
+  }
+  if (!params.noComorbidities && list.length === 0) {
+    throw new ValidationError("Record co-morbidities (or tick 'No co-morbidities').");
+  }
+  for (const c of list) {
+    if (!c.name || c.name.toLowerCase() === "other") throw new ValidationError("Name every co-morbidity (write the condition for 'Other').");
+    if (!c.medicine) throw new ValidationError(`Enter the medicine for ${c.name} (write 'Not on medication' if none).`);
+    if (!Number.isFinite(c.durationValue) || c.durationValue <= 0 || c.durationValue > 100) {
+      throw new ValidationError(`Enter how long ${c.name} has been present.`);
+    }
+    if (c.durationUnit !== "months" && c.durationUnit !== "years") throw new ValidationError("Duration must be in months or years.");
+  }
+
+  return {
+    pastHistory: past,
+    presentComplaints,
+    comorbidities: list as ComorbidityEntry[],
+    hasComorbidities: list.length > 0,
+  };
 }
 
 // NOTE (Phase 1): unused `submitDiagnosticStationMedia` removed (it bypassed arrival/lock rules).
@@ -1614,4 +1703,24 @@ export async function coordinatorDirectTestOverride(params: {
     if (err instanceof AuthError) return { success: false, error: err.message };
     return { success: false, error: toActionError(err) };
   }
+}
+
+// =========================================================================
+// Standard clinical lists (past history items, co-morbidities) — editable later by Super Admin
+// =========================================================================
+
+export async function getClinicalLists() {
+  await requireUser();
+  const rows = await db
+    .select({ key: systemSettings.key, value: systemSettings.value })
+    .from(systemSettings)
+    .where(inArray(systemSettings.key, [LIST_SETTING_KEYS.pastHistory, LIST_SETTING_KEYS.comorbidities]));
+  const get = (k: string, fallback: string[]) => {
+    const v = rows.find((r) => r.key === k)?.value;
+    return Array.isArray(v) && v.every((x) => typeof x === "string") && v.length ? (v as string[]) : fallback;
+  };
+  return {
+    pastHistory: get(LIST_SETTING_KEYS.pastHistory, DEFAULT_PAST_HISTORY_ITEMS),
+    comorbidities: get(LIST_SETTING_KEYS.comorbidities, DEFAULT_COMORBIDITIES),
+  };
 }

@@ -362,14 +362,35 @@ export default function OfficeDoctorPortal() {
                       Ht: {dossier?.employee?.heightCm || "-"} cm • Wt: {dossier?.employee?.weightKg || "-"} kg • BMI: {dossier?.employee?.bmi || "-"}
                     </div>
                     <div className="text-teal-800">
-                      Vision: R {dossier?.employee?.nurseVisionDistanceRight || "-"} / L {dossier?.employee?.nurseVisionDistanceLeft || "-"} ({dossier?.employee?.nurseColorVision || "Normal"})
+                      Vision: R {dossier?.employee?.nurseVisionDistanceRight || "-"} / L {dossier?.employee?.nurseVisionDistanceLeft || "-"} ({dossier?.employee?.nurseColorVision || "Not tested"})
                     </div>
                   </div>
                   <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl">
                     <div className="font-bold text-indigo-900">Field Doctor Exam</div>
                     <div className="mt-1 text-indigo-800">
-                      CVS: {dossier?.fieldExam?.cvsFinding || "Pending"} • RS: {dossier?.fieldExam?.rsFinding || "Pending"}
+                      CVS: {dossier?.fieldExam?.cvsFinding || "Not examined"} • RS: {dossier?.fieldExam?.rsFinding || "Not examined"}
                     </div>
+                    {dossier?.fieldExam && (
+                      <div className="mt-1 space-y-0.5 text-indigo-900">
+                        <div>
+                          <strong>Past history:</strong>{" "}
+                          {(dossier.fieldExam.pastHistory || []).map((p: { item: string; note?: string }) => (p.note ? `${p.item}: ${p.note}` : p.item)).join("; ") || "Not recorded"}
+                        </div>
+                        <div>
+                          <strong>Complaints:</strong> {dossier.fieldExam.presentComplaints || "Not recorded"}
+                        </div>
+                        <div className={dossier.fieldExam.hasComorbidities ? "font-bold text-rose-700" : ""}>
+                          <strong>Co-morbidities:</strong>{" "}
+                          {dossier.fieldExam.hasComorbidities
+                            ? (dossier.fieldExam.comorbidities || [])
+                                .map((c: { name: string; medicine: string; durationValue: number; durationUnit: string }) => `${c.name} (${c.medicine}, ${c.durationValue} ${c.durationUnit})`)
+                                .join("; ")
+                            : dossier.fieldExam.hasComorbidities === false
+                            ? "None"
+                            : "Not recorded"}
+                        </div>
+                      </div>
+                    )}
                     <div className="text-indigo-800">
                       Kit Barcode: {dossier?.employee?.labKitBarcode || "Not Scanned"}
                     </div>
@@ -410,15 +431,21 @@ export default function OfficeDoctorPortal() {
                               ))}
                             </div>
                           )}
-                          {Array.isArray(diag.attachmentUrls) &&
-                            diag.attachmentUrls.map((url: string, idx: number) => (
-                              <img
-                                key={idx}
-                                src={url}
-                                alt={diag.station}
-                                className="w-full h-32 object-contain rounded-lg border bg-slate-50"
-                              />
-                            ))}
+                          {diag.legacyAttachmentCount > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {Array.from({ length: diag.legacyAttachmentCount }, (_, idx) => (
+                                <a
+                                  key={idx}
+                                  href={`/api/legacy-attachments/${encodeURIComponent(diag.id)}/${idx}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-2 py-1 rounded-md border border-slate-300 bg-slate-50 font-semibold text-slate-700"
+                                >
+                                  Open photo {idx + 1}
+                                </a>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -671,7 +698,7 @@ export default function OfficeDoctorPortal() {
                   <tr>
                     <td className="border border-slate-800 p-1.5 font-semibold">Eyes (R / L / Color) :</td>
                     <td className="border border-slate-800 p-1.5" colSpan={2}>
-                      R: {dossier.employee.nurseVisionDistanceRight || "6/6"} | L: {dossier.employee.nurseVisionDistanceLeft || "6/6"} | {dossier.employee.nurseColorVision || "Normal"}
+                      R: {dossier.employee.nurseVisionDistanceRight || "Not tested"} | L: {dossier.employee.nurseVisionDistanceLeft || "Not tested"} | {dossier.employee.nurseColorVision || "Not tested"}
                     </td>
                     <td className="border border-slate-800 p-1.5 font-semibold">Vitals (HR / SpO2 / BP) :</td>
                     <td className="border border-slate-800 p-1.5">
@@ -684,12 +711,12 @@ export default function OfficeDoctorPortal() {
               <div className="grid grid-cols-2 border border-t-0 border-slate-800 text-[11px]">
                 <div className="border-r border-slate-800">
                   <div className="p-1.5 font-bold text-center border-b border-slate-800 bg-slate-100">Physical Examination</div>
-                  <div className="p-1.5 border-b border-slate-300"><strong>ENT:</strong> {dossier.fieldExam?.entFinding || "Normal"}</div>
-                  <div className="p-1.5 border-b border-slate-300"><strong>Oral:</strong> {dossier.fieldExam?.oralFinding || "Normal"}</div>
-                  <div className="p-1.5 border-b border-slate-300"><strong>Head & Neck:</strong> {dossier.fieldExam?.headNeckFinding || "Normal"}</div>
-                  <div className="p-1.5 border-b border-slate-300"><strong>Lungs & Chest:</strong> {dossier.fieldExam?.rsFinding || "Clear"}</div>
-                  <div className="p-1.5 border-b border-slate-300"><strong>CardioVascular:</strong> {dossier.fieldExam?.cvsFinding || "Normal"}</div>
-                  <div className="p-1.5 border-b border-slate-300"><strong>Skin & Varicose:</strong> {dossier.fieldExam?.skinInspection || "Normal"}</div>
+                  <div className="p-1.5 border-b border-slate-300"><strong>ENT:</strong> {dossier.fieldExam?.entFinding || "Not examined"}</div>
+                  <div className="p-1.5 border-b border-slate-300"><strong>Oral:</strong> {dossier.fieldExam?.oralFinding || "Not examined"}</div>
+                  <div className="p-1.5 border-b border-slate-300"><strong>Head & Neck:</strong> {dossier.fieldExam?.headNeckFinding || "Not examined"}</div>
+                  <div className="p-1.5 border-b border-slate-300"><strong>Lungs & Chest:</strong> {dossier.fieldExam?.rsFinding || "Not examined"}</div>
+                  <div className="p-1.5 border-b border-slate-300"><strong>CardioVascular:</strong> {dossier.fieldExam?.cvsFinding || "Not examined"}</div>
+                  <div className="p-1.5 border-b border-slate-300"><strong>Skin & Varicose:</strong> {dossier.fieldExam?.skinInspection || "Not examined"}</div>
                   <div className="p-2 font-black text-xs">Blood Group : {bloodGroup || "-"}</div>
                 </div>
 

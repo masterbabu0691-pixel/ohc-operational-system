@@ -12,7 +12,7 @@ const env = (f) =>
       .map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; })
   );
 const live = env(root + "/.env.local");
-const test = env(root + "/.env.branch");
+const test = env(root + "/" + (process.env.TEST_ENV_FILE || ".env.branch"));
 const h = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
 if (h(test.DATABASE_URL) === h(live.DIRECT_URL || live.DATABASE_URL)) {
   console.error("REFUSING: .env.branch points at the live database host.");

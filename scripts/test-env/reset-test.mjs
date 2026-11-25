@@ -2,7 +2,7 @@ import { createRequire } from "module"; import fs from "fs";
 const [root] = process.argv.slice(2);
 const require = createRequire(root + "/package.json"); const { neon } = require("@neondatabase/serverless");
 const env = (f) => Object.fromEntries(fs.readFileSync(f, "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; }));
-const live = env(root + "/.env.local"), test = env(root + "/.env.branch");
+const live = env(root + "/.env.local"), test = env(root + "/" + (process.env.TEST_ENV_FILE || ".env.branch"));
 const h = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
 if (h(test.DATABASE_URL) === h(live.DIRECT_URL || live.DATABASE_URL)) { console.error("REFUSING: live host"); process.exit(2); }
 const sql = neon(test.DATABASE_URL);

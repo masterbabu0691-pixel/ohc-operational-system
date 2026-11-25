@@ -39,7 +39,7 @@ import {
 } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, optionalNumber, toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
-import { filesForRecords, isFinalReviewLocked, linkFilesToRecord, pendingReportStations } from "@/lib/diagnostic-files";
+import { diagnosticListColumns, filesForRecords, isFinalReviewLocked, linkFilesToRecord, pendingReportStations } from "@/lib/diagnostic-files";
 
 function assertStation(station: string): Station {
   if (!stationTypeEnum.enumValues.includes(station as Station)) throw new ValidationError("Invalid station.");
@@ -247,7 +247,6 @@ export async function lookupEmployeeByBarcode(campId: string, barcodeOrUhid: str
         heightCm: employees.heightCm,
         weightKg: employees.weightKg,
         bmi: employees.bmi,
-        photoUrl: employees.photoUrl,
         agencyName: agencies.name,
       })
       .from(employees)
@@ -435,7 +434,7 @@ export async function getLabQueue(campId: string) {
         .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")))
         .orderBy(employees.uhid),
       db
-        .select()
+        .select(diagnosticListColumns)
         .from(diagnosticRecords)
         .where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, "PATHOLOGY_LAB")))
         .orderBy(desc(diagnosticRecords.createdAt)),
@@ -583,7 +582,7 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
         .limit(1),
       db.select().from(fieldDoctorExams).where(eq(fieldDoctorExams.employeeId, employeeId)).limit(1),
       db
-        .select()
+        .select(diagnosticListColumns)
         .from(diagnosticRecords)
         .where(and(eq(diagnosticRecords.employeeId, employeeId), eq(diagnosticRecords.campId, campId))),
       db.select().from(doctorReviews).where(eq(doctorReviews.employeeId, employeeId)).limit(1),

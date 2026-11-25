@@ -433,6 +433,13 @@ export const fieldDoctorExams = pgTable("field_doctor_exams", {
   skinInspection: text("skin_inspection").notNull(),
   herniaHydrocele: text("hernia_hydrocele").notNull(),
   clinicalRemarks: text("clinical_remarks"),
+  // Phase 3 (owner decision 25-11-2026): structured history recorded by the field doctor.
+  pastHistory: jsonb("past_history").$type<Array<{ item: string; note?: string }>>(),
+  presentComplaints: text("present_complaints"),
+  comorbidities: jsonb("comorbidities").$type<
+    Array<{ name: string; medicine: string; durationValue: number; durationUnit: "months" | "years" }>
+  >(),
+  hasComorbidities: boolean("has_comorbidities"),
   examinedAt: timestamp("examined_at").defaultNow().notNull(),
 });
 

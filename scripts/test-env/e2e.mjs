@@ -16,7 +16,7 @@ const readEnv = (f) =>
       .map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; })
   );
 const liveEnv = readEnv(projectRoot + "/.env.local");
-const testEnv = readEnv(projectRoot + "/.env.branch");
+const testEnv = readEnv(projectRoot + "/" + (process.env.TEST_ENV_FILE || ".env.branch"));
 const hostOf = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
 if (hostOf(testEnv.DATABASE_URL) === hostOf(liveEnv.DIRECT_URL || liveEnv.DATABASE_URL)) {
   console.error("REFUSING: .env.branch points at the live database host.");
@@ -246,11 +246,35 @@ let uhidA1;
 }
 
 // ---------------------------------------------------------------- FIELD DOCTOR (no default normal)
-const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "NAD", cvsFinding: "S1 S2 heard", rsFinding: "Clear", abdomenFinding: "Soft", cnsFinding: "Intact", musculoskeletal: "Normal ROM", skinInspection: "No lesions", herniaHydrocele: "Absent" };
+const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "NAD", cvsFinding: "S1 S2 heard", rsFinding: "Clear", abdomenFinding: "Soft", cnsFinding: "Intact", musculoskeletal: "Normal ROM", skinInspection: "No lesions", herniaHydrocele: "Absent", pastHistory: [{ item: "No significant history" }], presentComplaints: "No complaints", noComorbidities: true };
 {
   await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "FIELD_DOCTOR_EXAM" }], { cookie: S.fielddoctor });
   const missing = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA1", campId: "cmp_testA", rewriteVitals: false, ...allFindings, cvsFinding: "" }], { cookie: S.fielddoctor });
   check("Field exam with a missing finding is rejected (no default 'Normal')", missing.value?.success === false, missing.value?.error);
+  // --- Phase 3: past history / complaints / co-morbidities are required, with medicine + duration
+  const fx = (extra) => call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA1", campId: "cmp_testA", rewriteVitals: false, ...allFindings, ...extra }], { cookie: S.fielddoctor });
+  const noPast = await fx({ pastHistory: [] });
+  check("Field exam without past history is rejected", refused(noPast) && /past history/i.test(noPast.value.error), noPast.value?.error);
+  const mixedPast = await fx({ pastHistory: [{ item: "No significant history" }, { item: "Surgery", note: "Appendix 2019" }] });
+  check("'No significant history' cannot be combined with other items", refused(mixedPast), mixedPast.value?.error);
+  const noNote = await fx({ pastHistory: [{ item: "Surgery" }] });
+  check("A past history item needs a note", refused(noNote) && /note/i.test(noNote.value.error), noNote.value?.error);
+  const noComplaints = await fx({ presentComplaints: "  " });
+  check("Present complaints are required", refused(noComplaints), noComplaints.value?.error);
+  const noCm = await fx({ noComorbidities: false, comorbidities: [] });
+  check("Co-morbidities must be recorded (or 'No co-morbidities' ticked)", refused(noCm), noCm.value?.error);
+  const noMed = await fx({ noComorbidities: false, comorbidities: [{ name: "Hypertension", medicine: "", durationValue: 2, durationUnit: "years" }] });
+  check("Co-morbidity without medicine is rejected", refused(noMed) && /medicine/i.test(noMed.value.error), noMed.value?.error);
+  const noDur = await fx({ noComorbidities: false, comorbidities: [{ name: "Hypertension", medicine: "Amlodipine 5mg", durationValue: 0, durationUnit: "years" }] });
+  check("Co-morbidity without duration is rejected", refused(noDur), noDur.value?.error);
+  const badUnit = await fx({ noComorbidities: false, comorbidities: [{ name: "Hypertension", medicine: "Amlodipine 5mg", durationValue: 2, durationUnit: "weeks" }] });
+  check("Duration unit must be months or years", refused(badUnit), badUnit.value?.error);
+  const otherUnnamed = await fx({ noComorbidities: false, comorbidities: [{ name: "Other", medicine: "X", durationValue: 2, durationUnit: "years" }] });
+  check("'Other' co-morbidity must be named", refused(otherUnnamed), otherUnnamed.value?.error);
+  const lists = await call("clinical-actions.getClinicalLists", [], { cookie: S.fielddoctor, path: "/doctor/field" });
+  check("Field doctor gets the standard history / co-morbidity lists",
+    Array.isArray(lists.value?.pastHistory) && lists.value.pastHistory.includes("No significant history") && lists.value?.comorbidities?.includes("Hypertension"),
+    JSON.stringify(lists.value)?.slice(0, 200));
   const adminExam = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA1", campId: "cmp_testA", rewriteVitals: false, ...allFindings }], { cookie: S.superadmin });
   check("SUPER_ADMIN cannot author a doctor's examination", adminExam.value?.success === false);
   const ok = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA1", campId: "cmp_testA", rewriteVitals: true, doctorBpSystolic: "128", doctorBpDiastolic: "82", doctorPulseBpm: "74", doctorSpo2: "98", vitalsRewriteReason: "Re-measured after rest", ...allFindings, doctorName: "Dr. Spoofed", doctorId: "doc_spoof" }], { cookie: S.fielddoctor });
@@ -398,6 +422,15 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("…but cannot write the doctor's findings", refused(coExam));
   const adminArr = await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "FIELD_DOCTOR_EXAM" }], { cookie: S.admin, path: "/doctor/field" });
   check("Admin cannot mark arrival on doctor desks", refused(adminArr));
+  // --- Phase 3: a co-morbidity is saved with medicine + duration and flagged
+  const withCm = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA2", campId: "cmp_testA", rewriteVitals: false, ...allFindings, pastHistory: [{ item: "Surgery", note: "Appendix 2019" }], noComorbidities: false, comorbidities: [{ name: "Hypertension", medicine: "Amlodipine 5mg", durationValue: 3, durationUnit: "years" }] }], { cookie: S.fielddoctor, path: "/doctor/field" });
+  check("Field doctor saves co-morbidity with medicine + duration", withCm.value?.success === true, withCm.value?.error);
+  const cmRow = (await dbq("select has_comorbidities h, comorbidities c, past_history p from field_doctor_exams where employee_id='emp_testA2'"))[0];
+  check("…stored and flagged (Hypertension, Amlodipine, 3 years; past history note kept)",
+    cmRow?.h === true && cmRow?.c?.[0]?.name === "Hypertension" && cmRow?.c?.[0]?.durationValue === 3 && cmRow?.c?.[0]?.durationUnit === "years" && cmRow?.p?.[0]?.note === "Appendix 2019",
+    JSON.stringify(cmRow));
+  const a1Row = (await dbq("select has_comorbidities h from field_doctor_exams where employee_id='emp_testA1'"))[0];
+  check("'No co-morbidities' is stored as not flagged", a1Row?.h === false, JSON.stringify(a1Row));
   const dups = await dbq("select count(*)::int n from (select 1 from station_checklist group by employee_id, camp_id, station having count(*) > 1) x");
   check("No duplicate station rows exist", dups[0].n === 0);
   let blocked = false;
@@ -466,6 +499,23 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Another company's HR cannot open this file", hrB.status === 403, `${hrB.status}`);
   const anon = await fetch(baseUrl + "/api/files/" + up1.body.file.id);
   check("Nobody can open a file without signing in", anon.status === 401);
+
+  // --- Phase 3: older photos stored inside the record are sent only as a link, opened on click
+  await dbq("update diagnostic_records set attachment_urls = $2::jsonb where id = $1", [recRow.id, JSON.stringify(["data:image/png;base64," + PNG.toString("base64")])]);
+  const dz = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA2", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+  const dzRec = (dz.value?.diagnostics || []).find((d) => d.id === recRow.id);
+  check("Office Doctor screen gets a link count, NOT the embedded photo", dzRec && dzRec.legacyAttachmentCount === 1 && !("attachmentUrls" in dzRec) && !JSON.stringify(dz.value).includes("base64,"),
+    dzRec ? `count=${dzRec.legacyAttachmentCount}` : "record missing");
+  const lg = await fetch(baseUrl + `/api/legacy-attachments/${recRow.id}/0`, { headers: { Cookie: S.officedoctor } });
+  const lgBytes = Buffer.from(await lg.arrayBuffer());
+  check("…the old photo opens from its link (exact bytes)", lg.status === 200 && lg.headers.get("content-type") === "image/png" && lgBytes.equals(PNG), `${lg.status}`);
+  const lgB = await fetch(baseUrl + `/api/legacy-attachments/${recRow.id}/0`, { headers: { Cookie: S["hr-b"] } });
+  check("…another company's HR cannot open it", lgB.status === 403, `${lgB.status}`);
+  const lgAnon = await fetch(baseUrl + `/api/legacy-attachments/${recRow.id}/0`);
+  check("…nobody can open it without signing in", lgAnon.status === 401, `${lgAnon.status}`);
+  const lgMissing = await fetch(baseUrl + `/api/legacy-attachments/${recRow.id}/5`, { headers: { Cookie: S.officedoctor } });
+  check("…a non-existent photo number gives 'not found'", lgMissing.status === 404, `${lgMissing.status}`);
+  await dbq("update diagnostic_records set attachment_urls = '[]'::jsonb where id = $1", [recRow.id]);
 
   const up2 = await upload(S.diag, xray, PNG, "xray-film-photo.png");
   const noReason = await call("diagnostic-actions.replaceDiagnosticFile", [{ recordId: recRow.id, oldFileId: up1.body.file.id, newFileId: up2.body.file.id, reason: "" }], { cookie: S.diag, path: "/diagnostics" });

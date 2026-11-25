@@ -136,3 +136,19 @@ That is correct for a single office PC or the offline camp laptop.
 **Vercel's disk is temporary, so uploaded files would be lost on redeploy.**
 Before uploads are used on Vercel, configure a cloud bucket (S3-compatible: AWS S3 Mumbai or Cloudflare R2) and set `STORAGE_DRIVER` accordingly.
 The cloud driver is the planned next step and needs the account keys from the project owner.
+
+# Phase 3 (feedback) — field doctor history, link-only attachments
+
+## What changes
+
+- The Field Doctor must record:
+  - past history: a tick list plus a note for each item, or "No significant history";
+  - present complaints;
+  - co-morbidities, or "No co-morbidities". Each co-morbidity needs its medicine and duration (number + months/years).
+- Co-morbidities are flagged in red for the Office Doctor.
+- The Office Doctor screen no longer loads embedded photos. Older photos open from a link (`/api/legacy-attachments/...`), which checks the camp and role and logs each view.
+- The report preview says "Not examined" / "Not tested" instead of assuming "Normal" or "6/6".
+
+## Database
+
+Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re-runnable, and was verified on the test database.

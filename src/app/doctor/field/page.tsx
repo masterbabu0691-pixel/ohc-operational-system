@@ -8,7 +8,15 @@ import {
   toggleEmployeeArrivalAtStation,
   submitFieldDoctorExam,
   requestCorrectionUnlock,
+  getClinicalLists,
 } from "@/actions/clinical-actions";
+import {
+  EMPTY_HISTORY,
+  FieldHistoryForm,
+  historyMissing,
+  historyPayload,
+  type FieldHistoryState,
+} from "@/components/doctor/FieldHistoryForm";
 import { Search, Building2, Edit3, CheckCircle2, Clock, Lock, AlertTriangle } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
@@ -52,10 +60,14 @@ export default function FieldDoctorPortal() {
   const missingFindings = FINDING_FIELDS.filter((f) => !findings[f.key].trim());
   const [clinicalRemarks, setClinicalRemarks] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  // Phase 3: past history, present complaints, co-morbidities (with medicine and duration).
+  const [history, setHistory] = useState<FieldHistoryState>(EMPTY_HISTORY);
+  const [lists, setLists] = useState<{ pastHistory: string[]; comorbidities: string[] }>({ pastHistory: [], comorbidities: [] });
 
   useEffect(() => {
     async function load() {
-      const data = await getCampsList();
+      const [data, l] = await Promise.all([getCampsList(), getClinicalLists()]);
+      setLists(l);
       setCamps(data);
       if (data.length > 0) setSelectedCampId(data[0].id);
     }
@@ -84,6 +96,7 @@ export default function FieldDoctorPortal() {
     setDocPulse(emp.doctorPulseBpm || emp.nursePulseBpm || "");
     setDocSpo2(emp.doctorSpo2 || emp.nurseSpo2 || "");
     setFindings(EMPTY_FINDINGS);
+    setHistory(EMPTY_HISTORY);
     setClinicalRemarks("");
   };
 
@@ -125,6 +138,11 @@ export default function FieldDoctorPortal() {
       return;
     }
 
+    const missingHistory = historyMissing(history);
+    if (missingHistory.length > 0) {
+      alert(`Please complete the history. Missing: ${missingHistory.join(", ")}`);
+      return;
+    }
     if (missingFindings.length > 0) {
       alert(`Please record every examination finding. Missing: ${missingFindings.map((f) => f.label).join(", ")}`);
       return;
@@ -141,6 +159,7 @@ export default function FieldDoctorPortal() {
       doctorPulseBpm: docPulse,
       doctorSpo2: docSpo2,
       ...findings,
+      ...historyPayload(history),
       clinicalRemarks,
     });
     setIsSaving(false);
@@ -359,6 +378,17 @@ export default function FieldDoctorPortal() {
                       </div>
                     </div>
                   )}
+                </div>
+
+                {/* Phase 3: history recorded by the field doctor (nothing pre-selected) */}
+                <div className="rounded-2xl border border-slate-200 p-4">
+                  <FieldHistoryForm
+                    value={history}
+                    onChange={setHistory}
+                    pastItems={lists.pastHistory}
+                    comorbidityItems={lists.comorbidities}
+                    disabled={selectedEmp.isLocked}
+                  />
                 </div>
 
                 {/* Physical Examination Fields (Matching Medical Examination Report) — no defaults */}

@@ -12,6 +12,7 @@ import { writeAudit } from "@/lib/audit";
 import { DOCTOR_ROLES, OVERSIGHT_READ_ROLES, SIGNING_DOCTOR_ROLES } from "@/lib/policy";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 import { SIGNED_REPORT_LOCKED_MESSAGE, isSignedReportReopenedSince } from "@/lib/signed-records";
+import { diagnosticListColumns } from "@/lib/diagnostic-files";
 import { pendingReportStations } from "@/lib/diagnostic-files";
 
 // 1. Get Doctor Review Queue with diagnostic status
@@ -31,7 +32,6 @@ export async function getDoctorQueue(campId: string) {
         department: employees.department,
         designation: employees.designation,
         bloodGroup: employees.bloodGroup,
-        photoUrl: employees.photoUrl,
         clientId: employees.clientId,
       })
       .from(employees)
@@ -58,7 +58,7 @@ export async function getEmployeeClinicalSummary(employeeId: string, campId: str
     const user = await requireUser([...DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES]);
     await assertEmployeeInCamp(user, employeeId, campId);
     return await db
-      .select()
+      .select(diagnosticListColumns)
       .from(diagnosticRecords)
       .where(and(eq(diagnosticRecords.employeeId, employeeId), eq(diagnosticRecords.campId, campId)));
   } catch (err) {

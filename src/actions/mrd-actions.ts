@@ -10,6 +10,7 @@ import { assertCampAccess, assertEmployeeInCamp, requireUser } from "@/lib/authz
 import { writeAudit } from "@/lib/audit";
 import { MRD_READ_ROLES, MRD_WRITE_ROLES } from "@/lib/policy";
 import { requireText, toActionError } from "@/lib/action-errors";
+import { diagnosticListColumns } from "@/lib/diagnostic-files";
 
 // 1. Fetch Complete Camp Dossier Records for MRD Archival (client-isolated)
 export async function getCampMrdRecords(campId: string) {
@@ -53,7 +54,7 @@ export async function getCampMrdRecords(campId: string) {
         .from(employees)
         .leftJoin(agencies, eq(employees.agencyId, agencies.id))
         .where(eq(employees.campId, campId)),
-      db.select().from(diagnosticRecords).where(eq(diagnosticRecords.campId, campId)),
+      db.select(diagnosticListColumns).from(diagnosticRecords).where(eq(diagnosticRecords.campId, campId)),
       db.select().from(doctorReviews).where(eq(doctorReviews.campId, campId)),
       db.select().from(mrdDossiers).where(eq(mrdDossiers.campId, campId)),
     ]);

@@ -4,7 +4,7 @@
 //  - the desk role (or coordinator) may attach / replace files until the Office Doctor signs;
 //  - after signing, a Super Admin must reopen first;
 //  - the Office Doctor cannot sign while any report is pending.
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { diagnosticRecords, doctorReviews, files } from "@/db/schema";
 import { ValidationError } from "@/lib/action-errors";
@@ -92,3 +92,15 @@ export async function filesForRecords(recordIds: string[]) {
     .where(and(eq(files.entityType, "DIAGNOSTIC_RECORD"), inArray(files.entityId, recordIds)))
     .orderBy(files.uploadedAt);
 }
+
+/**
+ * Diagnostic record columns for screens: everything EXCEPT the old embedded images
+ * (attachment_urls), plus how many there are. Old images open via
+ * /api/legacy-attachments/:recordId/:index only when clicked.
+ */
+const { attachmentUrls: _embedded, ...diagnosticColumnsNoContent } = getTableColumns(diagnosticRecords);
+void _embedded;
+export const diagnosticListColumns = {
+  ...diagnosticColumnsNoContent,
+  legacyAttachmentCount: sql<number>`coalesce(jsonb_array_length(${diagnosticRecords.attachmentUrls}), 0)::int`,
+};
