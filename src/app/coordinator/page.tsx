@@ -12,6 +12,7 @@ import {
 } from "@/actions/clinical-actions";
 import { ShieldAlert, CheckCircle2, XCircle, Clock, RefreshCw, Unlock, Search, PlusCircle } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
+import { LiveStationBoard } from "@/components/coordinator/LiveStationBoard";
 
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
@@ -148,6 +149,15 @@ export default function CampCoordinatorPage() {
             </button>
           </div>
         </div>
+
+        {/* Phase 2: real-time escaped / missing employees per station */}
+        {selectedCampId ? (
+          <LiveStationBoard campId={selectedCampId} />
+        ) : (
+          <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-4 text-sm text-slate-500">
+            Select a camp above to see live station status (who is done, waiting, not arrived, or ESCAPED).
+          </div>
+        )}
 
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

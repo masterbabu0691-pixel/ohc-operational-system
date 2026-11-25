@@ -138,6 +138,9 @@ function DiagnosticsContent() {
           : `${selectedEmp.fullName} reverted to Pending.`
       );
       loadQueue();
+    } else {
+      // Show why it was refused (previously failures were silently ignored).
+      alert(res.error || "Could not update arrival status.");
     }
   };
 

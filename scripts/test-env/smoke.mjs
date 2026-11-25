@@ -4,7 +4,7 @@ const m = JSON.parse(fs.readFileSync(root + "/.next/server/server-reference-mani
 const creds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
 const id = Object.entries(m.node).find(([, v]) => Object.values(v.workers)[0].exportedName === "loginUser")[0];
 const B = "http://localhost:3100";
-const pages = ["/admin", "/admin/users", "/clients", "/camps", "/reception", "/nurse", "/phlebotomy", "/lab", "/diagnostics", "/doctor", "/doctor/field", "/doctor/office", "/mrd", "/coordinator"];
+const pages = ["/admin", "/admin/users", "/clients", "/camps", "/reception", "/nurse", "/phlebotomy", "/lab", "/diagnostics", "/doctor", "/doctor/field", "/doctor/office", "/mrd", "/coordinator", "/exit"];
 let bad = 0;
 for (const [email, { role, password }] of Object.entries(creds)) {
   if (email.startsWith("noreg")) continue;

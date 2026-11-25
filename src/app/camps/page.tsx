@@ -130,7 +130,8 @@ export default function CampsPage() {
 
     if (res.success) {
       const parts = [`Pre-registered ${res.count} new employee(s).`];
-      if (res.skippedExisting) parts.push(`${res.skippedExisting} already existed for this client and were skipped.`);
+      if (res.returning) parts.push(`${res.returning} returning employee(s) linked to their existing record (same UHID).`);
+      if (res.skippedExisting) parts.push(`${res.skippedExisting} already registered in this camp and were skipped.`);
       if (res.rejected) parts.push(`${res.rejected} row(s) rejected.`);
       if (res.missingAge || res.missingGender)
         parts.push(`Missing data left blank — age: ${res.missingAge ?? 0}, gender: ${res.missingGender ?? 0}.`);

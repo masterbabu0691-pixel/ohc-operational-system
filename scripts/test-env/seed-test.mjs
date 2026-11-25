@@ -54,17 +54,48 @@ for (const c of ["A", "B"]) {
   await q(`insert into client_packages (id, client_id, name, active_service_ids) values ($1,$2,$3,$4) on conflict (id) do nothing`, [
     `pkg_test${c}`, `cli_test${c}`, `TEST Package ${c}`, JSON.stringify(pkgServices),
   ]);
+  // Phase 2: each camp carries a frozen copy of its package.
+  const snapshot = {
+    packageId: `pkg_test${c}`,
+    packageName: `TEST Package ${c}`,
+    serviceIds: pkgServices,
+    services: services.map(([id, code, name, station, main, sub]) => ({
+      id, code, name, station, mainCategory: main, subCategory: sub, schemaDefinition: { fields: [] }, isActive: true,
+    })),
+    snapshotAt: new Date().toISOString(),
+    source: "test-seed",
+  };
   await q(
-    `insert into camps (id, client_id, package_id, name, location, start_date, end_date, status)
-     values ($1,$2,$3,$4,'TEST Location, Gujarat', current_date, current_date + 2, 'ACTIVE') on conflict (id) do nothing`,
-    [`cmp_test${c}`, `cli_test${c}`, `pkg_test${c}`, `TEST Camp ${c}`]
+    `insert into camps (id, client_id, package_id, name, location, start_date, end_date, status, config_snapshot, snapshot_at)
+     values ($1,$2,$3,$4,'TEST Location, Gujarat', current_date, current_date + 2, 'ACTIVE', $5, now()) on conflict (id) do nothing`,
+    [`cmp_test${c}`, `cli_test${c}`, `pkg_test${c}`, `TEST Camp ${c}`, JSON.stringify(snapshot)]
   );
   for (let i = 1; i <= 3; i++) {
+    // Employee 2 of each client is the SAME real person ("Ramesh Patel", same mobile + DOB)
+    // registered separately at both clients: used to test "possible same person" suggestions.
+    const isRamesh = i === 2;
+    const fullName = isRamesh ? "Ramesh Patel" : `Test Employee ${c}${i}`;
+    const phone = isRamesh ? "9876500001" : null;
+    const dob = isRamesh ? "1990-05-01" : null;
+    const gender = i === 3 ? null : "MALE";
+    const age = i === 3 ? null : 30 + i;
+    const empId = `emp_test${c}${i}`;
     await q(
-      `insert into employees (id, uhid, client_id, agency_id, camp_id, emp_code, full_name, gender, age, department, check_in_status)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'TEST Dept','PRE_REGISTERED') on conflict (id) do nothing`,
-      [`emp_test${c}${i}`, `PRE-TEST-${c}${i}`, `cli_test${c}`, `agn_test${c}`, `cmp_test${c}`, `T${c}00${i}`,
-       `Test Employee ${c}${i}`, i === 3 ? null : "MALE", i === 3 ? null : 30 + i]
+      `insert into persons (id, full_name, dob, gender, phone, name_key, phone_key)
+       values ($1,$2,$3,$4,$5,$6,$7) on conflict (id) do nothing`,
+      [`psn_${empId}`, fullName, dob, gender, phone,
+       fullName.toUpperCase().replace(/[^A-Z]/g, " ").replace(/\s+/g, " ").trim(), phone]
+    );
+    await q(
+      `insert into client_employees (id, person_id, client_id, emp_code, agency_id, department)
+       values ($1,$2,$3,$4,$5,'TEST Dept') on conflict (id) do nothing`,
+      [`cem_${empId}`, `psn_${empId}`, `cli_test${c}`, `T${c}00${i}`, `agn_test${c}`]
+    );
+    await q(
+      `insert into employees (id, uhid, person_id, client_employee_id, client_id, agency_id, camp_id, emp_code, full_name, gender, age, dob, phone, department, check_in_status)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'TEST Dept','PRE_REGISTERED') on conflict (id) do nothing`,
+      [empId, `PRE-TEST-${c}${i}`, `psn_${empId}`, `cem_${empId}`, `cli_test${c}`, `agn_test${c}`, `cmp_test${c}`, `T${c}00${i}`,
+       fullName, gender, age, dob, phone]
     );
   }
 }

@@ -1,16 +1,11 @@
 // src/actions/reception-actions.ts
 "use server";
 
-import { db } from "@/db";
-import {
-  employees,
-  camps,
-  clientPackages,
-  agencies,
-  services,
-  stationChecklist,
-} from "@/db/schema";
-import { eq, inArray, and } from "drizzle-orm";
+import { db, withTransaction } from "@/db";
+import { employees, camps, agencies, services, stationChecklist, persons } from "@/db/schema";
+import { eq, and } from "drizzle-orm";
+import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
+import { resolveIdentity } from "@/lib/visits";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
 import { assertCampAccess, requireUser } from "@/lib/authz";
@@ -75,28 +70,25 @@ export async function getCampPackageAndAgencies(campId: string) {
     const user = await requireUser([...RECEPTION_ROLES, ...COORDINATOR_ROLES]);
     await assertCampAccess(user, campId);
     const campRows = await db
-      .select({
-        id: camps.id,
-        clientId: camps.clientId,
-        packageId: camps.packageId,
-      })
+      .select({ id: camps.id, clientId: camps.clientId })
       .from(camps)
       .where(eq(camps.id, campId))
       .limit(1);
 
     if (campRows.length === 0) {
-      return { agencies: [], packageServices: [], allServices: [] };
+      return { agencies: [], packageServiceIds: [], allServices: [] };
     }
 
-    const { clientId, packageId } = campRows[0];
+    const { clientId } = campRows[0];
 
-    const [clientAgencies, pkgRows, allActiveServices] = await Promise.all([
+    // Package = this camp's frozen snapshot (Phase 2); the live catalogue is offered for extras.
+    const [clientAgencies, campConfig, allActiveServices] = await Promise.all([
       db.select().from(agencies).where(eq(agencies.clientId, clientId)),
-      db.select().from(clientPackages).where(eq(clientPackages.id, packageId)).limit(1),
+      getCampServiceConfig(campId),
       db.select().from(services).where(eq(services.isActive, true)),
     ]);
 
-    const packageServiceIds = pkgRows[0]?.activeServiceIds || [];
+    const packageServiceIds = campConfig.serviceIds;
 
     return {
       agencies: clientAgencies,
@@ -154,71 +146,104 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
       if (agency.length === 0) throw new ValidationError("Selected agency does not belong to this client.");
     }
 
-    // 1. Generate atomic sequential UHID
-    const nextUhid = await generateNextUhid();
-
     const empId = `emp_${nanoid(10)}`;
     const finalEmpCode = cleanText(input.empCode)?.toUpperCase() || `WALKIN-${nanoid(5).toUpperCase()}`;
+    const stations = Array.from(new Set((await resolveServices(input.campId, serviceIds)).map((s) => s.station)));
+    // Pre-issue a UHID outside the transaction (sequence gaps are harmless); used only if the
+    // person does not already have one.
+    const freshUhid = await generateNextUhid();
 
-    // 2. Insert Walk-In Employee as CHECKED_IN (missing data stays NULL — never invented)
-    await db.insert(employees).values({
-      id: empId,
-      uhid: nextUhid,
-      clientId,
-      agencyId: input.agencyId || null,
-      campId: input.campId,
-      empCode: finalEmpCode,
-      fullName,
-      gender,
-      age,
-      department: cleanText(input.department),
-      designation: cleanText(input.designation),
-      phone: cleanText(input.phone),
-      barcode: nextUhid,
-      heightCm,
-      weightKg,
-      bmi,
-      assignedServiceIds: serviceIds,
-      specialContainerRequired: Boolean(input.specialContainerRequired),
-      specialContainerName: input.specialContainerRequired ? specialName : null,
-      checkInStatus: "CHECKED_IN",
-      checkedInAt: new Date(),
-    });
+    // Person + employment + visit + checklist commit together, or not at all.
+    const result = await withTransaction(async (tx) => {
+      // Owner rule: one Emp Code = one person per client; a returning employee keeps their UHID.
+      const identity = await resolveIdentity(tx, {
+        clientId,
+        campId: input.campId,
+        empCode: finalEmpCode,
+        fullName,
+        gender,
+        phone: cleanText(input.phone),
+        agencyId: input.agencyId || null,
+        department: cleanText(input.department),
+        designation: cleanText(input.designation),
+      });
+      const uhid = identity.personUhid ?? freshUhid;
+      if (!identity.personUhid) {
+        await tx.update(persons).set({ uhid, updatedAt: new Date() }).where(eq(persons.id, identity.personId));
+      }
 
-    // 3. Build Station Checklist strictly from assignedServiceIds
-    if (serviceIds.length > 0) {
-      const selectedServices = await db
-        .select({ station: services.station })
-        .from(services)
-        .where(inArray(services.id, serviceIds));
+      // Missing data stays NULL — never invented.
+      await tx.insert(employees).values({
+        id: empId,
+        uhid,
+        personId: identity.personId,
+        clientEmployeeId: identity.clientEmployeeId,
+        clientId,
+        agencyId: input.agencyId || null,
+        campId: input.campId,
+        empCode: finalEmpCode,
+        fullName,
+        gender,
+        age,
+        department: cleanText(input.department),
+        designation: cleanText(input.designation),
+        phone: cleanText(input.phone),
+        barcode: uhid,
+        heightCm,
+        weightKg,
+        bmi,
+        assignedServiceIds: serviceIds,
+        specialContainerRequired: Boolean(input.specialContainerRequired),
+        specialContainerName: input.specialContainerRequired ? specialName : null,
+        checkInStatus: "CHECKED_IN",
+        checkedInAt: new Date(),
+      });
 
-      const uniqueStations = Array.from(new Set(selectedServices.map((s) => s.station)));
-
-      if (uniqueStations.length > 0) {
-        await db.insert(stationChecklist).values(
-          uniqueStations.map((station) => ({
+      if (stations.length > 0) {
+        await tx.insert(stationChecklist).values(
+          stations.map((station) => ({
             id: `chk_${nanoid(10)}`,
             employeeId: empId,
             campId: input.campId,
-            station,
+            station: station as (typeof stationChecklist.$inferInsert)["station"],
             status: "PENDING",
             arrivalStatus: "PENDING" as const,
             isLocked: false,
           }))
         );
       }
-    }
+      return { uhid, returning: identity.returning };
+    });
 
     await writeAudit(actor, {
       action: "WALK_IN_REGISTERED",
       entityType: "EMPLOYEE",
       entityId: empId,
-      newState: { campId: input.campId, uhid: nextUhid, empCode: finalEmpCode, fullName, age, gender, heightCm, weightKg, bmi, serviceIds },
+      newState: {
+        campId: input.campId,
+        uhid: result.uhid,
+        returningPerson: result.returning,
+        empCode: finalEmpCode,
+        fullName,
+        age,
+        gender,
+        heightCm,
+        weightKg,
+        bmi,
+        serviceIds,
+      },
     });
 
     revalidatePath("/reception");
     revalidatePath("/admin");
-    return { success: true, employeeId: empId, uhid: nextUhid, bmi, empCode: finalEmpCode };
+    return {
+      success: true,
+      employeeId: empId,
+      uhid: result.uhid,
+      bmi,
+      empCode: finalEmpCode,
+      returningPerson: result.returning,
+    };
   } catch (error: unknown) {
     return { success: false, error: toActionError(error) };
   }

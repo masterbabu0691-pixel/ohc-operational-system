@@ -10,6 +10,7 @@ import {
   canAccessClient,
   hasRole,
   isClientScoped,
+  stationArrivalRoles,
   stationReadRoles,
   stationWriteRoles,
   technicianStationAllowed,
@@ -169,6 +170,16 @@ export async function assertEmployeesInCamp(user: AuthUser, employeeIds: string[
 
 export async function requireStationWrite(station: Station, campId: string) {
   const user = await requireUser(stationWriteRoles(station));
+  if (!technicianStationAllowed(user, station)) {
+    throw new AuthError("FORBIDDEN", `Your account is assigned to ${user.assignedStation}, not ${station}.`);
+  }
+  const camp = await assertCampAccess(user, campId);
+  return { user, camp };
+}
+
+/** "Mark as Arrived" (queue management) — see stationArrivalRoles. */
+export async function requireStationArrival(station: Station, campId: string) {
+  const user = await requireUser(stationArrivalRoles(station));
   if (!technicianStationAllowed(user, station)) {
     throw new AuthError("FORBIDDEN", `Your account is assigned to ${user.assignedStation}, not ${station}.`);
   }

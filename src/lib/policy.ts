@@ -54,6 +54,13 @@ export const SIGNED_REOPEN_ROLES: readonly Role[] = ["SUPER_ADMIN"];
 /** Stations whose completed record is a signed medical determination. */
 export const SIGNED_STATIONS: readonly Station[] = ["OFFICE_DOCTOR_REVIEW", "DOCTOR_EXAMINATION"];
 
+/** Exit / check-out desk operators. */
+export const EXIT_DESK_ROLES: readonly Role[] = RECEPTION_ROLES;
+/** Who may confirm "same person" links (Vyora staff only, never client users). */
+export const PERSON_LINK_ROLES: readonly Role[] = RECEPTION_ROLES;
+/** Who may see a person's visits at OTHER clients (Vyora clinical + oversight staff, never client users). */
+export const PERSON_HISTORY_ROLES: readonly Role[] = [...DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES];
+
 /** Whether a role may approve unlocking saved data at a given station. */
 export function canApproveUnlock(role: string, station: Station): boolean {
   if (SIGNED_STATIONS.includes(station)) return hasRole(role, SIGNED_REOPEN_ROLES);
@@ -97,6 +104,17 @@ export function stationWriteRoles(station: Station): Role[] {
   const operators = STATION_OPERATORS[station] ?? [];
   if (DOCTOR_STATIONS.includes(station)) return uniq(operators);
   return uniq([...operators, ...COORDINATOR_ROLES]);
+}
+
+/**
+ * Who may press "Mark as Arrived" (queue management). Owner decision 24-11-2026: on doctor
+ * desks the Camp Coordinator and Super Admin may also manage arrival; findings and signing
+ * stay doctors-only (stationWriteRoles).
+ */
+export function stationArrivalRoles(station: Station): Role[] {
+  const write = stationWriteRoles(station);
+  if (DOCTOR_STATIONS.includes(station)) return uniq([...write, "CAMP_COORDINATOR", "SUPER_ADMIN"]);
+  return write;
 }
 
 /** Who may view a station queue / results. */
@@ -156,6 +174,7 @@ const ALL_PAGES = [
   "/doctor",
   "/mrd",
   "/coordinator",
+  "/exit",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -172,12 +191,13 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
     "/diagnostics",
     "/doctor",
     "/mrd",
+    "/exit",
   ],
   FIELD_DOCTOR: ["/doctor/field", "/diagnostics"],
   OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd"],
   DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd"],
   NURSE: ["/nurse"],
-  RECEPTIONIST: ["/reception", "/camps"],
+  RECEPTIONIST: ["/reception", "/camps", "/exit"],
   PHLEBOTOMIST: ["/phlebotomy"],
   LAB_TECHNICIAN: ["/lab", "/phlebotomy"],
   DIAGNOSTIC_TECHNICIAN: ["/diagnostics"],

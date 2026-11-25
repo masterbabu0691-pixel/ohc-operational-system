@@ -82,6 +82,9 @@ export default function NurseStationPage() {
     if (res.success) {
       setSelectedEmp({ ...selectedEmp, arrivalStatus: res.arrivalStatus });
       loadList();
+    } else {
+      // Show why it was refused (previously failures were silently ignored).
+      alert(res.error || "Could not update arrival status.");
     }
   };
 

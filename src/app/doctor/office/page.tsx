@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
+import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 
 type FitnessOption = "FIT" | "FIT_WITH_CONDITION" | "TEMPORARILY_UNFIT_FOLLOW_UP" | "UNFIT";
 
@@ -348,6 +349,9 @@ export default function OfficeDoctorPortal() {
                     <span>Preview Report</span>
                   </button>
                 </div>
+
+                {/* Phase 2: this person's earlier visits (any client), Vyora doctors only */}
+                <PreviousVisitsPanel employeeId={selectedEmp.id} />
 
                 {/* Reception + Nurse + Field Exam + Media Summary */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">

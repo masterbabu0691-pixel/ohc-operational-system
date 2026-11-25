@@ -10,5 +10,6 @@ const marker = await sql.query("select count(*)::int n from clients where id not
 if (marker[0].n > 0) { console.error("REFUSING: test DB contains non-test clients"); process.exit(3); }
 await sql.query(`TRUNCATE audit_logs, login_attempts, correction_requests, phlebotomy_handovers, mrd_dossiers, doctor_reviews,
   field_doctor_exams, diagnostic_records, station_checklist, staff_attendance, staff_documents, employees, camps,
-  client_packages, agencies, users, clients, services, lab_parameter_aliases, system_settings, uhid_sequence RESTART IDENTITY CASCADE`);
+  client_packages, agencies, users, clients, services, lab_parameter_aliases, system_settings, uhid_sequence,
+  client_employees, persons, station_checklist_archive RESTART IDENTITY CASCADE`);
 console.log("test DB reset");

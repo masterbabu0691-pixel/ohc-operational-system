@@ -28,6 +28,7 @@ import {
   CheckSquare,
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
+import { PossibleMatchesPanel } from "@/components/persons/PossibleMatchesPanel";
 
 export default function ReceptionPage() {
   const [camps, setCamps] = useState<any[]>([]);
@@ -413,6 +414,9 @@ export default function ReceptionPage() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {/* Phase 2: suggest earlier records of the same person (staff confirm; never automatic) */}
+            <PossibleMatchesPanel employeeId={selectedEmp.id} onLinked={() => loadEmployees()} />
 
             {/* Anthropometry Inputs */}
             <div className="space-y-4">

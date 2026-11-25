@@ -5,8 +5,6 @@ import { db } from "@/db";
 import {
   employees,
   agencies,
-  camps,
-  clientPackages,
   stationChecklist,
   diagnosticRecords,
   fieldDoctorExams,
@@ -23,6 +21,7 @@ import {
   assertEmployeeAccess,
   assertEmployeeInCamp,
   getCurrentUser,
+  requireStationArrival,
   requireStationRead,
   requireStationWrite,
   requireUser,
@@ -38,6 +37,7 @@ import {
   type Station,
 } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, optionalNumber, toActionError } from "@/lib/action-errors";
+import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
 
 function assertStation(station: string): Station {
   if (!stationTypeEnum.enumValues.includes(station as Station)) throw new ValidationError("Invalid station.");
@@ -177,7 +177,7 @@ export async function markDiagnosticArrived(
 ) {
   try {
     const stn = assertStation(station);
-    const { user } = await requireStationWrite(stn, campId);
+    const { user } = await requireStationArrival(stn, campId);
     await assertEmployeeInCamp(user, employeeId, campId);
 
     const existing = await db
@@ -379,7 +379,7 @@ export async function saveDiagnosticResult(params: {
 export async function getLabQueue(campId: string) {
   try {
     await requireStationRead("PATHOLOGY_LAB", campId);
-    const [rows, labRecords, campRows, allServices] = await Promise.all([
+    const [rows, labRecords, campConfig, allServices] = await Promise.all([
       db
         .select({
           employeeId: employees.id,
@@ -419,21 +419,17 @@ export async function getLabQueue(campId: string) {
         .from(diagnosticRecords)
         .where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, "PATHOLOGY_LAB")))
         .orderBy(desc(diagnosticRecords.createdAt)),
-      db.select({ packageId: camps.packageId }).from(camps).where(eq(camps.id, campId)).limit(1),
+      getCampServiceConfig(campId),
       db.select().from(services).where(eq(services.isActive, true)),
     ]);
 
-    let campServiceIds: string[] = [];
-    if (campRows[0]?.packageId) {
-      const pkg = await db
-        .select({ activeServiceIds: clientPackages.activeServiceIds })
-        .from(clientPackages)
-        .where(eq(clientPackages.id, campRows[0].packageId))
-        .limit(1);
-      campServiceIds = pkg[0]?.activeServiceIds || [];
-    }
-
-    const serviceMap = new Map(allServices.map((s) => [s.id, s]));
+    // This camp's frozen package (Phase 2); snapshot definitions take precedence over the
+    // live catalogue, which only supplies person-specific extras.
+    const campServiceIds = campConfig.serviceIds;
+    const serviceMap = new Map<string, SnapshotService>(
+      allServices.map((s) => [s.id, { ...s, station: s.station as string }])
+    );
+    for (const s of campConfig.services) serviceMap.set(s.id, s);
     const recordMap = new Map<string, (typeof labRecords)[number]>();
     for (const rec of labRecords) {
       if (!recordMap.has(rec.employeeId)) recordMap.set(rec.employeeId, rec);
@@ -558,7 +554,7 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
     const user = await requireUser([...MRD_READ_ROLES, "LAB_TECHNICIAN"]);
     await assertEmployeeInCamp(user, employeeId, campId);
 
-    const [empRows, fieldExamRows, diagRows, reviewRows, campRows, allServices] = await Promise.all([
+    const [empRows, fieldExamRows, diagRows, reviewRows, campConfig, allServices] = await Promise.all([
       db
         .select({ employee: employees, agencyName: agencies.name })
         .from(employees)
@@ -571,25 +567,18 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
         .from(diagnosticRecords)
         .where(and(eq(diagnosticRecords.employeeId, employeeId), eq(diagnosticRecords.campId, campId))),
       db.select().from(doctorReviews).where(eq(doctorReviews.employeeId, employeeId)).limit(1),
-      db.select({ packageId: camps.packageId }).from(camps).where(eq(camps.id, campId)).limit(1),
+      getCampServiceConfig(campId),
       db.select().from(services).where(eq(services.isActive, true)),
     ]);
 
-    let campServiceIds: string[] = [];
-    if (campRows[0]?.packageId) {
-      const pkg = await db
-        .select({ activeServiceIds: clientPackages.activeServiceIds })
-        .from(clientPackages)
-        .where(eq(clientPackages.id, campRows[0].packageId))
-        .limit(1);
-      campServiceIds = pkg[0]?.activeServiceIds || [];
-    }
-
     const emp = empRows[0]?.employee || null;
     const effectiveIds =
-      emp?.assignedServiceIds && emp.assignedServiceIds.length > 0 ? emp.assignedServiceIds : campServiceIds;
+      emp?.assignedServiceIds && emp.assignedServiceIds.length > 0 ? emp.assignedServiceIds : campConfig.serviceIds;
 
-    const contractedServices = allServices.filter((s) => effectiveIds.includes(s.id));
+    // Snapshot definitions first, live catalogue only for person-specific extras.
+    const defs = new Map<string, SnapshotService>(allServices.map((s) => [s.id, { ...s, station: s.station as string }]));
+    for (const s of campConfig.services) defs.set(s.id, s);
+    const contractedServices = effectiveIds.map((id) => defs.get(id)).filter((s): s is SnapshotService => Boolean(s));
 
     return {
       employee: emp,

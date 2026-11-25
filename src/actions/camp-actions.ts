@@ -1,18 +1,22 @@
 // src/actions/camp-actions.ts
 "use server";
 
-import { db } from "@/db";
-import { camps, clients, clientPackages, agencies, employees, services } from "@/db/schema";
+import { db, withTransaction } from "@/db";
+import { camps, clients, clientPackages, agencies, employees, services, clientEmployees, persons } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { eq, desc, and, inArray } from "drizzle-orm";
 import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
-import { COORDINATOR_ROLES, RECEPTION_ROLES } from "@/lib/policy";
-import { CLINICAL_RANGES, ValidationError, cleanText, toActionError } from "@/lib/action-errors";
+import { COORDINATOR_ROLES, RECEPTION_ROLES, SIGNED_REOPEN_ROLES } from "@/lib/policy";
+import { CLINICAL_RANGES, ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
+import { buildCampSnapshot, getCampServiceConfig } from "@/lib/camp-config";
+import { namesCompatible } from "@/lib/persons";
+import { newPersonRow } from "@/lib/visits";
 
 const MAX_IMPORT_ROWS = 5000;
 const ALLOWED_GENDERS = new Set(["MALE", "FEMALE", "OTHER"]);
+const INSERT_CHUNK = 300;
 
 export async function getClientsForCamp() {
   try {
@@ -67,6 +71,9 @@ export async function createCamp(formData: {
       .limit(1);
     if (pkg.length === 0) throw new ValidationError("The selected package does not belong to this client.");
 
+    // Freeze the package for this camp: later package edits never change this camp.
+    const snapshot = await buildCampSnapshot(formData.packageId, "camp-created");
+
     const campId = `cmp_${nanoid(10)}`;
     const values = {
       id: campId,
@@ -77,15 +84,48 @@ export async function createCamp(formData: {
       startDate: formData.startDate,
       endDate: formData.endDate,
       status: "ACTIVE",
+      configSnapshot: snapshot,
+      snapshotAt: new Date(),
     };
     await db.insert(camps).values(values);
-    await writeAudit(actor, { action: "CAMP_CREATED", entityType: "CAMP", entityId: campId, newState: values });
+    await writeAudit(actor, {
+      action: "CAMP_CREATED",
+      entityType: "CAMP",
+      entityId: campId,
+      newState: { ...values, configSnapshot: { packageId: snapshot.packageId, serviceIds: snapshot.serviceIds } },
+    });
 
     revalidatePath("/camps");
     revalidatePath("/admin");
     return { success: true, campId };
   } catch (error: unknown) {
     return { success: false, error: toActionError(error) };
+  }
+}
+
+/**
+ * Super Admin only: re-copy the client's CURRENT package into an existing camp
+ * (e.g. the package was corrected before the camp started). Audited with the old snapshot.
+ */
+export async function refreshCampSnapshot(params: { campId: string; reason: string }) {
+  try {
+    const actor = await requireUser(SIGNED_REOPEN_ROLES);
+    await assertCampAccess(actor, params.campId);
+    const reason = requireText(params.reason, "Reason");
+    const camp = (await db.select().from(camps).where(eq(camps.id, params.campId)).limit(1))[0];
+    const snapshot = await buildCampSnapshot(camp.packageId, "super-admin-refresh");
+    await db.update(camps).set({ configSnapshot: snapshot, snapshotAt: new Date() }).where(eq(camps.id, params.campId));
+    await writeAudit(actor, {
+      action: "CAMP_SNAPSHOT_REFRESHED",
+      entityType: "CAMP",
+      entityId: params.campId,
+      previousState: camp.configSnapshot,
+      newState: { serviceIds: snapshot.serviceIds, reason },
+    });
+    revalidatePath("/camps");
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 
@@ -139,34 +179,57 @@ export async function bulkUploadEmployees(
     if (!Array.isArray(rows) || rows.length === 0) throw new ValidationError("No rows to import.");
     if (rows.length > MAX_IMPORT_ROWS) throw new ValidationError(`Import is limited to ${MAX_IMPORT_ROWS} rows per file.`);
 
-    const [clientAgencies, campRows, allServices] = await Promise.all([
+    const [clientAgencies, campConfig, allServices, existingEmployments, existingVisits] = await Promise.all([
       db.select().from(agencies).where(eq(agencies.clientId, clientId)),
-      db.select({ packageId: camps.packageId }).from(camps).where(eq(camps.id, campId)).limit(1),
+      getCampServiceConfig(campId),
       db.select().from(services).where(eq(services.isActive, true)),
+      db
+        .select({
+          id: clientEmployees.id,
+          empCode: clientEmployees.empCode,
+          personId: persons.id,
+          personName: persons.fullName,
+          personUhid: persons.uhid,
+        })
+        .from(clientEmployees)
+        .innerJoin(persons, eq(clientEmployees.personId, persons.id))
+        .where(eq(clientEmployees.clientId, clientId)),
+      db.select({ empCode: employees.empCode, personId: employees.personId }).from(employees).where(eq(employees.campId, campId)),
     ]);
 
-    let basePackageServiceIds: string[] = [];
-    if (campRows[0]?.packageId) {
-      const pkg = await db
-        .select({ activeServiceIds: clientPackages.activeServiceIds })
-        .from(clientPackages)
-        .where(eq(clientPackages.id, campRows[0].packageId))
-        .limit(1);
-      basePackageServiceIds = pkg[0]?.activeServiceIds || [];
-    }
+    const basePackageServiceIds = campConfig.serviceIds;
+    const employmentByCode = new Map(existingEmployments.map((e) => [e.empCode, e]));
+    const codesInCamp = new Set(existingVisits.map((v) => v.empCode));
+    const personsInCamp = new Set(existingVisits.map((v) => v.personId).filter(Boolean));
+    const seenInFile = new Set<string>();
 
     const defaultAgency = clientAgencies[0]?.id || null;
     const rowErrors: string[] = [];
     let missingAge = 0;
     let missingGender = 0;
+    let skippedExisting = 0;
+    let returning = 0;
 
-    const recordsToInsert = rows.flatMap((row, idx) => {
+    const newPersons: ReturnType<typeof newPersonRow>[] = [];
+    const newEmployments: (typeof clientEmployees.$inferInsert)[] = [];
+    const newVisits: (typeof employees.$inferInsert)[] = [];
+
+    rows.forEach((row, idx) => {
       const lineNo = idx + 2; // header is row 1 in the spreadsheet
       const empCode = cleanText(row.empCode)?.toUpperCase();
       const fullName = cleanText(row.fullName);
       if (!empCode || !fullName) {
         rowErrors.push(`Row ${lineNo}: Employee code and full name are required.`);
-        return [];
+        return;
+      }
+      if (seenInFile.has(empCode)) {
+        rowErrors.push(`Row ${lineNo} (${empCode}): Emp Code appears more than once in this file.`);
+        return;
+      }
+      seenInFile.add(empCode);
+      if (codesInCamp.has(empCode)) {
+        skippedExisting++;
+        return;
       }
 
       // Never invent demographics: blank → NULL, invalid → row rejected.
@@ -176,7 +239,7 @@ export async function bulkUploadEmployees(
         const n = Number(rawAge);
         if (!Number.isInteger(n) || n < CLINICAL_RANGES.age.min || n > CLINICAL_RANGES.age.max) {
           rowErrors.push(`Row ${lineNo} (${empCode}): invalid age "${rawAge}".`);
-          return [];
+          return;
         }
         age = n;
       } else missingAge++;
@@ -187,16 +250,28 @@ export async function bulkUploadEmployees(
         const normalized = rawGender === "M" ? "MALE" : rawGender === "F" ? "FEMALE" : rawGender;
         if (!ALLOWED_GENDERS.has(normalized)) {
           rowErrors.push(`Row ${lineNo} (${empCode}): unrecognised gender "${rawGender}".`);
-          return [];
+          return;
         }
         gender = normalized;
       } else missingGender++;
 
+      // Owner rule: one Emp Code = one person within this client.
+      const existing = employmentByCode.get(empCode);
+      if (existing && !namesCompatible(existing.personName, fullName)) {
+        rowErrors.push(
+          `Row ${lineNo} (${empCode}): this Emp Code already belongs to "${existing.personName}". ` +
+            "One Emp Code can only belong to one person."
+        );
+        return;
+      }
+      if (existing && personsInCamp.has(existing.personId)) {
+        skippedExisting++;
+        return;
+      }
+
       const matchedAgency =
         clientAgencies.find((a) => a.name.toLowerCase() === (row.agencyName || "").trim().toLowerCase())?.id ||
         defaultAgency;
-
-      const uniquePreUhid = `PRE-${clientId.slice(-4)}-${empCode}-${nanoid(4)}`;
 
       let assignedServiceIds: string[] | null = null;
       let specialContainerRequired = false;
@@ -223,58 +298,104 @@ export async function bulkUploadEmployees(
             rowErrors.push(`Row ${lineNo} (${empCode}): test "${tok}" not found in the service catalogue (ignored).`);
           }
         }
-
-        if (extraIds.length > 0) {
-          assignedServiceIds = Array.from(new Set([...basePackageServiceIds, ...extraIds]));
-        }
+        if (extraIds.length > 0) assignedServiceIds = Array.from(new Set([...basePackageServiceIds, ...extraIds]));
       }
 
-      return [
-        {
-          id: `emp_${nanoid(10)}`,
-          uhid: uniquePreUhid,
+      let personId: string;
+      let employmentId: string;
+      let uhid: string;
+      if (existing) {
+        returning++;
+        personId = existing.personId;
+        employmentId = existing.id;
+        uhid = existing.personUhid || `PRE-${clientId.slice(-4)}-${empCode}-${nanoid(4)}`;
+      } else {
+        const person = newPersonRow({
           clientId,
-          agencyId: matchedAgency,
           campId,
           empCode,
           fullName,
-          age,
           gender,
-          department: cleanText(row.department),
-          designation: cleanText(row.designation),
           phone: cleanText(row.phone),
           bloodGroup: cleanText(row.bloodGroup),
-          assignedServiceIds,
-          specialContainerRequired,
-          specialContainerName,
-          checkInStatus: "PRE_REGISTERED" as const,
-        },
-      ];
+        });
+        newPersons.push(person);
+        employmentId = `cem_${nanoid(12)}`;
+        newEmployments.push({
+          id: employmentId,
+          personId: person.id,
+          clientId,
+          empCode,
+          agencyId: matchedAgency,
+          department: cleanText(row.department),
+          designation: cleanText(row.designation),
+        });
+        personId = person.id;
+        uhid = `PRE-${clientId.slice(-4)}-${empCode}-${nanoid(4)}`;
+      }
+
+      newVisits.push({
+        id: `emp_${nanoid(10)}`,
+        uhid,
+        personId,
+        clientEmployeeId: employmentId,
+        clientId,
+        agencyId: matchedAgency,
+        campId,
+        empCode,
+        fullName,
+        age,
+        gender,
+        department: cleanText(row.department),
+        designation: cleanText(row.designation),
+        phone: cleanText(row.phone),
+        bloodGroup: cleanText(row.bloodGroup),
+        assignedServiceIds,
+        specialContainerRequired,
+        specialContainerName,
+        checkInStatus: "PRE_REGISTERED",
+      });
     });
 
-    if (recordsToInsert.length === 0) {
-      return { success: false, error: "No valid employee rows to insert.", rowErrors };
+    if (newVisits.length === 0) {
+      return {
+        success: skippedExisting > 0,
+        error: skippedExisting > 0 ? undefined : "No valid employee rows to insert.",
+        count: 0,
+        skippedExisting,
+        returning: 0,
+        rejected: rows.length - skippedExisting,
+        missingAge,
+        missingGender,
+        rowErrors: rowErrors.slice(0, 200),
+      };
     }
 
-    // (client_id, emp_code) is unique: existing employees are skipped, not overwritten.
-    // TODO(Phase 2): Person/CampVisit split so returning employees can join a new camp.
-    const inserted = await db
-      .insert(employees)
-      .values(recordsToInsert)
-      .onConflictDoNothing()
-      .returning({ id: employees.id });
+    // All-or-nothing: persons, employments and visits are written in one transaction.
+    await withTransaction(async (tx) => {
+      for (let i = 0; i < newPersons.length; i += INSERT_CHUNK) {
+        await tx.insert(persons).values(newPersons.slice(i, i + INSERT_CHUNK));
+      }
+      for (let i = 0; i < newEmployments.length; i += INSERT_CHUNK) {
+        await tx.insert(clientEmployees).values(newEmployments.slice(i, i + INSERT_CHUNK));
+      }
+      for (let i = 0; i < newVisits.length; i += INSERT_CHUNK) {
+        await tx.insert(employees).values(newVisits.slice(i, i + INSERT_CHUNK));
+      }
+    });
 
-    const skippedExisting = recordsToInsert.length - inserted.length;
-
+    const rejected = rows.length - newVisits.length - skippedExisting;
     await writeAudit(actor, {
       action: "EMPLOYEE_BULK_IMPORT",
       entityType: "CAMP",
       entityId: campId,
       newState: {
         submittedRows: rows.length,
-        inserted: inserted.length,
+        inserted: newVisits.length,
+        returningEmployees: returning,
+        newPersons: newPersons.length,
         skippedExisting,
-        rejectedRows: rows.length - recordsToInsert.length,
+        rejectedRows: rejected,
         missingAge,
         missingGender,
       },
@@ -284,9 +405,10 @@ export async function bulkUploadEmployees(
     revalidatePath("/reception");
     return {
       success: true,
-      count: inserted.length,
+      count: newVisits.length,
+      returning,
       skippedExisting,
-      rejected: rows.length - recordsToInsert.length,
+      rejected,
       missingAge,
       missingGender,
       rowErrors: rowErrors.slice(0, 200),

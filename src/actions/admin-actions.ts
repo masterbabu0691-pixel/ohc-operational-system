@@ -35,6 +35,7 @@ import {
   isClientScoped,
 } from "@/lib/policy";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
+import { getCampServiceConfig } from "@/lib/camp-config";
 
 const MIN_PASSWORD_LENGTH = 10;
 
@@ -648,15 +649,8 @@ export async function getCampMonitorMetrics(
     const isSpecificScope = Boolean(targetCampId || targetClientId);
 
     if (targetCampId) {
-      const campRecord = allCamps.find((c) => c.id === targetCampId);
-      if (campRecord) {
-        const pkg = await db
-          .select({ activeServiceIds: clientPackages.activeServiceIds })
-          .from(clientPackages)
-          .where(eq(clientPackages.id, campRecord.packageId))
-          .limit(1);
-        activeServiceCodes = pkg[0]?.activeServiceIds || [];
-      }
+      // This camp's frozen package (Phase 2).
+      activeServiceCodes = (await getCampServiceConfig(targetCampId)).serviceIds;
     } else if (targetClientId) {
       const pkg = await db
         .select({ activeServiceIds: clientPackages.activeServiceIds })

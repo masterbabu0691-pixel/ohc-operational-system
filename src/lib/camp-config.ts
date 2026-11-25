@@ -1,0 +1,88 @@
+// src/lib/camp-config.ts
+// Every camp works from its own frozen copy of the package (taken at camp creation), so
+// editing a client's package never changes camps that already exist.
+import { eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { camps, clientPackages, services, type CampConfigSnapshot } from "@/db/schema";
+
+export type SnapshotService = CampConfigSnapshot["services"][number];
+
+export async function buildCampSnapshot(packageId: string, source: string): Promise<CampConfigSnapshot> {
+  const pkg = (await db.select().from(clientPackages).where(eq(clientPackages.id, packageId)).limit(1))[0];
+  if (!pkg) throw new Error("Package not found.");
+  const ids = Array.isArray(pkg.activeServiceIds) ? pkg.activeServiceIds : [];
+  const rows = ids.length ? await db.select().from(services).where(inArray(services.id, ids)) : [];
+  return {
+    packageId: pkg.id,
+    packageName: pkg.name,
+    serviceIds: ids,
+    services: rows.map((s) => ({
+      id: s.id,
+      code: s.code,
+      name: s.name,
+      mainCategory: s.mainCategory,
+      subCategory: s.subCategory,
+      station: s.station,
+      schemaDefinition: s.schemaDefinition,
+      isActive: s.isActive,
+    })),
+    snapshotAt: new Date().toISOString(),
+    source,
+  };
+}
+
+/**
+ * The services contracted for a camp. Uses the camp's snapshot; camps created before
+ * Phase 2 that were never snapshotted fall back to the live package.
+ */
+export async function getCampServiceConfig(campId: string): Promise<{
+  packageId: string | null;
+  serviceIds: string[];
+  services: SnapshotService[];
+  fromSnapshot: boolean;
+}> {
+  const camp = (
+    await db
+      .select({ packageId: camps.packageId, snapshot: camps.configSnapshot })
+      .from(camps)
+      .where(eq(camps.id, campId))
+      .limit(1)
+  )[0];
+  if (!camp) return { packageId: null, serviceIds: [], services: [], fromSnapshot: false };
+  if (camp.snapshot && Array.isArray(camp.snapshot.serviceIds)) {
+    return {
+      packageId: camp.snapshot.packageId,
+      serviceIds: camp.snapshot.serviceIds,
+      services: camp.snapshot.services ?? [],
+      fromSnapshot: true,
+    };
+  }
+  const live = await buildCampSnapshot(camp.packageId, "live-fallback");
+  return { packageId: live.packageId, serviceIds: live.serviceIds, services: live.services, fromSnapshot: false };
+}
+
+/**
+ * Service definitions for a list of ids: snapshot first, then the live catalogue for
+ * person-specific extras added at the camp (e.g. a special tube).
+ */
+export async function resolveServices(campId: string, ids: string[]): Promise<SnapshotService[]> {
+  const cfg = await getCampServiceConfig(campId);
+  const byId = new Map(cfg.services.map((s) => [s.id, s]));
+  const missing = ids.filter((id) => !byId.has(id));
+  if (missing.length) {
+    const live = await db.select().from(services).where(inArray(services.id, missing));
+    for (const s of live) {
+      byId.set(s.id, {
+        id: s.id,
+        code: s.code,
+        name: s.name,
+        mainCategory: s.mainCategory,
+        subCategory: s.subCategory,
+        station: s.station,
+        schemaDefinition: s.schemaDefinition,
+        isActive: s.isActive,
+      });
+    }
+  }
+  return ids.map((id) => byId.get(id)).filter((s): s is SnapshotService => Boolean(s));
+}

@@ -1,4 +1,4 @@
-// End-to-end Phase 1 acceptance test against the running app (TEST database only).
+// End-to-end Phase 1 + 2 acceptance test against the running app (TEST database only).
 // Calls real server actions over HTTP the same way the browser does.
 import fs from "fs";
 import { createRequire } from "module";
@@ -7,6 +7,23 @@ const require = createRequire(projectRoot + "/package.json");
 const manifest = JSON.parse(fs.readFileSync(projectRoot + "/.next/server/server-reference-manifest.json", "utf8"));
 const creds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
 const { SignJWT } = require("jose");
+const { neon } = require("@neondatabase/serverless");
+
+// Direct read access to the TEST database for assertions (refuses the live host).
+const readEnv = (f) =>
+  Object.fromEntries(
+    fs.readFileSync(f, "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l))
+      .map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; })
+  );
+const liveEnv = readEnv(projectRoot + "/.env.local");
+const testEnv = readEnv(projectRoot + "/.env.branch");
+const hostOf = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
+if (hostOf(testEnv.DATABASE_URL) === hostOf(liveEnv.DIRECT_URL || liveEnv.DATABASE_URL)) {
+  console.error("REFUSING: .env.branch points at the live database host.");
+  process.exit(2);
+}
+const testSql = neon(testEnv.DATABASE_URL);
+const dbq = (text, params = []) => testSql.query(text, params);
 
 const actions = {};
 for (const [id, v] of Object.entries(manifest.node)) {
@@ -162,7 +179,7 @@ let uhidA1;
   const r1 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "", weightKg: "" }], { cookie: S.reception });
   check("Check-in without height/weight stores NO BMI (previously 22.0)", r1.value?.success === true && (r1.value?.bmi === null || r1.value?.bmi === "$undefined" || r1.value?.bmi === undefined), JSON.stringify(r1.value));
   uhidA1 = r1.value?.uhid;
-  check("Permanent UHID issued from the DB sequence", /^UHID-\d{4}-\d{6}$/.test(uhidA1 || ""), uhidA1);
+  check("Permanent UHID issued in the new VYOHC format", /^VYOHC-\d{4}-\d{6}$/.test(uhidA1 || ""), uhidA1);
   const recepEdit = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.reception });
   check("RECEPTIONIST cannot change an existing check-in (needs Coordinator/Super Admin)", refused(recepEdit), recepEdit.value?.error);
   const r2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.coordinator, path: "/reception" });
@@ -260,6 +277,121 @@ const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "N
   check("Coordinator can unlock a nurse entry with a reason", coordNurse.value?.success === true, coordNurse.value?.error);
   const corrected = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "118", bpDiastolic: "78", pulseBpm: "72", spo2: "98", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "", visionNearLeft: "", colorVision: "Normal" }], { cookie: S.nurse });
   check("Nurse corrects after unlock", corrected.value?.success === true, corrected.value?.error);
+}
+
+// ================================================================ PHASE 2
+const ALL_PKG_SERVICES = ["srv_vitals", "srv_nursing", "srv_cbc", "srv_phlebo", "srv_ecg", "srv_xray", "srv_field_exam", "srv_office_review"];
+const personOf = async (empId) => (await dbq("select person_id from employees where id=$1", [empId]))[0]?.person_id;
+
+// --- P1: returning employee (one person per Emp Code per company)
+{
+  const c2 = await call("camp-actions.createCamp", [{ clientId: "cli_testA", packageId: "pkg_testA", name: "TEST Camp A 2027", location: "TEST", startDate: "2027-03-01", endDate: "2027-03-02" }], { cookie: S.coordinator, path: "/camps" });
+  check("Coordinator creates a second camp for the same company", c2.value?.success === true, c2.value?.error);
+  const campA2 = c2.value?.campId;
+  const imp = await call("camp-actions.bulkUploadEmployees", [campA2, "ignored", [
+    { empCode: "TA001", fullName: "Test Employee A1" },
+    { empCode: "TA003", fullName: "Somebody Else Entirely" },
+    { empCode: "TA009", fullName: "New Joiner" },
+  ]], { cookie: S.reception, path: "/camps" });
+  check("Import links the returning employee instead of skipping (previously silently skipped)", imp.value?.returning === 1 && imp.value?.count === 2, JSON.stringify({ returning: imp.value?.returning, count: imp.value?.count }));
+  check("A different person reusing an existing Emp Code is rejected", (imp.value?.rowErrors || []).some((e) => /TA003/.test(e) && /already belongs/.test(e)));
+  const revisit = (await dbq("select id, person_id from employees where camp_id=$1 and emp_code='TA001'", [campA2]))[0];
+  check("Returning employee's new visit belongs to the SAME person", revisit?.person_id === (await personOf("emp_testA1")));
+  const ci = await call("clinical-actions.receptionCheckIn", [{ employeeId: revisit?.id, campId: campA2, heightCm: "171", weightKg: "69" }], { cookie: S.reception });
+  check("Returning employee keeps the SAME UHID at the new camp", ci.value?.uhid === uhidA1, `${ci.value?.uhid} vs ${uhidA1}`);
+  const histOld = await call("person-actions.getPersonHistory", [revisit?.id], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Doctor sees the earlier camp in Previous visits; old results untouched", Array.isArray(histOld.value) && histOld.value.some((v) => v.visitId === "emp_testA1" && v.fitnessStatus === "FIT_WITH_CONDITION"));
+}
+
+// --- P2: same person at another company (suggest → staff confirm)
+{
+  const m = await call("person-actions.getPossibleMatches", ["emp_testB2"], { cookie: S.reception, path: "/reception" });
+  const hit = (m.value || []).find((x) => x.personId === "psn_emp_testA2");
+  check("Reception sees 'possible same person' from another company", Boolean(hit) && hit.reasons.includes("Same mobile number"), JSON.stringify(hit?.reasons));
+  check("…with the phone number masked", hit?.phoneMasked === "******0001");
+  const hrTry = await call("person-actions.getPossibleMatches", ["emp_testB2"], { cookie: S["hr-b"] });
+  check("Client HR cannot see cross-company suggestions", !hrTry.executed || emptyOrNull(hrTry));
+  const link = await call("person-actions.confirmSamePerson", [{ employeeId: "emp_testB2", targetPersonId: "psn_emp_testA2" }], { cookie: S.reception, path: "/reception" });
+  check("Reception confirms the link", link.value?.success === true, link.value?.error);
+  check("Visit now belongs to the existing person; the duplicate is marked merged (not deleted)",
+    (await personOf("emp_testB2")) === "psn_emp_testA2" &&
+    (await dbq("select merged_into_person_id m from persons where id='psn_emp_testB2'"))[0]?.m === "psn_emp_testA2");
+  const ciB2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testB2", campId: "cmp_testB", heightCm: "", weightKg: "" }], { cookie: S.reception });
+  const uhidA2 = (await dbq("select uhid from persons where id='psn_emp_testA2'"))[0]?.uhid;
+  check("Linked person keeps ONE UHID across both companies", ciB2.value?.uhid === uhidA2 && /^VYOHC-/.test(uhidA2 || ""), `${ciB2.value?.uhid} / ${uhidA2}`);
+  const hist = await call("person-actions.getPersonHistory", ["emp_testB2"], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Vyora doctor sees the Company A visit in Previous visits", Array.isArray(hist.value) && hist.value.some((v) => v.clientName === "TEST Client A Pvt Ltd"));
+  const hrHist = await call("person-actions.getPersonHistory", ["emp_testB2"], { cookie: S["hr-b"] });
+  check("Company B's HR can NOT see the Company A visit", !hrHist.executed || emptyOrNull(hrHist));
+  const mrdB = await call("mrd-actions.getCampMrdRecords", ["cmp_testB"], { cookie: S["hr-b"], path: "/mrd" });
+  check("Company B's HR records show only Company B's visit", JSON.stringify(mrdB.value || {}).includes("cmp_testB") && !JSON.stringify(mrdB.value || {}).includes("cmp_testA"));
+}
+
+// --- P3: camp package snapshot
+{
+  const upd = await call("client-actions.updateClientWithPackage", [{
+    id: "cli_testA", name: "TEST Client A Pvt Ltd", code: "TEST-A", agenciesList: ["Direct Payroll"],
+    packageId: "pkg_testA", packageName: "TEST Package A", selectedServiceIds: ALL_PKG_SERVICES.filter((s) => s !== "srv_ecg"),
+  }], { cookie: S.superadmin, path: "/clients" });
+  check("Super Admin removes ECG from Client A's package", upd.value?.success === true, upd.value?.error);
+  const pk = await call("reception-actions.getCampPackageAndAgencies", ["cmp_testA"], { cookie: S.reception, path: "/reception" });
+  check("Existing camp still has ECG (package edit does not change past camps)", (pk.value?.packageServiceIds || []).includes("srv_ecg"));
+  const c3 = await call("camp-actions.createCamp", [{ clientId: "cli_testA", packageId: "pkg_testA", name: "TEST Camp A New", location: "TEST", startDate: "2027-06-01", endDate: "2027-06-01" }], { cookie: S.coordinator, path: "/camps" });
+  const snap = (await dbq("select config_snapshot->'serviceIds' s from camps where id=$1", [c3.value?.campId]))[0]?.s || [];
+  check("A NEW camp gets the edited package (no ECG)", Array.isArray(snap) && !snap.includes("srv_ecg") && snap.includes("srv_xray"));
+}
+
+// --- P4: exit desk + live escaped board
+{
+  const f = await call("exit-actions.findVisitsForExit", ["cmp_testA", uhidA1], { cookie: S.reception, path: "/exit" });
+  const v = (f.value || [])[0];
+  check("Exit desk finds the employee by UHID with pending stations", v?.id === "emp_testA1" && v.pending.length > 0, JSON.stringify(v?.pending));
+  const noReason = await call("exit-actions.confirmExit", [{ employeeId: "emp_testA1", campId: "cmp_testA" }], { cookie: S.reception, path: "/exit" });
+  check("Leaving with pending stations needs a reason", refused(noReason), noReason.value?.error);
+  const esc = await call("exit-actions.confirmExit", [{ employeeId: "emp_testA1", campId: "cmp_testA", reason: "Left for shift" }], { cookie: S.reception, path: "/exit" });
+  check("Recorded as ESCAPED with the missed stations", esc.value?.exitStatus === "ESCAPED" && esc.value?.missedStations.length === v?.pending.length, JSON.stringify(esc.value?.missedStations));
+  const twice = await call("exit-actions.confirmExit", [{ employeeId: "emp_testA1", campId: "cmp_testA", reason: "x" }], { cookie: S.reception, path: "/exit" });
+  check("Cannot check out twice", refused(twice));
+  const board = await call("exit-actions.getLiveStationBoard", ["cmp_testA"], { cookie: S.coordinator, path: "/coordinator" });
+  const b = board.value;
+  const missed = esc.value?.missedStations?.[0];
+  const row = (b?.stations || []).find((s) => s.station === missed);
+  check("Coordinator board counts the ESCAPED employee", b?.summary?.escaped >= 1 && b?.escapedVisits?.some((x) => x.id === "emp_testA1"));
+  check("…and names them under each missed station", Boolean(row) && row.escaped.some((p) => p.id === "emp_testA1"), missed);
+  const hrBoard = await call("exit-actions.getLiveStationBoard", ["cmp_testA"], { cookie: S["hr-a"] });
+  check("Client HR cannot open the live board", !hrBoard.executed || emptyOrNull(hrBoard));
+  const recReopen = await call("exit-actions.reopenVisitAfterExit", [{ employeeId: "emp_testA1", campId: "cmp_testA", reason: "came back" }], { cookie: S.reception, path: "/exit" });
+  check("Reception cannot undo a check-out", refused(recReopen));
+  const coReopen = await call("exit-actions.reopenVisitAfterExit", [{ employeeId: "emp_testA1", campId: "cmp_testA", reason: "came back for X-ray" }], { cookie: S.coordinator, path: "/exit" });
+  check("Coordinator re-opens the visit when the person comes back", coReopen.value?.success === true && (await dbq("select exit_status s from employees where id='emp_testA1'"))[0]?.s === null);
+  const w = await call("reception-actions.registerWalkInEmployeeAndCheckIn", [{ campId: "cmp_testA", fullName: "Walk In Person", heightCm: "", weightKg: "", assignedServiceIds: [] }], { cookie: S.reception, path: "/reception" });
+  check("Walk-in gets a person record and a VYOHC UHID", w.value?.success === true && /^VYOHC-/.test(w.value?.uhid || "") && Boolean(await personOf(w.value?.employeeId)), w.value?.error);
+  const clean = await call("exit-actions.confirmExit", [{ employeeId: w.value?.employeeId, campId: "cmp_testA" }], { cookie: S.reception, path: "/exit" });
+  check("Nothing pending → normal check-out (EXITED)", clean.value?.exitStatus === "EXITED");
+}
+
+// --- P5: doctor-desk arrival rights, duplicate protection, concurrent handovers
+{
+  const coArr = await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "FIELD_DOCTOR_EXAM" }], { cookie: S.coordinator, path: "/doctor/field" });
+  check("Coordinator CAN mark arrival on the field doctor desk (owner decision)", coArr.value?.success === true, coArr.value?.error);
+  const coExam = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA2", campId: "cmp_testA", rewriteVitals: false, ...allFindings }], { cookie: S.coordinator, path: "/doctor/field" });
+  check("…but cannot write the doctor's findings", refused(coExam));
+  const adminArr = await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "FIELD_DOCTOR_EXAM" }], { cookie: S.admin, path: "/doctor/field" });
+  check("Admin cannot mark arrival on doctor desks", refused(adminArr));
+  const dups = await dbq("select count(*)::int n from (select 1 from station_checklist group by employee_id, camp_id, station having count(*) > 1) x");
+  check("No duplicate station rows exist", dups[0].n === 0);
+  let blocked = false;
+  try {
+    await dbq("insert into station_checklist (id, employee_id, camp_id, station) select 'chk_dup_test', employee_id, camp_id, station from station_checklist limit 1");
+  } catch { blocked = true; }
+  check("Database itself blocks a duplicate station row", blocked);
+  const [h1, h2] = await Promise.all([
+    call("clinical-actions.submitPhlebotomyHandover", [{ campId: "cmp_testA", phleboName: "P", riderName: "R1", phleboAcknowledged: true, riderAcknowledged: true, verifiedEmployeeIds: ["emp_testA1"] }], { cookie: S.phlebo, path: "/phlebotomy" }),
+    call("clinical-actions.submitPhlebotomyHandover", [{ campId: "cmp_testA", phleboName: "P", riderName: "R2", phleboAcknowledged: true, riderAcknowledged: true, verifiedEmployeeIds: ["emp_testA2"] }], { cookie: S.phlebo, path: "/phlebotomy" }),
+  ]);
+  check("Two desks handing over at the same moment get DIFFERENT batch numbers",
+    h1.value?.success && h2.value?.success && h1.value.batchNumber !== h2.value.batchNumber,
+    `${h1.value?.batchNumber ?? h1.value?.error} / ${h2.value?.batchNumber ?? h2.value?.error}`);
 }
 
 // ---------------------------------------------------------------- SESSION REVOCATION

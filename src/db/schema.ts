@@ -128,19 +128,103 @@ export const camps = pgTable("camps", {
   endDate: date("end_date").notNull(),
   status: text("status").default("ACTIVE").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  // Phase 2: frozen copy of the package + service definitions at camp creation,
+  // so later package edits never change an existing camp.
+  configSnapshot: jsonb("config_snapshot").$type<CampConfigSnapshot>(),
+  snapshotAt: timestamp("snapshot_at"),
 });
+
+export interface CampConfigSnapshot {
+  packageId: string;
+  packageName: string;
+  serviceIds: string[];
+  services: Array<{
+    id: string;
+    code: string;
+    name: string;
+    mainCategory: string;
+    subCategory: string;
+    station: string;
+    schemaDefinition: unknown;
+    isActive: boolean;
+  }>;
+  snapshotAt: string;
+  source: string;
+}
 
 export const uhidSequence = pgTable("uhid_sequence", {
   year: integer("year").primaryKey(),
   currentVal: integer("current_val").default(0).notNull(),
 });
 
-// 5. Employees: Multi-Hazard Profiling, Pre-Reg & Vitals Division
+// 5A. Persons — permanent Vyora-level identity (one per real human being).
+// The same person can work for several clients over time; each camp attendance is a visit
+// (the `employees` table). Client users never see other clients' visits.
+export const persons = pgTable(
+  "persons",
+  {
+    id: text("id").primaryKey(),
+    uhid: text("uhid").unique(), // issued at first check-in; never changes afterwards
+    fullName: text("full_name").notNull(),
+    dob: date("dob"),
+    gender: text("gender"),
+    phone: text("phone"),
+    email: text("email"),
+    maritalStatus: text("marital_status"),
+    bloodGroup: text("blood_group"),
+    nameKey: text("name_key"), // normalised name for match suggestions
+    phoneKey: text("phone_key"), // last 10 digits for match suggestions
+    mergedIntoPersonId: text("merged_into_person_id"), // set when confirmed duplicate of another person
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    phoneKeyIdx: index("persons_phone_key_idx").on(table.phoneKey),
+    nameKeyIdx: index("persons_name_key_idx").on(table.nameKey),
+    dobIdx: index("persons_dob_idx").on(table.dob),
+  })
+);
+
+// 5B. Client employment — a person's employee identity at one client.
+// Owner rule: within a client, one Emp Code always means exactly one person.
+export const clientEmployees = pgTable(
+  "client_employees",
+  {
+    id: text("id").primaryKey(),
+    personId: text("person_id").references(() => persons.id).notNull(),
+    clientId: text("client_id").references(() => clients.id).notNull(),
+    empCode: text("emp_code").notNull(),
+    agencyId: text("agency_id").references(() => agencies.id),
+    department: text("department"),
+    designation: text("designation"),
+    isActive: boolean("is_active").default(true).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    clientEmpCodeUnique: uniqueIndex("client_employees_client_emp_code_unique").on(table.clientId, table.empCode),
+    personIdx: index("client_employees_person_idx").on(table.personId),
+  })
+);
+
+// 5C. Employees = CAMP VISITS (one row per person per camp). Kept under its original
+// name so all existing records, ids and references stay intact.
 export const employees = pgTable(
   "employees",
   {
     id: text("id").primaryKey(),
-    uhid: text("uhid").notNull().unique(),
+    // Copy of the person's UHID for this visit ("PRE-…" until check-in). Not unique:
+    // a returning person's visits share the same UHID.
+    uhid: text("uhid").notNull(),
+    personId: text("person_id").references(() => persons.id),
+    clientEmployeeId: text("client_employee_id").references(() => clientEmployees.id),
+    maritalStatus: text("marital_status"),
+    // Exit desk (Phase 2)
+    exitStatus: text("exit_status"), // null = still inside | EXITED | ESCAPED
+    exitedAt: timestamp("exited_at"),
+    exitedBy: text("exited_by"),
+    exitReason: text("exit_reason"),
+    missedStations: jsonb("missed_stations").$type<string[]>(),
     clientId: text("client_id").references(() => clients.id).notNull(),
     agencyId: text("agency_id").references(() => agencies.id),
     campId: text("camp_id").references(() => camps.id),
@@ -209,7 +293,12 @@ export const employees = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => ({
-    clientEmpIdx: uniqueIndex("client_emp_idx").on(table.clientId, table.empCode),
+    // Phase 2: a visit is unique per camp (the per-client rule lives in client_employees).
+    campEmpUnique: uniqueIndex("employees_camp_emp_code_unique").on(table.campId, table.empCode),
+    personCampUnique: uniqueIndex("employees_person_camp_unique")
+      .on(table.personId, table.campId)
+      .where(sql`${table.personId} IS NOT NULL`),
+    personIdx: index("employees_person_idx").on(table.personId),
     uhidIdx: index("uhid_idx").on(table.uhid),
     campCheckInIdx: index("camp_checkin_idx").on(table.campId, table.checkInStatus),
     labKitIdx: index("lab_kit_idx").on(table.labKitBarcode),
@@ -238,8 +327,30 @@ export const stationChecklist = pgTable(
   (table) => ({
     campStationIdx: index("camp_station_idx").on(table.campId, table.station),
     empStationIdx: index("emp_station_idx").on(table.employeeId, table.station),
+    // Phase 2: one checklist row per visit per station.
+    visitStationUnique: uniqueIndex("station_checklist_visit_station_unique").on(
+      table.employeeId,
+      table.campId,
+      table.station
+    ),
   })
 );
+
+// 6B. Archive of duplicate checklist rows removed by migration 0002 (kept, never deleted).
+export const stationChecklistArchive = pgTable("station_checklist_archive", {
+  id: text("id").primaryKey(),
+  employeeId: text("employee_id").notNull(),
+  campId: text("camp_id").notNull(),
+  station: text("station").notNull(),
+  status: text("status"),
+  arrivalStatus: text("arrival_status"),
+  isLocked: boolean("is_locked"),
+  arrivedAt: timestamp("arrived_at"),
+  completedAt: timestamp("completed_at"),
+  completedBy: text("completed_by"),
+  archivedAt: timestamp("archived_at").defaultNow().notNull(),
+  archiveReason: text("archive_reason").notNull(),
+});
 
 // 7. Diagnostic Records (Media captures, file uploads, reports)
 export const diagnosticRecords = pgTable("diagnostic_records", {
@@ -329,7 +440,9 @@ export const mrdDossiers = pgTable("mrd_dossiers", {
 });
 
 // 11. Phlebotomy Bulk Handovers (Camp -> Rider -> Lab)
-export const phlebotomyHandovers = pgTable("phlebotomy_handovers", {
+export const phlebotomyHandovers = pgTable(
+  "phlebotomy_handovers",
+  {
   id: text("id").primaryKey(),
   campId: text("camp_id").references(() => camps.id).notNull(),
   batchNumber: integer("batch_number").default(1).notNull(),
@@ -342,7 +455,12 @@ export const phlebotomyHandovers = pgTable("phlebotomy_handovers", {
   verifiedEmployeeIds: jsonb("verified_employee_ids").$type<string[]>().default([]).notNull(),
   notes: text("notes"),
   handedOverAt: timestamp("handed_over_at").defaultNow().notNull(),
-});
+  },
+  (table) => ({
+    // Phase 2: two desks can never create the same batch number for a camp.
+    campBatchUnique: uniqueIndex("phlebotomy_handovers_camp_batch_unique").on(table.campId, table.batchNumber),
+  })
+);
 
 // 12. Camp Coordinator Correction & Unlock Requests
 export const correctionRequests = pgTable("correction_requests", {

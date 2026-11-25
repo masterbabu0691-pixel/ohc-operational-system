@@ -4,6 +4,10 @@ import {
   canAccessClient,
   canAccessPath,
   canApproveUnlock,
+  EXIT_DESK_ROLES,
+  PERSON_HISTORY_ROLES,
+  PERSON_LINK_ROLES,
+  stationArrivalRoles,
   canManageUser,
   landingPathForRole,
   ROUTE_PERMISSIONS,
@@ -102,6 +106,39 @@ describe("editing saved data (owner decision 24-11-2026)", () => {
     for (const role of ["NURSE", "RECEPTIONIST", "PHLEBOTOMIST", "LAB_TECHNICIAN", "AUDITOR", "CLIENT_HR"]) {
       expect(canApproveUnlock(role, "NURSING_STATION")).toBe(false);
     }
+  });
+});
+
+describe("doctor-desk arrival (owner decision 24-11-2026)", () => {
+  it("Coordinator and Super Admin may mark arrival on doctor desks, but not write findings", () => {
+    for (const st of ["FIELD_DOCTOR_EXAM", "OFFICE_DOCTOR_REVIEW"] as const) {
+      expect(stationArrivalRoles(st)).toContain("CAMP_COORDINATOR");
+      expect(stationArrivalRoles(st)).toContain("SUPER_ADMIN");
+      expect(stationWriteRoles(st)).not.toContain("CAMP_COORDINATOR");
+      expect(stationWriteRoles(st)).not.toContain("SUPER_ADMIN");
+    }
+  });
+  it("Admin and desk staff cannot mark arrival on doctor desks", () => {
+    expect(stationArrivalRoles("FIELD_DOCTOR_EXAM")).not.toContain("ADMIN");
+    expect(stationArrivalRoles("FIELD_DOCTOR_EXAM")).not.toContain("NURSE");
+  });
+  it("non-doctor desks keep their normal operators", () => {
+    expect(stationArrivalRoles("NURSING_STATION")).toEqual(stationWriteRoles("NURSING_STATION"));
+  });
+});
+
+describe("Phase 2 roles", () => {
+  it("client users can never see cross-client history or confirm person links", () => {
+    for (const role of ["CLIENT_HR", "CLIENT_COORDINATOR"] as const) {
+      expect(PERSON_HISTORY_ROLES).not.toContain(role);
+      expect(PERSON_LINK_ROLES).not.toContain(role);
+    }
+  });
+  it("Exit desk is open to reception and coordinators", () => {
+    expect(canAccessPath("RECEPTIONIST", "/exit")).toBe(true);
+    expect(canAccessPath("CAMP_COORDINATOR", "/exit")).toBe(true);
+    expect(canAccessPath("NURSE", "/exit")).toBe(false);
+    expect(EXIT_DESK_ROLES).not.toContain("CLIENT_HR");
   });
 });
 

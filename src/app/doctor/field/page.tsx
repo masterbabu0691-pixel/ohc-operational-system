@@ -11,6 +11,7 @@ import {
 } from "@/actions/clinical-actions";
 import { Search, Building2, Edit3, CheckCircle2, Clock, Lock, AlertTriangle } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
+import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
 const FINDING_FIELDS = [
@@ -96,6 +97,9 @@ export default function FieldDoctorPortal() {
     if (res.success) {
       setSelectedEmp({ ...selectedEmp, arrivalStatus: res.arrivalStatus });
       loadList();
+    } else {
+      // Show why it was refused (previously failures were silently ignored).
+      alert(res.error || "Could not update arrival status.");
     }
   };
 
@@ -281,6 +285,9 @@ export default function FieldDoctorPortal() {
                     </button>
                   )}
                 </div>
+
+                {/* Phase 2: this person's earlier visits (any client), Vyora doctors only */}
+                <PreviousVisitsPanel employeeId={selectedEmp.id} />
 
                 {!isArrived && selectedEmp.arrivalStatus !== "COMPLETED" && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-900 flex items-center space-x-2">

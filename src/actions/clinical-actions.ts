@@ -1,13 +1,13 @@
 // src/actions/clinical-actions.ts
 "use server";
 
-import { db } from "@/db";
+import { db, withTransaction } from "@/db";
 import {
   employees,
   camps,
   clients,
   agencies,
-  clientPackages,
+  persons,
   services,
   stationChecklist,
   fieldDoctorExams,
@@ -24,6 +24,7 @@ import {
   assertEmployeeInCamp,
   assertEmployeesInCamp,
   clinicianDisplayName,
+  requireStationArrival,
   requireStationRead,
   requireStationWrite,
   requireUser,
@@ -31,6 +32,7 @@ import {
 } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
+import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import {
   SIGNED_REPORT_LOCKED_MESSAGE,
   isSignedReportReopenedSince,
@@ -104,6 +106,7 @@ export async function receptionCheckIn(params: {
       await db
         .select({
           uhid: employees.uhid,
+          personId: employees.personId,
           checkInStatus: employees.checkInStatus,
           heightCm: employees.heightCm,
           weightKg: employees.weightKg,
@@ -122,11 +125,20 @@ export async function receptionCheckIn(params: {
       );
     }
 
-    // A permanent UHID is issued once. Pre-registration placeholders ("PRE-…") are replaced;
-    // an already-issued UHID is never regenerated on a repeat check-in.
+    // The UHID belongs to the PERSON and is issued once, at their first-ever check-in.
+    // A returning employee keeps the same UHID; an issued UHID is never regenerated.
+    const person = current.personId
+      ? (await db.select({ id: persons.id, uhid: persons.uhid }).from(persons).where(eq(persons.id, current.personId)).limit(1))[0]
+      : null;
     let uhid = current.uhid;
-    if (!uhid || uhid.startsWith("PRE-")) {
+    let issueToPerson = false;
+    if (person?.uhid) {
+      uhid = person.uhid;
+    } else if (!uhid || uhid.startsWith("PRE-")) {
       uhid = await generateNextUhid();
+      issueToPerson = Boolean(person);
+    } else if (person) {
+      issueToPerson = true; // legacy visit already had a UHID: record it on the person
     }
 
     let customServiceIds: string[] | null = null;
@@ -138,48 +150,13 @@ export async function receptionCheckIn(params: {
       customServiceIds = valid.map((v) => v.id);
     }
 
-    await db
-      .update(employees)
-      .set({
-        uhid,
-        checkInStatus: "CHECKED_IN",
-        checkedInAt: new Date(),
-        heightCm,
-        weightKg,
-        bmi: calculatedBmi,
-        assignedServiceIds: customServiceIds,
-        ...(params.specialContainerRequired !== undefined
-          ? {
-              specialContainerRequired: params.specialContainerRequired,
-              specialContainerName: params.specialContainerRequired ? specialName : null,
-            }
-          : {}),
-      })
-      .where(eq(employees.id, params.employeeId));
-
-    let activeServiceIds: string[] = [];
-    if (customServiceIds && customServiceIds.length > 0) {
-      activeServiceIds = customServiceIds;
-    } else {
-      const campRecord = await db.query.camps.findFirst({ where: eq(camps.id, params.campId) });
-      if (campRecord) {
-        const pkg = await db.query.clientPackages.findFirst({
-          where: eq(clientPackages.id, campRecord.packageId),
-        });
-        activeServiceIds = pkg?.activeServiceIds || [];
-      }
-    }
-
+    // Routing comes from THIS camp's frozen package (Phase 2), plus any person-specific extras.
+    const campConfig = await getCampServiceConfig(params.campId);
+    const activeServiceIds = customServiceIds && customServiceIds.length > 0 ? customServiceIds : campConfig.serviceIds;
     const stationsSet = new Set<StationType>();
-    if (activeServiceIds.length > 0) {
-      const matchedServices = await db
-        .select({ station: services.station })
-        .from(services)
-        .where(inArray(services.id, activeServiceIds));
-      matchedServices.forEach((s) => stationsSet.add(s.station));
-    }
+    for (const s of await resolveServices(params.campId, activeServiceIds)) stationsSet.add(s.station as StationType);
 
-    // Legacy fallback keyword mapping only if service IDs didn't match DB rows
+    // Legacy fallback keyword mapping only if service IDs didn't match any definition
     if (stationsSet.size === 0 && activeServiceIds.length > 0) {
       if (activeServiceIds.some((c) => c.includes("vital"))) stationsSet.add("NURSING_STATION");
       if (activeServiceIds.some((c) => c.includes("cbc") || c.includes("sugar") || c.includes("blood") || c.includes("phleb"))) {
@@ -195,30 +172,47 @@ export async function receptionCheckIn(params: {
       }
     }
 
-    // Avoid duplicate checklist rows (no unique constraint yet — added in Phase 2).
-    const existingStations = new Set(
-      (
-        await db
-          .select({ station: stationChecklist.station })
-          .from(stationChecklist)
-          .where(and(eq(stationChecklist.employeeId, params.employeeId), eq(stationChecklist.campId, params.campId)))
-      ).map((r) => r.station)
-    );
+    // Person UHID, visit update and checklist rows commit together, or not at all.
+    await withTransaction(async (tx) => {
+      if (issueToPerson && person) {
+        await tx.update(persons).set({ uhid, updatedAt: new Date() }).where(eq(persons.id, person.id));
+      }
+      await tx
+        .update(employees)
+        .set({
+          uhid,
+          checkInStatus: "CHECKED_IN",
+          checkedInAt: new Date(),
+          heightCm,
+          weightKg,
+          bmi: calculatedBmi,
+          assignedServiceIds: customServiceIds,
+          ...(params.specialContainerRequired !== undefined
+            ? {
+                specialContainerRequired: params.specialContainerRequired,
+                specialContainerName: params.specialContainerRequired ? specialName : null,
+              }
+            : {}),
+        })
+        .where(eq(employees.id, params.employeeId));
 
-    const checklistEntries = Array.from(stationsSet)
-      .filter((station) => !existingStations.has(station))
-      .map((station) => ({
-        id: `chk_${nanoid(10)}`,
-        employeeId: params.employeeId,
-        campId: params.campId,
-        station,
-        arrivalStatus: "PENDING" as const,
-        isLocked: false,
-      }));
-
-    if (checklistEntries.length > 0) {
-      await db.insert(stationChecklist).values(checklistEntries);
-    }
+      if (stationsSet.size > 0) {
+        // Unique (visit, station) index: existing rows are left untouched.
+        await tx
+          .insert(stationChecklist)
+          .values(
+            Array.from(stationsSet).map((station) => ({
+              id: `chk_${nanoid(10)}`,
+              employeeId: params.employeeId,
+              campId: params.campId,
+              station,
+              arrivalStatus: "PENDING" as const,
+              isLocked: false,
+            }))
+          )
+          .onConflictDoNothing();
+      }
+    });
 
     await writeAudit(actor, {
       action: current.checkInStatus === "CHECKED_IN" ? "RECEPTION_CHECKIN_UPDATED" : "RECEPTION_CHECKIN",
@@ -330,7 +324,8 @@ export async function toggleEmployeeArrivalAtStation(params: {
 }) {
   try {
     const station = assertStation(params.station);
-    const { user } = await requireStationWrite(station, params.campId);
+    // Queue management: on doctor desks the Coordinator / Super Admin may also mark arrival.
+    const { user } = await requireStationArrival(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
 
     const existing = await db
@@ -786,43 +781,54 @@ export async function submitPhlebotomyHandover(params: {
 
     await assertEmployeesInCamp(user, ids, params.campId);
 
-    // TODO(Phase 5): batch numbers via DB sequence/unique constraint; per-sample custody events.
-    const prevBatches = await db
-      .select({ batchNumber: phlebotomyHandovers.batchNumber })
-      .from(phlebotomyHandovers)
-      .where(eq(phlebotomyHandovers.campId, params.campId))
-      .orderBy(desc(phlebotomyHandovers.batchNumber))
-      .limit(1);
-
-    const nextBatchNumber = (prevBatches[0]?.batchNumber || 0) + 1;
+    // Phase 2: batch numbers are unique per camp (DB index). If another desk takes the same
+    // number at the same moment, retry with the next one. Batch + sample updates are atomic.
+    // TODO(Phase 7): per-sample custody events.
     const handoverId = `hnd_${nanoid(10)}`;
     const now = new Date();
-
-    await db.insert(phlebotomyHandovers).values({
-      id: handoverId,
-      campId: params.campId,
-      batchNumber: nextBatchNumber,
-      phleboName,
-      riderName,
-      phleboAcknowledged: params.phleboAcknowledged,
-      riderAcknowledged: params.riderAcknowledged,
-      handoverType,
-      totalVerifiedCount: ids.length,
-      verifiedEmployeeIds: ids,
-      notes: cleanText(params.notes),
-      handedOverAt: now,
-    });
-
-    await db
-      .update(employees)
-      .set({
-        handoverVerified: true,
-        handoverBatchNumber: nextBatchNumber,
-        handoverVerifiedAt: now,
-        handoverRiderName: riderName,
-        handoverPhleboName: phleboName,
-      })
-      .where(and(eq(employees.campId, params.campId), inArray(employees.id, ids)));
+    let nextBatchNumber = 0;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        nextBatchNumber = await withTransaction(async (tx) => {
+          const prev = await tx
+            .select({ batchNumber: phlebotomyHandovers.batchNumber })
+            .from(phlebotomyHandovers)
+            .where(eq(phlebotomyHandovers.campId, params.campId))
+            .orderBy(desc(phlebotomyHandovers.batchNumber))
+            .limit(1);
+          const batch = (prev[0]?.batchNumber || 0) + 1;
+          await tx.insert(phlebotomyHandovers).values({
+            id: handoverId,
+            campId: params.campId,
+            batchNumber: batch,
+            phleboName,
+            riderName,
+            phleboAcknowledged: params.phleboAcknowledged,
+            riderAcknowledged: params.riderAcknowledged,
+            handoverType,
+            totalVerifiedCount: ids.length,
+            verifiedEmployeeIds: ids,
+            notes: cleanText(params.notes),
+            handedOverAt: now,
+          });
+          await tx
+            .update(employees)
+            .set({
+              handoverVerified: true,
+              handoverBatchNumber: batch,
+              handoverVerifiedAt: now,
+              handoverRiderName: riderName,
+              handoverPhleboName: phleboName,
+            })
+            .where(and(eq(employees.campId, params.campId), inArray(employees.id, ids)));
+          return batch;
+        });
+        break;
+      } catch (err) {
+        if (isUniqueViolation(err) && attempt < 5) continue;
+        throw err;
+      }
+    }
 
     await writeAudit(user, {
       action: `PHLEBOTOMY_HANDOVER_${handoverType}`,
