@@ -134,13 +134,22 @@ export default function ReceptionPage() {
     if (!selectedEmp) return;
     setIsSubmitting(true);
 
-    const res = await receptionCheckIn({
+    const payload = {
       employeeId: selectedEmp.id,
       campId: selectedCampId,
       heightCm,
       weightKg,
       customServiceIds: assignedServiceIds,
-    });
+    };
+    let res = await receptionCheckIn(payload);
+    // Multi-site camps: already checked in at another site of the same company → confirm on purpose.
+    if (!res.success && "needsConfirmation" in res && res.needsConfirmation) {
+      if (window.confirm(res.error)) res = await receptionCheckIn({ ...payload, confirmOtherSite: true });
+      else {
+        setIsSubmitting(false);
+        return;
+      }
+    }
 
     setIsSubmitting(false);
 
@@ -184,7 +193,7 @@ export default function ReceptionPage() {
     if (!walkInName.trim() || !selectedCampId) return;
     setIsSubmitting(true);
 
-    const res = await registerWalkInEmployeeAndCheckIn({
+    const walkInPayload = {
       campId: selectedCampId,
       fullName: walkInName,
       empCode: walkInEmpCode,
@@ -199,7 +208,15 @@ export default function ReceptionPage() {
       assignedServiceIds: walkInServices,
       specialContainerRequired: walkInSpecialTube,
       specialContainerName: walkInSpecialTubeName,
-    });
+    };
+    let res = await registerWalkInEmployeeAndCheckIn(walkInPayload);
+    if (!res.success && "needsConfirmation" in res && res.needsConfirmation) {
+      if (window.confirm(res.error)) res = await registerWalkInEmployeeAndCheckIn({ ...walkInPayload, confirmOtherSite: true });
+      else {
+        setIsSubmitting(false);
+        return;
+      }
+    }
 
     setIsSubmitting(false);
 
@@ -306,7 +323,12 @@ export default function ReceptionPage() {
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              Pre-Registered ({employees.filter((e) => e.checkInStatus !== "CHECKED_IN").length})
+              Pre-Registered ({employees.filter((e) => e.checkInStatus === "PRE_REGISTERED").length})
+              {employees.some((e) => e.checkInStatus === "ATTENDED_OTHER_SITE") && (
+                <span className="ml-1 font-normal text-slate-500">
+                  +{employees.filter((e) => e.checkInStatus === "ATTENDED_OTHER_SITE").length} at other site
+                </span>
+              )}
             </button>
             <button
               onClick={() => setActiveTab("checked_in")}
@@ -325,10 +347,13 @@ export default function ReceptionPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredEmployees.map((emp) => {
             const isChecked = emp.checkInStatus === "CHECKED_IN";
+            const atOtherSite = emp.checkInStatus === "ATTENDED_OTHER_SITE";
             return (
               <div
                 key={emp.id}
-                className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col justify-between hover:border-slate-300 transition space-y-4"
+                className={`border rounded-2xl p-5 shadow-xs flex flex-col justify-between transition space-y-4 ${
+                  atOtherSite ? "bg-slate-50 border-slate-200 opacity-70" : "bg-white border-slate-200 hover:border-slate-300"
+                }`}
               >
                 <div className="flex items-start space-x-3.5">
                   <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
@@ -360,6 +385,11 @@ export default function ReceptionPage() {
                         BMI: {emp.bmi || "Not recorded"} ({emp.heightCm}cm / {emp.weightKg}kg)
                       </div>
                     </div>
+                  ) : atOtherSite ? (
+                    <div className="flex items-center space-x-1 text-slate-600 text-[11px] font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Attended at {emp.attendedAtCampName || "another site"}</span>
+                    </div>
                   ) : (
                     <div className="flex items-center space-x-1 text-amber-600 text-[11px]">
                       <Clock className="w-3.5 h-3.5" />
@@ -372,7 +402,7 @@ export default function ReceptionPage() {
                       onClick={() => handleOpenCheckIn(emp)}
                       className="px-4 py-2 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-xs transition"
                     >
-                      Check In & Measure
+                      {atOtherSite ? "Check in here too" : "Check In & Measure"}
                     </button>
                   ) : (
                     <button

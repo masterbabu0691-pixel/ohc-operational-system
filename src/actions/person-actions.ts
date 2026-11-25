@@ -21,6 +21,7 @@ import { writeAudit } from "@/lib/audit";
 import { PERSON_HISTORY_ROLES, PERSON_LINK_ROLES, UNLOCK_APPROVER_ROLES, hasRole } from "@/lib/policy";
 import { MATCH_SUGGEST_THRESHOLD, maskPhone, normalizeName, phoneKey, scoreMatch } from "@/lib/persons";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
+import { ARCHIVED_CAMP_STATUS } from "@/lib/camp-config";
 
 async function loadVisit(employeeId: string) {
   return (
@@ -243,7 +244,15 @@ export async function getPersonHistory(employeeId: string) {
       .from(employees)
       .innerJoin(camps, eq(employees.campId, camps.id))
       .innerJoin(clients, eq(employees.clientId, clients.id))
-      .where(and(eq(employees.personId, visit.personId), ne(employees.id, employeeId)))
+      // Only visits that actually happened (checked in), never archived demo camps.
+      .where(
+        and(
+          eq(employees.personId, visit.personId),
+          ne(employees.id, employeeId),
+          eq(employees.checkInStatus, "CHECKED_IN"),
+          ne(camps.status, ARCHIVED_CAMP_STATUS)
+        )
+      )
       .orderBy(desc(camps.startDate))
       .limit(20);
     if (others.length === 0) return [];

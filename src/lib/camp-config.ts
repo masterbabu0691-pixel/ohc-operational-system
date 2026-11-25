@@ -7,6 +7,9 @@ import { camps, clientPackages, services, type CampConfigSnapshot } from "@/db/s
 
 export type SnapshotService = CampConfigSnapshot["services"][number];
 
+/** Camps archived as demo/test data are hidden from every desk and report (never deleted). */
+export const ARCHIVED_CAMP_STATUS = "ARCHIVED_DEMO";
+
 export async function buildCampSnapshot(packageId: string, source: string): Promise<CampConfigSnapshot> {
   const pkg = (await db.select().from(clientPackages).where(eq(clientPackages.id, packageId)).limit(1))[0];
   if (!pkg) throw new Error("Package not found.");

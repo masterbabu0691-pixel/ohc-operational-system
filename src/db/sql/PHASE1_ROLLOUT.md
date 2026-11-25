@@ -90,6 +90,12 @@ Run each file in the Neon SQL Editor, **in this order**:
 1. `0002_phase2_persons_visits.sql`
 2. `0003_phase2_uhid_vyohc.sql`. Run it as ONE statement, because it contains a function.
 3. `0004_phase2_routing_data_fixes.sql`
+4. `0005_live_cleanup_silox_demo.sql`. Owner-approved clean-up:
+   - deactivates the demo clients "DEMO SILOX" and "ADN";
+   - archives the demo camps "KALAKI" and "DEMO CAMP SILOX";
+   - matches every record by id AND name, deletes nothing, and can be undone.
+
+   After this, re-upload the Silox employee list to the real camp "Silox India Kalali PMC 2026". This was verified on the anonymised copy: all 523 linked to their existing person records.
 
 Then verify. All of the following must return `0`:
 ```sql
@@ -101,5 +107,5 @@ SELECT count(*) FROM client_packages WHERE active_service_ids ? 'srv_doc_exam';
 
 ## Rollback (Phase 2)
 
-Roll back the code first, then run `0004_…rollback.sql`, then `0002_…rollback.sql`. Re-run `0000_baseline_generate_next_uhid.sql` to restore the old UHID prefix.
+Roll back the code first, then run `0005_…rollback.sql`, `0004_…rollback.sql`, then `0002_…rollback.sql`. Re-run `0000_baseline_generate_next_uhid.sql` to restore the old UHID prefix.
 Read the notes inside `0002_…rollback.sql`: once returning employees exist, the old per-client rule cannot be restored, by design, so that no visits are lost.

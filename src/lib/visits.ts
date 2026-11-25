@@ -3,11 +3,12 @@
 // Owner rule (25-11-2026): within a client, one Emp Code always means exactly one person.
 // A returning employee is linked to the same person (same UHID); a different person
 // reusing an existing Emp Code is rejected.
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import type { Tx } from "@/db";
-import { clientEmployees, employees, persons } from "@/db/schema";
+import { db, type Tx } from "@/db";
+import { camps, clientEmployees, employees, persons } from "@/db/schema";
 import { namesCompatible, normalizeName, phoneKey } from "@/lib/persons";
+import { ARCHIVED_CAMP_STATUS } from "@/lib/camp-config";
 import { ValidationError } from "@/lib/action-errors";
 
 export interface IdentityInput {
@@ -111,4 +112,73 @@ export async function resolveIdentity(tx: Tx, input: IdentityInput): Promise<Res
     designation: input.designation ?? null,
   });
   return { personId: person.id, clientEmployeeId: employmentId, personUhid: null, returning: false };
+}
+
+// ---------------------------------------------------------------------------
+// Multi-site camps (owner decision 25-11-2026)
+// A company can run several camps (sites) on overlapping dates with the same employee list.
+// When a person checks in at one site, their pre-registrations at the other sites become
+// "Attended at other site" — not pending, not absent.
+// ---------------------------------------------------------------------------
+
+export const ATTENDED_OTHER_SITE = "ATTENDED_OTHER_SITE";
+
+/** Other camps of the same client whose dates overlap this camp's dates. */
+export async function overlappingSiteCampIds(campId: string): Promise<string[]> {
+  const me = (
+    await db
+      .select({ clientId: camps.clientId, startDate: camps.startDate, endDate: camps.endDate })
+      .from(camps)
+      .where(eq(camps.id, campId))
+      .limit(1)
+  )[0];
+  if (!me) return [];
+  const rows = await db
+    .select({ id: camps.id })
+    .from(camps)
+    .where(
+      and(
+        eq(camps.clientId, me.clientId),
+        ne(camps.id, campId),
+        ne(camps.status, ARCHIVED_CAMP_STATUS), // archived demo camps never count as another site
+        lte(camps.startDate, me.endDate),
+        gte(camps.endDate, me.startDate)
+      )
+    );
+  return rows.map((r) => r.id);
+}
+
+/** The other site where this person is already checked in, if any. */
+export async function checkedInAtOtherSite(personId: string, siteCampIds: string[]) {
+  if (siteCampIds.length === 0) return null;
+  const row = (
+    await db
+      .select({ campId: employees.campId, campName: camps.name })
+      .from(employees)
+      .innerJoin(camps, eq(employees.campId, camps.id))
+      .where(
+        and(
+          eq(employees.personId, personId),
+          inArray(employees.campId, siteCampIds),
+          eq(employees.checkInStatus, "CHECKED_IN")
+        )
+      )
+      .limit(1)
+  )[0];
+  return row ?? null;
+}
+
+/** Marks the person's PRE_REGISTERED visits at the other sites as attended elsewhere. */
+export async function markAttendedOtherSite(tx: Tx, personId: string, siteCampIds: string[]) {
+  if (siteCampIds.length === 0) return;
+  await tx
+    .update(employees)
+    .set({ checkInStatus: ATTENDED_OTHER_SITE })
+    .where(
+      and(
+        eq(employees.personId, personId),
+        inArray(employees.campId, siteCampIds),
+        eq(employees.checkInStatus, "PRE_REGISTERED")
+      )
+    );
 }

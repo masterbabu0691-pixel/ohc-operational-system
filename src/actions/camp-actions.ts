@@ -5,14 +5,14 @@ import { db, withTransaction } from "@/db";
 import { camps, clients, clientPackages, agencies, employees, services, clientEmployees, persons } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
-import { eq, desc, and, inArray } from "drizzle-orm";
+import { eq, desc, and, inArray, ne } from "drizzle-orm";
 import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES, RECEPTION_ROLES, SIGNED_REOPEN_ROLES } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
-import { buildCampSnapshot, getCampServiceConfig } from "@/lib/camp-config";
+import { ARCHIVED_CAMP_STATUS, buildCampSnapshot, getCampServiceConfig } from "@/lib/camp-config";
 import { namesCompatible } from "@/lib/persons";
-import { newPersonRow } from "@/lib/visits";
+import { ATTENDED_OTHER_SITE, newPersonRow, overlappingSiteCampIds } from "@/lib/visits";
 
 const MAX_IMPORT_ROWS = 5000;
 const ALLOWED_GENDERS = new Set(["MALE", "FEMALE", "OTHER"]);
@@ -129,10 +129,16 @@ export async function refreshCampSnapshot(params: { campId: string; reason: stri
   }
 }
 
-export async function getCampsList() {
+export async function getCampsList(opts?: { includeArchived?: boolean }) {
   try {
     const user = await requireUser();
     const scope = clientScopeOf(user);
+    // Archived demo camps and deactivated clients are hidden, except for admins who ask for them.
+    const showAll = Boolean(opts?.includeArchived) && (user.role === "SUPER_ADMIN" || user.role === "ADMIN");
+    const filters = [
+      ...(scope ? [eq(camps.clientId, scope)] : []),
+      ...(showAll ? [] : [ne(camps.status, ARCHIVED_CAMP_STATUS), eq(clients.isActive, true)]),
+    ];
     const q = db
       .select({
         id: camps.id,
@@ -148,7 +154,7 @@ export async function getCampsList() {
       })
       .from(camps)
       .innerJoin(clients, eq(camps.clientId, clients.id));
-    return await (scope ? q.where(eq(camps.clientId, scope)) : q).orderBy(desc(camps.createdAt));
+    return await (filters.length ? q.where(and(...filters)) : q).orderBy(desc(camps.createdAt));
   } catch {
     return [];
   }
@@ -383,6 +389,26 @@ export async function bulkUploadEmployees(
         await tx.insert(employees).values(newVisits.slice(i, i + INSERT_CHUNK));
       }
     });
+
+    // Multi-site camps: people already checked in at another site of this company today
+    // are marked "Attended at other site" here instead of pending.
+    const otherSites = await overlappingSiteCampIds(campId);
+    if (otherSites.length) {
+      const attendedElsewhere = db
+        .select({ personId: employees.personId })
+        .from(employees)
+        .where(and(inArray(employees.campId, otherSites), eq(employees.checkInStatus, "CHECKED_IN")));
+      await db
+        .update(employees)
+        .set({ checkInStatus: ATTENDED_OTHER_SITE })
+        .where(
+          and(
+            eq(employees.campId, campId),
+            eq(employees.checkInStatus, "PRE_REGISTERED"),
+            inArray(employees.personId, attendedElsewhere)
+          )
+        );
+    }
 
     const rejected = rows.length - newVisits.length - skippedExisting;
     await writeAudit(actor, {

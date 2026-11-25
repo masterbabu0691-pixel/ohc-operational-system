@@ -2,11 +2,11 @@
 "use server";
 
 import { db, withTransaction } from "@/db";
-import { employees, camps, agencies, services, stationChecklist, persons } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { employees, camps, agencies, services, stationChecklist, persons, clientEmployees } from "@/db/schema";
+import { eq, and, sql } from "drizzle-orm";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
-import { resolveIdentity } from "@/lib/visits";
+import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds, resolveIdentity } from "@/lib/visits";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
 import { assertCampAccess, requireUser } from "@/lib/authz";
@@ -52,6 +52,8 @@ export async function getCampReceptionList(campId: string) {
         specialContainerName: employees.specialContainerName,
         checkInStatus: employees.checkInStatus,
         checkedInAt: employees.checkedInAt,
+        // Multi-site camps: the other site where this person was checked in (for "Attended at …").
+        attendedAtCampName: sql<string | null>`(select c.name from employees e2 join camps c on c.id = e2.camp_id where e2.person_id = ${employees.personId} and e2.check_in_status = 'CHECKED_IN' and e2.camp_id <> ${employees.campId} order by e2.checked_in_at desc limit 1)`,
         agencyId: employees.agencyId,
         agencyName: agencies.name,
       })
@@ -118,6 +120,8 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
   assignedServiceIds: string[];
   specialContainerRequired?: boolean;
   specialContainerName?: string;
+  /** Set after reception confirms the warning "already checked in at another site". */
+  confirmOtherSite?: boolean;
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
@@ -151,6 +155,27 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
     const finalEmpCode = cleanText(input.empCode)?.toUpperCase() || `WALKIN-${nanoid(5).toUpperCase()}`;
     // Desks that actually perform each service (owner decision 25-11-2026).
     const stations = stationsForServiceStations((await resolveServices(input.campId, serviceIds)).map((s) => s.station));
+
+    // Multi-site camps: warn if this (returning) employee already checked in at another site.
+    const otherSiteCampIds = await overlappingSiteCampIds(input.campId);
+    if (cleanText(input.empCode) && otherSiteCampIds.length && !input.confirmOtherSite) {
+      const known = (
+        await db
+          .select({ personId: clientEmployees.personId })
+          .from(clientEmployees)
+          .where(and(eq(clientEmployees.clientId, clientId), eq(clientEmployees.empCode, finalEmpCode)))
+          .limit(1)
+      )[0];
+      const elsewhere = known ? await checkedInAtOtherSite(known.personId, otherSiteCampIds) : null;
+      if (elsewhere) {
+        return {
+          success: false,
+          needsConfirmation: true,
+          error: `This employee is already checked in at "${elsewhere.campName}" (another site of the same company). Register here as well?`,
+        };
+      }
+    }
+
     // Pre-issue a UHID outside the transaction (sequence gaps are harmless); used only if the
     // person does not already have one.
     const freshUhid = await generateNextUhid();
@@ -216,6 +241,8 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
           }))
         );
       }
+      // Pre-registrations at the company's other overlapping sites → "Attended at other site".
+      await markAttendedOtherSite(tx, identity.personId, otherSiteCampIds);
       return { uhid, returning: identity.returning };
     });
 

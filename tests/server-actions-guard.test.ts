@@ -38,6 +38,9 @@ describe("server action authorization guard", () => {
     it(`${file} is a server action module`, () => {
       expect(source).toMatch(/^\s*(\/\/.*\n)*\s*"use server";/m);
     });
+    it(`${file} exports only async functions (Next.js "use server" rule)`, () => {
+      expect(source).not.toMatch(/^export\s+(const|let|var|class|default)\b/m);
+    });
     for (const fn of exportedFunctions(source)) {
       const key = `${file}:${fn.name}`;
       if (ALLOWLIST.has(key)) continue;

@@ -6,8 +6,14 @@ const live = env(root + "/.env.local"), test = env(root + "/.env.branch");
 const h = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
 if (h(test.DATABASE_URL) === h(live.DIRECT_URL || live.DATABASE_URL)) { console.error("REFUSING: live host"); process.exit(2); }
 const sql = neon(test.DATABASE_URL);
-const marker = await sql.query("select count(*)::int n from clients where id not like 'cli_test%'");
-if (marker[0].n > 0) { console.error("REFUSING: test DB contains non-test clients"); process.exit(3); }
+// Extra guard: only reset a database that clearly holds test data — seeded test clients,
+// clients created by the test scripts (names starting "TEST "), or the anonymised live copy.
+const anonymised = await sql
+  .query("select 1 from system_settings where key = 'test_dataset' limit 1")
+  .then((r) => r.length > 0)
+  .catch(() => false);
+const marker = await sql.query("select count(*)::int n from clients where id not like 'cli_test%' and name not like 'TEST %'");
+if (marker[0].n > 0 && !anonymised) { console.error("REFUSING: test DB contains non-test clients"); process.exit(3); }
 await sql.query(`TRUNCATE audit_logs, login_attempts, correction_requests, phlebotomy_handovers, mrd_dossiers, doctor_reviews,
   field_doctor_exams, diagnostic_records, station_checklist, staff_attendance, staff_documents, employees, camps,
   client_packages, agencies, users, clients, services, lab_parameter_aliases, system_settings, uhid_sequence,

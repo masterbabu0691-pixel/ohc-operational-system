@@ -34,6 +34,7 @@ import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
+import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds } from "@/lib/visits";
 import {
   SIGNED_REPORT_LOCKED_MESSAGE,
   isSignedReportReopenedSince,
@@ -88,6 +89,8 @@ export async function receptionCheckIn(params: {
   customServiceIds?: string[];
   specialContainerRequired?: boolean;
   specialContainerName?: string;
+  /** Set after reception confirms the warning "already checked in at another site". */
+  confirmOtherSite?: boolean;
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
@@ -124,6 +127,19 @@ export async function receptionCheckIn(params: {
       throw new ValidationError(
         "This employee is already checked in. Changes to saved check-in details need the Camp Coordinator or Super Admin."
       );
+    }
+
+    // Multi-site camps (owner decision 25-11-2026): other camps of the same company whose dates overlap.
+    const otherSiteCampIds = await overlappingSiteCampIds(params.campId);
+    if (current.personId && current.checkInStatus !== "CHECKED_IN" && otherSiteCampIds.length && !params.confirmOtherSite) {
+      const elsewhere = await checkedInAtOtherSite(current.personId, otherSiteCampIds);
+      if (elsewhere) {
+        return {
+          success: false,
+          needsConfirmation: true,
+          error: `This employee is already checked in at "${elsewhere.campName}" (another site of the same company). Check in here as well?`,
+        };
+      }
     }
 
     // The UHID belongs to the PERSON and is issued once, at their first-ever check-in.
@@ -232,6 +248,9 @@ export async function receptionCheckIn(params: {
             eq(stationChecklist.station, "VITALS_ANTHROPOMETRY")
           )
         );
+
+      // Pre-registrations at the company's other overlapping sites → "Attended at other site".
+      if (current.personId) await markAttendedOtherSite(tx, current.personId, otherSiteCampIds);
     });
 
     await writeAudit(actor, {
