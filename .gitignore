@@ -46,3 +46,6 @@ samples/
 
 # Local file storage for uploaded clinical documents (never commit)
 storage-data/
+
+# copied from node_modules at build time (scripts/copy-pdf-worker.mjs)
+/public/vendor/

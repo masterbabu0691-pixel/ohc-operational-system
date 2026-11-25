@@ -2,7 +2,7 @@
 // src/app/lab/page.tsx
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
   getLabQueue,
@@ -11,7 +11,8 @@ import {
   saveLabPathologyResult,
 } from "@/actions/diagnostic-actions";
 import { requestCorrectionUnlock } from "@/actions/clinical-actions";
-import { createWorker } from "tesseract.js";
+import { checkPdfIdentityMatch, parseLabTextWithAliases, readLabReportText } from "@/lib/lab-reader";
+import { fileUrl, uploadClinicalFile } from "@/lib/upload-client";
 import {
   Microscope,
   Upload,
@@ -34,55 +35,6 @@ function toCamelKey(label: string) {
     .replace(/[^a-zA-Z0-9]/g, "");
 }
 
-function parseLabTextWithAliases(
-  raw: string,
-  aliasList: { canonicalKey: string; aliases: string[] }[]
-) {
-  const result: Record<string, string> = {};
-  const lines = raw
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  for (const item of aliasList) {
-    if (result[item.canonicalKey]) continue;
-    const sortedAliases = [...(item.aliases || [])].sort((a, b) => b.length - a.length);
-
-    for (const alias of sortedAliases) {
-      const upperAlias = alias.toUpperCase();
-      let matched = false;
-
-      for (let i = 0; i < lines.length; i++) {
-        const lineUpper = lines[i].toUpperCase();
-        const idx = lineUpper.indexOf(upperAlias);
-        if (idx === -1) continue;
-
-        const afterAlias = lines[i].slice(idx + alias.length).replace(/^[\s:=-]+/, "").trim();
-        const sameLineVal = afterAlias.match(/^(\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?|Negative|Positive|Normal|Nil|Absent|[ABO]{1,2}\s*[+-](?:ve)?)/i);
-        if (sameLineVal?.[1]) {
-          result[item.canonicalKey] = sameLineVal[1].trim();
-          matched = true;
-          break;
-        }
-
-        for (let j = i + 1; j <= Math.min(i + 4, lines.length - 1); j++) {
-          const nextLine = lines[j];
-          if (/^(Method|Machine|Bio\.|Reference|Note)/i.test(nextLine)) continue;
-          const nextVal = nextLine.match(/^(\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?|Negative|Positive|Normal|Nil|Absent|[ABO]{1,2}\s*[+-](?:ve)?)\b/i);
-          if (nextVal?.[1]) {
-            result[item.canonicalKey] = nextVal[1].trim();
-            matched = true;
-            break;
-          }
-        }
-        if (matched) break;
-      }
-      if (matched) break;
-    }
-  }
-  return result;
-}
-
 function isValueAbnormal(val: string, alias?: any): boolean {
   if (!val?.trim() || !alias) return false;
   const clean = val.trim();
@@ -99,24 +51,22 @@ function isValueAbnormal(val: string, alias?: any): boolean {
   return false;
 }
 
-function checkPdfIdentityMatch(rawText: string, emp: any) {
-  const upper = rawText.toUpperCase();
-  const uhidMatch = emp.uhid && upper.includes(emp.uhid.toUpperCase());
-  const barcodeMatch = emp.labKitBarcode && upper.includes(emp.labKitBarcode.toUpperCase());
-  const nameTokens = (emp.fullName || "")
-    .toUpperCase()
-    .split(/\s+/)
-    .filter((t: string) => t.length >= 3);
-  const nameMatch = nameTokens.some((t: string) => upper.includes(t));
-
-  if (uhidMatch || barcodeMatch || nameMatch) {
-    return { mismatch: false, note: "" };
-  }
-  return {
-    mismatch: true,
-    note: `PDF text did not match Name (${emp.fullName}), UHID (${emp.uhid}), or Kit Barcode (${emp.labKitBarcode || "N/A"}). Verify correct patient report!`,
-  };
-}
+/**
+ * One patient's report reading. Each job belongs to ONE patient only: its values can only ever be
+ * put into that patient's form, never into whoever happens to be open when it finishes.
+ */
+type LabReadJob = {
+  status: "reading" | "done" | "failed";
+  progress: string;
+  files: { id: string; name: string }[];
+  text: string;
+  usedOcr: boolean;
+  values: Record<string, string>;
+  bloodGroup?: string;
+  mismatch: boolean;
+  mismatchNote: string;
+  error?: string;
+};
 
 const FALLBACK_FIELDS = [
   { key: "hb", label: "Hb (g/dL)", group: "Blood Test" },
@@ -144,10 +94,9 @@ export default function LaboratoryQueuePage() {
   const [findingsSummary, setFindingsSummary] = useState("");
   const [isAbnormal, setIsAbnormal] = useState(false);
 
-  const [isOcrRunning, setIsOcrRunning] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState("");
-  const [ocrRawText, setOcrRawText] = useState("");
-  const [usedOcr, setUsedOcr] = useState(false);
+  // Report readings per patient (employeeId -> job). The technician can move on while one reads.
+  const [jobs, setJobs] = useState<Record<string, LabReadJob>>({});
+  const selectedIdRef = useRef<string | null>(null);
   const [identityMismatch, setIdentityMismatch] = useState(false);
   const [identityMismatchNote, setIdentityMismatchNote] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -212,8 +161,12 @@ export default function LaboratoryQueuePage() {
     return list.length > 0 ? list : FALLBACK_FIELDS;
   }, [selectedEmp, aliasMap]);
 
+  const valuesAbnormal = (values: Record<string, string>) =>
+    Object.entries(values).some(([k, v]) => isValueAbnormal(v || "", aliasMap.get(k)));
+
   const handleSelectEmp = (emp: any) => {
     setSelectedEmp(emp);
+    selectedIdRef.current = emp.employeeId;
     const saved = emp.savedLabData || {};
     setBloodGroup(emp.bloodGroup || "");
     setLabValues({ ...saved });
@@ -221,9 +174,15 @@ export default function LaboratoryQueuePage() {
     setIsAbnormal(Boolean(emp.savedAbnormal));
     setIdentityMismatch(Boolean(emp.identityMismatch));
     setIdentityMismatchNote(emp.identityMismatchNote || "");
-    setOcrRawText("");
-    setOcrProgress("");
-    setUsedOcr(false);
+    // A finished reading for THIS patient fills THIS patient's form (for checking before saving).
+    const job = jobs[emp.employeeId];
+    if (job?.status === "done") {
+      setLabValues({ ...saved, ...job.values });
+      if (job.bloodGroup) setBloodGroup(job.bloodGroup);
+      setIdentityMismatch(job.mismatch);
+      setIdentityMismatchNote(job.mismatchNote);
+      if (valuesAbnormal(job.values)) setIsAbnormal(true);
+    }
   };
 
   const handleValueChange = (key: string, val: string) => {
@@ -245,68 +204,73 @@ export default function LaboratoryQueuePage() {
     }
   };
 
-  const handleOcrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !selectedEmp) return;
+  const updateJob = (employeeId: string, patch: Partial<LabReadJob>) =>
+    setJobs((prev) => ({ ...prev, [employeeId]: { ...(prev[employeeId] as LabReadJob), ...patch } }));
 
-    setIsOcrRunning(true);
-    setOcrProgress("Initializing OCR...");
-    setIdentityMismatch(false);
-    setIdentityMismatchNote("");
+  const handleOcrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    // Snapshot of THIS patient and THIS patient's contracted fields: the result belongs to them only.
+    const emp = selectedEmp;
+    const fields = dynamicFields;
+    if (picked.length === 0 || !emp) return;
+    if (emp.isLocked || emp.checklistStatus === "COMPLETED") {
+      alert("Lab values for this patient are already saved. Ask the coordinator to unlock before changing them.");
+      return;
+    }
+    if (jobs[emp.employeeId]?.status === "reading") return;
+
+    const id = emp.employeeId;
+    setJobs((prev) => ({
+      ...prev,
+      [id]: { status: "reading", progress: "Starting...", files: [], text: "", usedOcr: false, values: {}, mismatch: false, mismatchNote: "" },
+    }));
 
     try {
-      let fullExtractedText = "";
-      const worker = await createWorker("eng");
-
-      if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
-        const pdfjsLib = await import("pdfjs-dist");
-        pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
-
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-          setOcrProgress(`Scanning PDF Page ${pageNum} of ${pdf.numPages}...`);
-          const page = await pdf.getPage(pageNum);
-          const viewport = page.getViewport({ scale: 2.0 });
-          const canvas = document.createElement("canvas");
-          canvas.width = viewport.width;
-          canvas.height = viewport.height;
-          const ctx = canvas.getContext("2d")!;
-          await page.render({ canvasContext: ctx, viewport, canvas }).promise;
-          const { data: { text } } = await worker.recognize(canvas);
-          fullExtractedText += `\n--- Page ${pageNum} ---\n${text}`;
-        }
-      } else {
-        setOcrProgress("Scanning Image...");
-        const { data: { text } } = await worker.recognize(file);
-        fullExtractedText = text;
+      let text = "";
+      let usedOcr = false;
+      const stored: { id: string; name: string }[] = [];
+      for (const [i, file] of picked.entries()) {
+        const label = picked.length > 1 ? `File ${i + 1} of ${picked.length}: ` : "";
+        // Keep the PDF as the patient's lab report (stored securely) while its text is read.
+        const [up, read] = await Promise.all([
+          uploadClinicalFile(file, { kind: "LAB_REPORT", station: "PATHOLOGY_LAB", campId: selectedCampId, employeeId: id }),
+          readLabReportText(file, (m) => updateJob(id, { progress: label + m })),
+        ]);
+        stored.push({ id: up.id, name: up.name });
+        text += `\n=== ${file.name} ===\n${read.text}`;
+        usedOcr = usedOcr || read.usedOcr;
       }
 
-      await worker.terminate();
-      setOcrRawText(fullExtractedText);
-      setUsedOcr(true);
-
-      const idCheck = checkPdfIdentityMatch(fullExtractedText, selectedEmp);
-      setIdentityMismatch(idCheck.mismatch);
-      setIdentityMismatchNote(idCheck.note);
-
-      const parsed = parseLabTextWithAliases(fullExtractedText, aliases);
-      const nextValues = { ...labValues };
-      dynamicFields.forEach((f) => {
-        if (parsed[f.key]) nextValues[f.key] = parsed[f.key];
+      const parsed = parseLabTextWithAliases(text, aliases);
+      const values: Record<string, string> = {};
+      fields.forEach((f) => {
+        if (parsed[f.key]) values[f.key] = parsed[f.key];
       });
-      setLabValues(nextValues);
-      if (parsed.bloodGroup) setBloodGroup(parsed.bloodGroup);
+      const idCheck = checkPdfIdentityMatch(text, emp);
+      const job: LabReadJob = {
+        status: "done",
+        progress: "",
+        files: stored,
+        text,
+        usedOcr,
+        values,
+        bloodGroup: parsed.bloodGroup,
+        mismatch: idCheck.mismatch,
+        mismatchNote: idCheck.note,
+      };
+      setJobs((prev) => ({ ...prev, [id]: job }));
 
-      const anyAbn = dynamicFields.some((f) => isValueAbnormal(nextValues[f.key] || "", aliasMap.get(f.key)));
-      if (anyAbn) setIsAbnormal(true);
+      // Fill the form now ONLY if this same patient is still open; otherwise their card shows "Scan done".
+      if (selectedIdRef.current === id) {
+        setLabValues((prev) => ({ ...prev, ...values }));
+        if (parsed.bloodGroup) setBloodGroup(parsed.bloodGroup);
+        setIdentityMismatch(idCheck.mismatch);
+        setIdentityMismatchNote(idCheck.note);
+        if (valuesAbnormal(values)) setIsAbnormal(true);
+      }
     } catch (err: any) {
-      alert("OCR failed on this file. Please enter values manually. (" + err?.message + ")");
-    } finally {
-      setIsOcrRunning(false);
-      setOcrProgress("");
-      e.target.value = "";
+      updateJob(id, { status: "failed", progress: "", error: err?.message || "Could not read the file." });
     }
   };
 
@@ -315,6 +279,11 @@ export default function LaboratoryQueuePage() {
     if (!selectedEmp) return;
     if (selectedEmp.arrivalStatus !== "ARRIVED") {
       alert("Mandatory Rule: Please click 'Mark As Arrived' first before saving Lab results.");
+      return;
+    }
+    const job = jobs[selectedEmp.employeeId];
+    if (job?.status === "reading") {
+      alert("This patient's report is still being read. Please wait for 'Scan done'.");
       return;
     }
 
@@ -328,11 +297,19 @@ export default function LaboratoryQueuePage() {
       isAbnormal,
       identityMismatch,
       identityMismatchNote,
-      extractedViaOcr: usedOcr,
+      extractedViaOcr: job?.status === "done",
+      fileIds: job?.status === "done" ? job.files.map((f) => f.id) : [],
     });
     setIsSaving(false);
 
     if (res.success) {
+      const savedId = selectedEmp.employeeId;
+      setJobs((prev) => {
+        const next = { ...prev };
+        delete next[savedId];
+        return next;
+      });
+      selectedIdRef.current = null;
       alert(`Lab values saved for ${selectedEmp.fullName}!`);
       setSelectedEmp(null);
       loadQueue();
@@ -427,6 +404,17 @@ export default function LaboratoryQueuePage() {
                     {emp.identityMismatch && (
                       <span className="px-1.5 py-0.5 bg-rose-600 text-white text-[9px] font-bold rounded">MISMATCH</span>
                     )}
+                    {jobs[emp.employeeId]?.status === "reading" && (
+                      <span className="px-1.5 py-0.5 bg-blue-100 text-blue-800 text-[9px] font-bold rounded flex items-center gap-1">
+                        <Loader2 className="w-2.5 h-2.5 animate-spin" /> Reading
+                      </span>
+                    )}
+                    {jobs[emp.employeeId]?.status === "done" && (
+                      <span className="px-1.5 py-0.5 bg-emerald-600 text-white text-[9px] font-bold rounded">Scan done ✓</span>
+                    )}
+                    {jobs[emp.employeeId]?.status === "failed" && (
+                      <span className="px-1.5 py-0.5 bg-amber-500 text-white text-[9px] font-bold rounded">Scan failed</span>
+                    )}
                     {emp.checklistStatus === "COMPLETED" && (
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     )}
@@ -497,18 +485,51 @@ export default function LaboratoryQueuePage() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="text-xs font-bold text-blue-900 flex items-center space-x-1.5">
                       <Sparkles className="w-4 h-4 text-blue-600" />
-                      <span>Smart Multi-Page PDF OCR (Extracts Contracted Parameters Only)</span>
+                      <span>Read this patient&apos;s lab report (fills contracted parameters only)</span>
                     </div>
-                    <label className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center space-x-1.5 w-fit">
-                      {isOcrRunning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                      <span>{isOcrRunning ? ocrProgress || "Scanning..." : "Upload Individual PDF / Image"}</span>
-                      <input type="file" accept="image/*,application/pdf" onChange={handleOcrUpload} className="hidden" disabled={selectedEmp.isLocked} />
-                    </label>
+                    {(() => {
+                      const job = jobs[selectedEmp.employeeId];
+                      const done = selectedEmp.isLocked || selectedEmp.checklistStatus === "COMPLETED";
+                      const reading = job?.status === "reading";
+                      return (
+                        <label
+                          className={`px-3.5 py-1.5 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 w-fit ${
+                            done || reading ? "bg-slate-400 cursor-not-allowed" : "bg-blue-600 hover:bg-blue-700 cursor-pointer"
+                          }`}
+                        >
+                          {reading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                          <span>{reading ? job.progress || "Reading..." : done ? "Lab entry already saved" : `Upload PDF(s) for ${selectedEmp.fullName}`}</span>
+                          <input type="file" accept="image/*,application/pdf" multiple onChange={handleOcrUpload} className="hidden" disabled={done || reading} />
+                        </label>
+                      );
+                    })()}
                   </div>
-                  {ocrRawText && (
-                    <pre className="text-[10px] bg-white p-2 rounded border border-blue-100 max-h-24 overflow-y-auto text-slate-600 whitespace-pre-wrap">
-                      {ocrRawText}
-                    </pre>
+                  {jobs[selectedEmp.employeeId]?.status === "reading" && (
+                    <div className="text-[11px] text-blue-800">You can open the next patient meanwhile. This patient&apos;s card will show &quot;Scan done ✓&quot;.</div>
+                  )}
+                  {jobs[selectedEmp.employeeId]?.status === "failed" && (
+                    <div className="text-[11px] font-bold text-amber-800">
+                      Could not read the file ({jobs[selectedEmp.employeeId].error}). Please enter the values by hand or upload again.
+                    </div>
+                  )}
+                  {jobs[selectedEmp.employeeId]?.status === "done" && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-bold text-emerald-800">
+                        Scan done ✓ – {Object.keys(jobs[selectedEmp.employeeId].values).length} value(s) filled. Please check them before saving.
+                        {jobs[selectedEmp.employeeId].usedOcr ? " (Some pages were scans – check carefully.)" : ""}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {jobs[selectedEmp.employeeId].files.map((f) => (
+                          <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="px-2 py-0.5 rounded-md border border-blue-200 bg-white text-[11px] font-semibold text-blue-800">
+                            Open {f.name}
+                          </a>
+                        ))}
+                      </div>
+                      <details className="text-[10px] text-slate-600">
+                        <summary className="cursor-pointer">Show text read from the report</summary>
+                        <pre className="bg-white p-2 rounded border border-blue-100 max-h-40 overflow-y-auto whitespace-pre-wrap">{jobs[selectedEmp.employeeId].text}</pre>
+                      </details>
+                    </div>
                   )}
                 </div>
 

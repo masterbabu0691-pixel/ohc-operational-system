@@ -461,6 +461,30 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const EXE = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(64)]);
   const xray = { kind: "DIAGNOSTIC_REPORT", station: "CHEST_XRAY", campId: "cmp_testA", employeeId: "emp_testA2" };
 
+  // --- Lab report PDFs: kept as the patient's own lab report; can never go to another patient
+  {
+    const worker = await fetch(baseUrl + "/vendor/pdf.worker.min.mjs");
+    check("PDF reader helper is served by the app itself (works without internet)", worker.status === 200 && /javascript/.test(worker.headers.get("content-type") || ""), `${worker.status} ${worker.headers.get("content-type")}`);
+    const lab = (emp) => ({ kind: "LAB_REPORT", station: "PATHOLOGY_LAB", campId: "cmp_testA", employeeId: emp });
+    const arr = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA2", "cmp_testA", "PATHOLOGY_LAB"], { cookie: S.lab, path: "/lab" });
+    check("Lab marks patient arrived", arr.value?.success === true, arr.value?.error);
+    const pdfA1 = await upload(S.lab, lab("emp_testA1"), PDF, "lab-A1.pdf");
+    const pdfA2 = await upload(S.lab, lab("emp_testA2"), PDF, "lab-A2.pdf");
+    check("Lab uploads each patient's report PDF", pdfA1.status === 200 && pdfA2.status === 200, `${pdfA1.status}/${pdfA2.status}`);
+    const labSave = (fileIds) => call("diagnostic-actions.saveLabPathologyResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", labValues: { hb: "14.2" }, findingsSummary: "", isAbnormal: false, extractedViaOcr: true, fileIds }], { cookie: S.lab, path: "/lab" });
+    const wrong = await labSave([pdfA1.body.file?.id]);
+    check("Another patient's lab PDF cannot be saved into this patient's record", refused(wrong), wrong.value?.error);
+    const ok = await labSave([pdfA2.body.file?.id]);
+    check("Lab values saved with this patient's own PDF", ok.value?.success === true, ok.value?.error);
+    const linked = (await dbq("select f.entity_id, d.employee_id, d.extracted_via_ocr from files f join diagnostic_records d on d.id = f.entity_id where f.id = $1", [pdfA2.body.file?.id]))[0];
+    check("…PDF is linked to this patient's lab result", linked?.employee_id === "emp_testA2" && linked?.extracted_via_ocr === true, JSON.stringify(linked));
+    const a1Free = (await dbq("select entity_id from files where id = $1", [pdfA1.body.file?.id]))[0];
+    check("…the other patient's PDF stays unattached", a1Free && a1Free.entity_id === null);
+    const dzLab = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA2", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+    const labRec = (dzLab.value?.diagnostics || []).find((d) => d.station === "PATHOLOGY_LAB");
+    check("Office Doctor sees the lab PDF as a link", labRec?.files?.length === 1 && labRec.files[0].id === pdfA2.body.file?.id);
+  }
+
   await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA2", "cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
   const later = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "CHEST_XRAY", serviceCode: "SRV_CHEST_XRAY", findingsSummary: "", attachLater: true }], { cookie: S.diag, path: "/diagnostics" });
   check("X-ray desk: 'Done – attach report later' saves without findings", later.value?.success === true, later.value?.error);

@@ -500,6 +500,8 @@ export async function saveLabPathologyResult(params: {
   identityMismatchNote?: string;
   extractedViaOcr: boolean;
   attachmentUrls?: string[];
+  /** Lab report PDFs uploaded for this patient (kept as the patient's lab report files). */
+  fileIds?: string[];
 }) {
   try {
     const { user } = await requireStationWrite("PATHOLOGY_LAB", params.campId);
@@ -537,6 +539,7 @@ export async function saveLabPathologyResult(params: {
     identityMismatchNote: params.identityMismatchNote,
     extractedViaOcr: params.extractedViaOcr,
     attachmentUrls: params.attachmentUrls || [],
+    fileIds: params.fileIds ?? [],
   });
 }
 

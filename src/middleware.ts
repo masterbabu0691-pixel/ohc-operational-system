@@ -13,7 +13,8 @@ const PUBLIC_FILE = /\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml|webmanifest|woff
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  if (pathname === "/login" || pathname.startsWith("/_next/") || PUBLIC_FILE.test(pathname)) {
+  // /vendor/ = open-source helper files copied at build time (e.g. the pdf.js reader); no data.
+  if (pathname === "/login" || pathname.startsWith("/_next/") || pathname.startsWith("/vendor/") || PUBLIC_FILE.test(pathname)) {
     return NextResponse.next();
   }
 
