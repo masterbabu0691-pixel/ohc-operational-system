@@ -75,6 +75,7 @@ export default function OfficeDoctorPortal() {
   const [fitnessStatus, setFitnessStatus] = useState<FitnessOption | "">("");
   const [followUpDate, setFollowUpDate] = useState("");
   const [adviceSummary, setAdviceSummary] = useState("");
+  const [allNormalNote, setAllNormalNote] = useState("");
 
   const [showReportModal, setShowReportModal] = useState(false);
 
@@ -128,6 +129,7 @@ export default function OfficeDoctorPortal() {
         setXrayRemark(r?.xrayRemark || "");
         setPftRemark(r?.pftRemark || "");
         setAudioRemark(r?.audioRemark || "");
+        setAllNormalNote("");
         setFitnessStatus((r?.fitnessStatus as FitnessOption) || "");
         setFollowUpDate(r?.followUpDate || "");
         setAdviceSummary(r?.recommendations || "");
@@ -264,6 +266,39 @@ export default function OfficeDoctorPortal() {
   const activeCamp = camps.find((c) => c.id === selectedCampId);
   const nonLabDiagnostics = (dossier?.diagnostics || []).filter((d: any) => d.station !== "PATHOLOGY_LAB");
   const filledLabEntries = Object.entries(labData).filter(([, val]) => String(val || "").trim() !== "");
+
+  // One-tap "All Normal": fills only EMPTY remark boxes, and only for tests that were actually
+  // done with a final result that is NOT flagged abnormal. Everything else is left for the doctor.
+  const fillAllNormal = () => {
+    const latest = new Map<string, any>();
+    [...(dossier?.diagnostics || [])]
+      .sort((a: any, b: any) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .forEach((d: any) => { if (!latest.has(d.station)) latest.set(d.station, d); });
+    const rows: { label: string; value: string; set: (v: string) => void; status: "ok" | "not done" | "abnormal" | "pending" }[] = [];
+    const diagStatus = (station: string) => {
+      const d = latest.get(station);
+      if (!d) return "not done" as const;
+      if (d.reportStatus === "REPORT_PENDING") return "pending" as const;
+      return d.isAbnormal ? ("abnormal" as const) : ("ok" as const);
+    };
+    rows.push({ label: "Vitals / Physical Exam", value: vitalsRemark, set: setVitalsRemark, status: dossier?.fieldExam ? "ok" : "not done" });
+    rows.push({ label: "Lab", value: labRemark, set: setLabRemark, status: diagStatus("PATHOLOGY_LAB") });
+    rows.push({ label: "X-Ray", value: xrayRemark, set: setXrayRemark, status: diagStatus("CHEST_XRAY") });
+    rows.push({ label: "PFT", value: pftRemark, set: setPftRemark, status: diagStatus("SPIROMETRY_PFT") });
+    rows.push({ label: "Audiometry", value: audioRemark, set: setAudioRemark, status: diagStatus("AUDIOMETRY") });
+    const skipped: string[] = [];
+    let filled = 0;
+    for (const r of rows) {
+      if (r.value.trim()) continue; // never overwrite what the doctor typed
+      if (r.status === "ok") { r.set("Normal"); filled++; }
+      else if (r.status !== "not done") skipped.push(`${r.label} (${r.status === "abnormal" ? "abnormal" : "report pending"})`);
+    }
+    setAllNormalNote(
+      `${filled} remark(s) set to Normal.` +
+        (skipped.length ? ` Please write these yourself: ${skipped.join(", ")}.` : "") +
+        " Tests not done were left blank."
+    );
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 space-y-5">
@@ -479,6 +514,17 @@ export default function OfficeDoctorPortal() {
 
                 {/* Sign-Off Form */}
                 <form onSubmit={handleSubmitSignOff} className="space-y-5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={fillAllNormal}
+                      disabled={!dossier}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      ✓ All Normal
+                    </button>
+                    {allNormalNote && <span className="text-slate-600">{allNormalNote}</span>}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div>
                       <label className="block font-medium mb-1">Vitals / Physical Exam Remark</label>
