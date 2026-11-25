@@ -102,7 +102,7 @@ for (const email of Object.keys(creds)) {
 
 // ---------------------------------------------------------------- AUTHENTICATION
 {
-  check("All 13 test accounts can sign in", Object.values(S).every(Boolean), Object.entries(S).filter(([, c]) => !c).map(([k]) => k).join(",") || "");
+  check("Every test account can sign in", Object.values(S).every(Boolean), Object.entries(S).filter(([, c]) => !c).map(([k]) => k).join(",") || "");
   const r = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.nurse });
   check("Session resolves the correct user from the DB", r.value?.role === "NURSE", JSON.stringify(r.value));
 
@@ -412,6 +412,82 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Two desks handing over at the same moment get DIFFERENT batch numbers",
     h1.value?.success && h2.value?.success && h1.value.batchNumber !== h2.value.batchNumber,
     `${h1.value?.batchNumber ?? h1.value?.error} / ${h2.value?.batchNumber ?? h2.value?.error}`);
+}
+
+// ================================================================ PHASE 3A — files + attach report later
+{
+  const upload = async (cookie, fields, bytes, name) => {
+    const form = new FormData();
+    form.append("file", new Blob([bytes]), name);
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    const r = await fetch(baseUrl + "/api/files", { method: "POST", body: form, headers: { ...(cookie ? { Cookie: cookie } : {}), Origin: baseUrl } });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  };
+  const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  const EXE = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(64)]);
+  const xray = { kind: "DIAGNOSTIC_REPORT", station: "CHEST_XRAY", campId: "cmp_testA", employeeId: "emp_testA2" };
+
+  await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA2", "cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
+  const later = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "CHEST_XRAY", serviceCode: "SRV_CHEST_XRAY", findingsSummary: "", attachLater: true }], { cookie: S.diag, path: "/diagnostics" });
+  check("X-ray desk: 'Done – attach report later' saves without findings", later.value?.success === true, later.value?.error);
+  const recRow = (await dbq("select id, report_status from diagnostic_records where employee_id='emp_testA2' and station='CHEST_XRAY' order by created_at desc limit 1"))[0];
+  const chk = (await dbq("select arrival_status s from station_checklist where employee_id='emp_testA2' and station='CHEST_XRAY'"))[0]?.s;
+  check("…recorded as REPORT_PENDING while the station counts as done (person did the test)", recRow?.report_status === "REPORT_PENDING" && chk === "COMPLETED");
+  const pend = await call("diagnostic-actions.getPendingReports", ["cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
+  check("'Reports pending' list shows the employee", (pend.value || []).some((p) => p.employeeId === "emp_testA2"));
+  const earlySign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA2", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "ok" }], { cookie: S.officedoctor });
+  check("Office Doctor CANNOT sign while a report is pending (owner decision)", refused(earlySign) && /CHEST XRAY/.test(earlySign.value.error), earlySign.value?.error);
+
+  const noAuth = await upload(null, xray, PDF, "x.pdf");
+  check("Upload without signing in is refused (401)", noAuth.status === 401);
+  const nurseUp = await upload(S.nurse, xray, PDF, "x.pdf");
+  check("Nurse cannot upload to the X-ray desk", nurseUp.status === 403, `${nurseUp.status}`);
+  const exe = await upload(S.diag, xray, EXE, "report.pdf");
+  check("A program renamed to .pdf is rejected (type checked from content)", exe.status === 415, `${exe.status}`);
+  const wrongDesk = await upload(S.diag, { ...xray, kind: "LAB_REPORT" }, PDF, "x.pdf");
+  check("A lab report cannot be uploaded at the X-ray desk", wrongDesk.status === 400);
+  const otherCamp = await upload(S.diag, { ...xray, employeeId: "emp_testB1" }, PDF, "x.pdf");
+  check("Cannot upload for an employee who is not in that camp", otherCamp.status === 403 || otherCamp.status === 404 || otherCamp.status === 400, `${otherCamp.status}`);
+
+  const up1 = await upload(S.diag, xray, PDF, "chest-xray-report.pdf");
+  check("Diagnostic technician uploads the X-ray report PDF", up1.status === 200 && up1.body.file?.mimeType === "application/pdf", JSON.stringify(up1.body));
+  const noFindings = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "" }], { cookie: S.diag, path: "/diagnostics" });
+  check("Attaching needs the findings", refused(noFindings));
+  const att = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "Both lung fields clear", isAbnormal: false }], { cookie: S.diag, path: "/diagnostics" });
+  check("Report attached later; result becomes COMPLETE", att.value?.success === true && (await dbq("select report_status s from diagnostic_records where id=$1", [recRow.id]))[0].s === "COMPLETE", att.value?.error);
+  const pend2 = await call("diagnostic-actions.getPendingReports", ["cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
+  check("…and leaves the 'Reports pending' list", !(pend2.value || []).some((p) => p.employeeId === "emp_testA2"));
+
+  const view = await fetch(baseUrl + "/api/files/" + up1.body.file.id, { headers: { Cookie: S.officedoctor } });
+  const viewBytes = Buffer.from(await view.arrayBuffer());
+  check("Office Doctor opens the file on demand (exact bytes, correct type)", view.status === 200 && view.headers.get("content-type") === "application/pdf" && viewBytes.equals(PDF));
+  const hrB = await fetch(baseUrl + "/api/files/" + up1.body.file.id, { headers: { Cookie: S["hr-b"] } });
+  check("Another company's HR cannot open this file", hrB.status === 403, `${hrB.status}`);
+  const anon = await fetch(baseUrl + "/api/files/" + up1.body.file.id);
+  check("Nobody can open a file without signing in", anon.status === 401);
+
+  const up2 = await upload(S.diag, xray, PNG, "xray-film-photo.png");
+  const noReason = await call("diagnostic-actions.replaceDiagnosticFile", [{ recordId: recRow.id, oldFileId: up1.body.file.id, newFileId: up2.body.file.id, reason: "" }], { cookie: S.diag, path: "/diagnostics" });
+  check("Replacing a file needs a reason", refused(noReason));
+  const repl = await call("diagnostic-actions.replaceDiagnosticFile", [{ recordId: recRow.id, oldFileId: up1.body.file.id, newFileId: up2.body.file.id, reason: "Wrong patient film uploaded" }], { cookie: S.diag, path: "/diagnostics" });
+  const fstat = Object.fromEntries((await dbq("select id, status from files where entity_id=$1", [recRow.id])).map((r) => [r.id, r.status]));
+  check("Wrong file replaced; the OLD file is kept (marked REPLACED)", repl.value?.success === true && fstat[up1.body.file.id] === "REPLACED" && fstat[up2.body.file.id] === "ACTIVE", repl.value?.error);
+
+  const upB = await upload(S.diag, { ...xray, employeeId: "emp_testA1" }, PDF, "other.pdf");
+  const crossLink = await call("diagnostic-actions.replaceDiagnosticFile", [{ recordId: recRow.id, oldFileId: up2.body.file.id, newFileId: upB.body.file?.id, reason: "x" }], { cookie: S.diag, path: "/diagnostics" });
+  check("Another employee's file can never be attached to this result", refused(crossLink), crossLink.value?.error);
+
+  const sign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA2", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "Fit" }], { cookie: S.officedoctor });
+  check("Once the report is attached, the Office Doctor can sign", sign.value?.success === true, sign.value?.error);
+  const up3 = await upload(S.diag, xray, PDF, "late.pdf");
+  const afterSign = await call("diagnostic-actions.replaceDiagnosticFile", [{ recordId: recRow.id, oldFileId: up2.body.file.id, newFileId: up3.body.file.id, reason: "late change" }], { cookie: S.diag, path: "/diagnostics" });
+  check("After signing, files cannot change without a Super Admin reopen", refused(afterSign) && /Super Admin/.test(afterSign.value.error), afterSign.value?.error);
+
+  const acts = new Set((await dbq("select action from audit_logs where action in ('FILE_UPLOADED','FILE_VIEWED','DIAGNOSTIC_REPORT_ATTACHED','DIAGNOSTIC_FILE_REPLACED')")).map((r) => r.action));
+  check("Uploads, views, attachments and replacements are all in the audit trail", acts.size === 4, Array.from(acts).join(","));
+  const stored = (await dbq("select sha256, size_bytes from files where id=$1", [up1.body.file.id]))[0];
+  check("Stored file record has size + checksum (no file content in the database)", stored?.size_bytes === PDF.length && /^[a-f0-9]{64}$/.test(stored?.sha256 || ""));
 }
 
 // ---------------------------------------------------------------- SESSION REVOCATION

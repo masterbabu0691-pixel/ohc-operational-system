@@ -12,6 +12,7 @@ import { writeAudit } from "@/lib/audit";
 import { DOCTOR_ROLES, OVERSIGHT_READ_ROLES, SIGNING_DOCTOR_ROLES } from "@/lib/policy";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 import { SIGNED_REPORT_LOCKED_MESSAGE, isSignedReportReopenedSince } from "@/lib/signed-records";
+import { pendingReportStations } from "@/lib/diagnostic-files";
 
 // 1. Get Doctor Review Queue with diagnostic status
 export async function getDoctorQueue(campId: string) {
@@ -95,6 +96,13 @@ export async function saveDoctorReview(formData: {
     }
     if (formData.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && !formData.followUpDate) {
       throw new ValidationError("A follow-up date is required for Temporarily Unfit.");
+    }
+    // Phase 3A: every report file must be attached before the final sign-off.
+    const pendingReports = await pendingReportStations(formData.employeeId, formData.campId);
+    if (pendingReports.length) {
+      throw new ValidationError(
+        `Report(s) still pending: ${pendingReports.map((s) => s.replace(/_/g, " ")).join(", ")}. Attach them at the desk before signing.`
+      );
     }
 
     const doctorName = clinicianDisplayName(user);

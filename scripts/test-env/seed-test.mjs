@@ -114,6 +114,7 @@ const staff = [
   ["usr_t_nurse", "TEST Nurse", "nurse@test.vyora.local", "NURSE", null, null],
   ["usr_t_phlebo", "TEST Phlebotomist", "phlebo@test.vyora.local", "PHLEBOTOMIST", null, null],
   ["usr_t_lab", "TEST Lab Technician", "lab@test.vyora.local", "LAB_TECHNICIAN", null, null],
+  ["usr_t_diag", "TEST Diagnostic Technician", "diag@test.vyora.local", "DIAGNOSTIC_TECHNICIAN", null, null],
   ["usr_t_field", "TEST Dr Field Doctor", "fielddoctor@test.vyora.local", "FIELD_DOCTOR", null, { q: "MBBS", reg: "TEST-FD-1001", council: "TEST Council" }],
   ["usr_t_office", "TEST Dr Office Doctor", "officedoctor@test.vyora.local", "OFFICE_DOCTOR", null, { q: "MBBS, AFIH", reg: "TEST-OD-2002", council: "TEST Council" }],
   ["usr_t_noreg", "TEST Dr No Registration", "noreg@test.vyora.local", "OFFICE_DOCTOR", null, null],

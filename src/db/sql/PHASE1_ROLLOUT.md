@@ -109,3 +109,30 @@ SELECT count(*) FROM client_packages WHERE active_service_ids ? 'srv_doc_exam';
 
 Roll back the code first, then run `0005_…rollback.sql`, `0004_…rollback.sql`, then `0002_…rollback.sql`. Re-run `0000_baseline_generate_next_uhid.sql` to restore the old UHID prefix.
 Read the notes inside `0002_…rollback.sql`: once returning employees exist, the old per-client rule cannot be restored, by design, so that no visits are lost.
+
+---
+
+# Phase 3A — File storage + "attach report later" (same branch)
+
+## What this adds
+
+- Uploaded clinical files (X-ray / ECG / PFT / Audio reports, lab reports, photos) are stored as real files.
+  - They go in the configured file storage, not inside the database.
+  - Each file is checked by content (PDF / JPG / PNG / WEBP only, maximum 20 MB) and recorded with a checksum.
+  - Every view is logged.
+- Diagnostic desks gain "Done – attach report later" and a "Reports pending" list.
+  - Files can be attached or replaced with a reason. The old file is kept.
+  - Changes are allowed until the Office Doctor signs.
+- The Office Doctor cannot sign while any report is pending.
+
+## Database
+
+Run `0006_phase3_files_attach_later.sql` after 0005. It is additive and re-runnable. It was verified on the anonymised copy and the test database.
+
+## IMPORTANT: file storage before deploying uploads to Vercel
+
+The app stores files on local disk by default (`STORAGE_DRIVER=local`, `LOCAL_STORAGE_DIR`).
+That is correct for a single office PC or the offline camp laptop.
+**Vercel's disk is temporary, so uploaded files would be lost on redeploy.**
+Before uploads are used on Vercel, configure a cloud bucket (S3-compatible: AWS S3 Mumbai or Cloudflare R2) and set `STORAGE_DRIVER` accordingly.
+The cloud driver is the planned next step and needs the account keys from the project owner.

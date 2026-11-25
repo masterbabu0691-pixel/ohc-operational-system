@@ -21,6 +21,18 @@ export async function middleware(request: NextRequest) {
   const secret = getJwtSecretKey();
   const token = request.cookies.get(SESSION_COOKIE)?.value;
 
+  // API routes (e.g. /api/files) enforce their own role/camp checks; middleware only requires
+  // a valid session and answers 401 instead of redirecting.
+  if (pathname.startsWith("/api/")) {
+    if (!token) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+    try {
+      await jwtVerify(token, secret, { algorithms: ["HS256"] });
+      return NextResponse.next();
+    } catch {
+      return NextResponse.json({ error: "Session expired." }, { status: 401 });
+    }
+  }
+
   if (!token) {
     const loginUrl = new URL("/login", request.url);
     if (pathname !== "/") loginUrl.searchParams.set("redirect", pathname);

@@ -368,10 +368,51 @@ export const diagnosticRecords = pgTable("diagnostic_records", {
   attachmentUrls: jsonb("attachment_urls").$type<string[]>().default([]).notNull(),
   capturedAfterCamp: boolean("captured_after_camp").default(false).notNull(),
   extractedViaOcr: boolean("extracted_via_ocr").default(false).notNull(),
+  // Phase 3: "COMPLETE" or "REPORT_PENDING" (test done at the desk, report file attached later).
+  reportStatus: text("report_status").default("COMPLETE").notNull(),
   enteredBy: text("entered_by").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
+
+// 7B. Files (Phase 3): every uploaded clinical document / image, stored in the file storage
+// (local disk now, cloud later) — never inside the database. Replaced files are kept.
+export const files = pgTable(
+  "files",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(), // DIAGNOSTIC_REPORT | LAB_REPORT | PHOTO | SIGNATURE | STAMP | STAFF_DOCUMENT
+    storageKey: text("storage_key").notNull(),
+    originalName: text("original_name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256").notNull(),
+    clientId: text("client_id").references(() => clients.id),
+    campId: text("camp_id").references(() => camps.id),
+    employeeId: text("employee_id").references(() => employees.id),
+    station: text("station"),
+    entityType: text("entity_type"), // e.g. DIAGNOSTIC_RECORD once linked
+    entityId: text("entity_id"),
+    status: text("status").default("ACTIVE").notNull(), // ACTIVE | REPLACED
+    replacedByFileId: text("replaced_by_file_id"),
+    replaceReason: text("replace_reason"),
+    replacedAt: timestamp("replaced_at"),
+    replacedBy: text("replaced_by"),
+    // Lab report text extraction / OCR (Phase 3B)
+    processingStatus: text("processing_status").default("NONE").notNull(),
+    extractedText: text("extracted_text"),
+    extractedData: jsonb("extracted_data"),
+    processedAt: timestamp("processed_at"),
+    uploadedBy: text("uploaded_by").notNull(),
+    uploadedByName: text("uploaded_by_name").notNull(),
+    uploadedAt: timestamp("uploaded_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    entityIdx: index("files_entity_idx").on(table.entityType, table.entityId),
+    employeeIdx: index("files_employee_idx").on(table.employeeId),
+    processingIdx: index("files_processing_idx").on(table.campId, table.processingStatus),
+  })
+);
 
 // 8. On-Field Doctor Physical Examination ONLY
 export const fieldDoctorExams = pgTable("field_doctor_exams", {

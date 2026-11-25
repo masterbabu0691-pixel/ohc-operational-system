@@ -10,7 +10,12 @@ import {
   lookupEmployeeByBarcode,
   markDiagnosticArrived,
   saveDiagnosticResult,
+  getPendingReports,
+  getStationRecord,
+  attachDiagnosticReport,
+  replaceDiagnosticFile,
 } from "@/actions/diagnostic-actions";
+import { fileUrl, uploadClinicalFile, type UploadedFile } from "@/lib/upload-client";
 import { requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
   Stethoscope,
@@ -51,7 +56,14 @@ function DiagnosticsContent() {
   const [successBanner, setSuccessBanner] = useState("");
 
   // Media Capture / Upload State
-  const [attachmentPreview, setAttachmentPreview] = useState<string | null>(null);
+  // Phase 3A: files go to file storage (via /api/files), not into the database as text.
+  const [attached, setAttached] = useState<UploadedFile[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [queueTab, setQueueTab] = useState<"queue" | "pending">("queue");
+  const [pendingList, setPendingList] = useState<any[]>([]);
+  const [stationRecord, setStationRecord] = useState<any | null>(null);
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
+  const [replaceTarget, setReplaceTarget] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [findingsSummary, setFindingsSummary] = useState("");
   const [isAbnormal, setIsAbnormal] = useState(false);
@@ -93,8 +105,12 @@ function DiagnosticsContent() {
 
   const loadQueue = async () => {
     if (!selectedCampId) return;
-    const q = await getStationQueue(selectedCampId, activeStation);
+    const [q, pending] = await Promise.all([
+      getStationQueue(selectedCampId, activeStation),
+      getPendingReports(selectedCampId, activeStation),
+    ]);
     setQueue(q);
+    setPendingList(pending);
     if (selectedEmp) {
       const updated = q.find(
         (item) => item.employeeId === (selectedEmp.employeeId || selectedEmp.id)
@@ -111,15 +127,47 @@ function DiagnosticsContent() {
   // Phase 1: no pre-written "normal" findings. The technician records the actual result.
   useEffect(() => {
     setFindingsSummary("");
-    setAttachmentPreview(null);
+    setAttached([]);
+    setStationRecord(null);
   }, [activeStation]);
 
-  const handleSelectEmployee = (emp: any) => {
+  const handleSelectEmployee = async (emp: any) => {
     setSelectedEmp(emp);
     setFindingsSummary("");
+    setIsAbnormal(false);
+    setAttached([]);
+    setStationRecord(null);
     const arrived = emp.arrivalStatus === "ARRIVED" || emp.checklistStatus === "COMPLETED";
     setIsArrived(arrived);
-    setAttachmentPreview(null);
+    if (emp.checklistStatus === "COMPLETED") {
+      const rec = await getStationRecord(emp.employeeId || emp.id, selectedCampId, activeStation);
+      setStationRecord(rec);
+    }
+  };
+
+  // Uploads each file straight to file storage; the result only keeps the file ids.
+  const uploadFiles = async (blobs: { blob: Blob; name: string }[]): Promise<UploadedFile[]> => {
+    if (!selectedEmp) return [];
+    setUploading(true);
+    const done: UploadedFile[] = [];
+    try {
+      for (const b of blobs) {
+        done.push(
+          await uploadClinicalFile(b.blob, {
+            kind: "DIAGNOSTIC_REPORT",
+            station: activeStation,
+            campId: selectedCampId,
+            employeeId: selectedEmp.employeeId || selectedEmp.id,
+            name: b.name,
+          })
+        );
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
+    return done;
   };
 
   const handleToggleArrivedClick = async () => {
@@ -205,27 +253,68 @@ function DiagnosticsContent() {
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.drawImage(videoRef.current, 0, 0, 640, 480);
-      setAttachmentPreview(canvas.toDataURL("image/jpeg", 0.85));
       stopCamera();
+      canvas.toBlob(async (blob) => {
+        if (!blob) return;
+        const up = await uploadFiles([{ blob, name: `${activeStation.toLowerCase()}-photo-${Date.now()}.jpg` }]);
+        setAttached((a) => [...a, ...up]);
+      }, "image/jpeg", 0.85);
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => setAttachmentPreview(evt.target?.result as string);
-    reader.readAsDataURL(file);
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (!picked.length) return;
+    const up = await uploadFiles(picked.map((f) => ({ blob: f, name: f.name })));
+    setAttached((a) => [...a, ...up]);
   };
 
-  const handleSaveAndNext = async () => {
+  // Attach report + findings to a test that was marked "done, report later".
+  const handleAttachReport = async () => {
+    if (!stationRecord?.record) return;
+    if (!attached.length) return alert("Attach at least one report file or photo.");
+    if (!findingsSummary.trim()) return alert("Enter the findings for this report.");
+    setIsSaving(true);
+    const res = await attachDiagnosticReport({
+      recordId: stationRecord.record.id,
+      fileIds: attached.map((f) => f.id),
+      findingsSummary,
+      isAbnormal,
+    });
+    setIsSaving(false);
+    if (res.success) {
+      setSuccessBanner(`Report attached for ${selectedEmp.fullName}.`);
+      await handleSelectEmployee({ ...selectedEmp, checklistStatus: "COMPLETED" });
+      loadQueue();
+    } else alert(res.error);
+  };
+
+  // Replace a wrong file (old file is kept, with the reason).
+  const handleReplacePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f || !replaceTarget || !stationRecord?.record) return;
+    const reason = window.prompt("Reason for replacing this file (kept in the history):");
+    if (!reason?.trim()) return;
+    const [up] = await uploadFiles([{ blob: f, name: f.name }]);
+    if (!up) return;
+    const res = await replaceDiagnosticFile({ recordId: stationRecord.record.id, oldFileId: replaceTarget, newFileId: up.id, reason });
+    setReplaceTarget(null);
+    if (res.success) {
+      setSuccessBanner("File replaced. The old file is kept in the history.");
+      await handleSelectEmployee({ ...selectedEmp, checklistStatus: "COMPLETED" });
+    } else alert(res.error);
+  };
+
+  const handleSaveAndNext = async (attachLater = false) => {
     if (!selectedEmp) return;
     if (!isArrived) {
       alert("Please click 'Mark As Arrived' before saving test results.");
       return;
     }
-    if (!findingsSummary.trim()) {
-      alert("Enter the clinical findings for this test before saving.");
+    if (!attachLater && !findingsSummary.trim()) {
+      alert("Enter the findings, or use 'Done – attach report later'.");
       return;
     }
 
@@ -239,14 +328,19 @@ function DiagnosticsContent() {
       serviceCode: `SRV_${activeStation}`,
       findingsSummary,
       isAbnormal,
-      attachmentUrls: attachmentPreview ? [attachmentPreview] : [],
+      fileIds: attachLater ? [] : attached.map((f) => f.id),
+      attachLater,
       capturedAfterCamp,
     });
 
     setIsSaving(false);
 
     if (res.success) {
-      setSuccessBanner(`Saved for ${selectedEmp.fullName}! Advancing to next patient...`);
+      setSuccessBanner(
+        attachLater
+          ? `${selectedEmp.fullName}: test done, report to be attached later (see "Reports pending").`
+          : `Saved for ${selectedEmp.fullName}. Next patient…`
+      );
       const currentIndex = queue.findIndex(
         (item) => item.employeeId === (selectedEmp.id || selectedEmp.employeeId)
       );
@@ -356,14 +450,54 @@ function DiagnosticsContent() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Queue */}
           <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-600 uppercase tracking-wider pb-2 border-b border-slate-100">
-              <span>{activeStation.replace("_", " ")} Queue ({queue.length})</span>
-              <span className="text-[#008C8C] font-mono">
-                {queue.filter((q) => q.checklistStatus === "COMPLETED").length} Done
-              </span>
+            <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setQueueTab("queue")}
+                className={`flex-1 py-2 rounded-lg ${queueTab === "queue" ? "bg-white text-[#002642] shadow-xs" : "text-slate-500"}`}
+              >
+                Queue ({queue.length}) · {queue.filter((q) => q.checklistStatus === "COMPLETED").length} done
+              </button>
+              <button
+                type="button"
+                onClick={() => setQueueTab("pending")}
+                className={`flex-1 py-2 rounded-lg ${queueTab === "pending" ? "bg-white text-amber-700 shadow-xs" : "text-slate-500"}`}
+              >
+                Reports pending ({pendingList.length})
+              </button>
             </div>
 
-            <div className="space-y-2 max-h-[550px] overflow-y-auto pr-1">
+            {queueTab === "pending" && (
+              <div className="space-y-2 max-h-[550px] overflow-y-auto pr-1">
+                {pendingList.length === 0 && <p className="text-xs text-slate-500 p-2">No reports pending at this desk.</p>}
+                {pendingList.map((p) => (
+                  <div
+                    key={p.recordId}
+                    onClick={() =>
+                      handleSelectEmployee(
+                        queue.find((q) => q.employeeId === p.employeeId) ?? {
+                          employeeId: p.employeeId,
+                          fullName: p.fullName,
+                          uhid: p.uhid,
+                          empCode: p.empCode,
+                          agencyName: p.agencyName,
+                          checklistStatus: "COMPLETED",
+                        }
+                      )
+                    }
+                    className="p-3 rounded-xl border border-amber-200 bg-amber-50/50 text-xs cursor-pointer"
+                  >
+                    <div className="font-bold text-[#002642]">{p.fullName}</div>
+                    <div className="font-mono text-teal-700">{p.uhid}</div>
+                    <div className="text-[10px] text-amber-800">
+                      Test done {new Date(p.createdAt).toLocaleString()} by {p.enteredBy}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className={`space-y-2 max-h-[550px] overflow-y-auto pr-1 ${queueTab === "queue" ? "" : "hidden"}`}>
               {queue.map((item) => {
                 const isSelected = (selectedEmp?.id || selectedEmp?.employeeId) === item.employeeId;
                 const isDone = item.checklistStatus === "COMPLETED";
@@ -460,7 +594,110 @@ function DiagnosticsContent() {
                   </div>
                 )}
 
-                {!isArrived ? (
+                {selectedEmp.checklistStatus === "COMPLETED" ? (
+                  <div className="space-y-4">
+                    {!stationRecord ? (
+                      <p className="text-xs text-slate-500">Loading result…</p>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold uppercase text-slate-500">Saved result</span>
+                          {stationRecord.record.reportStatus === "REPORT_PENDING" ? (
+                            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">Done – report pending</span>
+                          ) : (
+                            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">Complete</span>
+                          )}
+                        </div>
+                        {stationRecord.record.findingsSummary && (
+                          <div className="text-sm text-slate-800 bg-slate-50 border rounded-xl p-3">
+                            {stationRecord.record.findingsSummary}
+                            {stationRecord.record.isAbnormal && <span className="ml-2 text-rose-700 font-bold">(Abnormal)</span>}
+                          </div>
+                        )}
+                        <div className="space-y-1">
+                          {stationRecord.files.map((f: any) => (
+                            <div
+                              key={f.id}
+                              className={`flex items-center justify-between gap-2 text-xs border rounded-lg px-3 py-2 ${
+                                f.status === "REPLACED" ? "bg-slate-50 text-slate-400 line-through" : "bg-white"
+                              }`}
+                            >
+                              <a href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="font-semibold text-[#008C8C] truncate">
+                                {f.originalName}
+                              </a>
+                              <span className="text-slate-400 shrink-0">
+                                {f.status === "REPLACED" ? `replaced: ${f.replaceReason}` : f.uploadedByName}
+                              </span>
+                              {f.status === "ACTIVE" && !stationRecord.finalReviewLocked && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReplaceTarget(f.id);
+                                    replaceInputRef.current?.click();
+                                  }}
+                                  className="px-2 py-1 border rounded-md font-semibold text-slate-700 shrink-0"
+                                >
+                                  Replace
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          <input ref={replaceInputRef} type="file" accept="image/*,application/pdf" className="hidden" onChange={handleReplacePicked} />
+                        </div>
+                        {stationRecord.finalReviewLocked && (
+                          <p className="text-xs text-amber-800">The final report is signed. A Super Admin must reopen it before files can change.</p>
+                        )}
+                        {stationRecord.record.reportStatus === "REPORT_PENDING" && !stationRecord.finalReviewLocked && (
+                          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+                            <div className="text-xs font-bold text-amber-900">Attach the report now</div>
+                            <textarea
+                              rows={3}
+                              value={findingsSummary}
+                              onChange={(e) => setFindingsSummary(e.target.value)}
+                              placeholder="Findings / impression from the report *"
+                              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                            />
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              {attached.map((f) => (
+                                <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="px-2 py-1 bg-white border rounded-lg text-[#008C8C] font-semibold">
+                                  {f.name}
+                                </a>
+                              ))}
+                              <button type="button" onClick={startCamera} className="px-3 py-2 bg-teal-50 border border-teal-200 rounded-xl font-bold text-teal-800 inline-flex items-center gap-1">
+                                <Camera className="w-4 h-4" /> Photo
+                              </button>
+                              <label className="px-3 py-2 bg-slate-100 border border-slate-300 rounded-xl font-bold cursor-pointer inline-flex items-center gap-1">
+                                <Upload className="w-4 h-4" /> {uploading ? "Uploading…" : "Choose files"}
+                                <input type="file" multiple accept="image/*,application/pdf" onChange={handleFileUpload} className="hidden" />
+                              </label>
+                              <label className="flex items-center gap-1.5 ml-auto">
+                                <input type="checkbox" checked={isAbnormal} onChange={(e) => setIsAbnormal(e.target.checked)} />
+                                <span className="font-bold text-rose-700">Abnormal</span>
+                              </label>
+                            </div>
+                            {cameraActive && (
+                              <div className="relative aspect-video bg-black rounded-xl overflow-hidden max-w-md">
+                                <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover" />
+                                <div className="absolute bottom-3 inset-x-0 flex justify-center gap-2">
+                                  <button type="button" onClick={capturePhoto} className="px-4 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Snap</button>
+                                  <button type="button" onClick={stopCamera} className="px-3 py-1.5 bg-slate-800 text-white rounded-lg text-xs">Cancel</button>
+                                </div>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isSaving || uploading}
+                              onClick={handleAttachReport}
+                              className="px-5 py-2.5 bg-[#008C8C] text-white rounded-xl text-sm font-bold disabled:opacity-50"
+                            >
+                              {isSaving ? "Saving…" : "Attach report"}
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                ) : !isArrived ? (
                   <div className="p-8 border-2 border-dashed border-slate-200 rounded-xl text-center space-y-3 bg-slate-50/60">
                     <Clock className="w-8 h-8 text-slate-400 mx-auto" />
                     <div className="text-xs font-bold text-slate-700">Waiting for Employee Arrival</div>
@@ -476,7 +713,7 @@ function DiagnosticsContent() {
                   <div className="space-y-5">
                     <div className="space-y-1">
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                        {activeStation.replace("_", " ")} Clinical Findings *
+                        {activeStation.replace("_", " ")} Findings (required unless the report is attached later)
                       </label>
                       <textarea
                         rows={3}
@@ -504,15 +741,16 @@ function DiagnosticsContent() {
                             </button>
                           </div>
                         </div>
-                      ) : attachmentPreview ? (
-                        <div className="relative border-2 border-teal-500 rounded-xl p-2 bg-slate-50 max-w-sm">
-                          <img src={attachmentPreview} alt="Report preview" className="w-full h-40 object-contain rounded-lg" />
-                          <button type="button" onClick={() => setAttachmentPreview(null)} className="absolute top-3 right-3 p-1 bg-rose-600 text-white rounded-full">
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
                       ) : (
-                        <div className="flex flex-col sm:flex-row items-center gap-3">
+                        <div className="flex flex-col sm:flex-row flex-wrap items-center gap-3">
+                          {attached.map((f) => (
+                            <span key={f.id} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-teal-300 bg-teal-50 rounded-lg text-xs">
+                              <a href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="font-semibold text-teal-800">{f.name}</a>
+                              <button type="button" onClick={() => setAttached((a) => a.filter((x) => x.id !== f.id))} title="Remove from this result">
+                                <X className="w-3.5 h-3.5 text-rose-600" />
+                              </button>
+                            </span>
+                          ))}
                           <button
                             type="button"
                             disabled={selectedEmp.isLocked}
@@ -524,8 +762,8 @@ function DiagnosticsContent() {
                           </button>
                           <label className="w-full sm:w-auto px-4 py-2.5 bg-slate-100 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold flex items-center justify-center space-x-2 cursor-pointer">
                             <Upload className="w-4 h-4 text-slate-500" />
-                            <span>Browse Film / Strip File</span>
-                            <input type="file" accept="image/*,application/pdf" onChange={handleFileUpload} className="hidden" />
+                            <span>{uploading ? "Uploading…" : "Choose files (PDF / image)"}</span>
+                            <input type="file" multiple accept="image/*,application/pdf" onChange={handleFileUpload} className="hidden" />
                           </label>
                         </div>
                       )}
@@ -561,15 +799,28 @@ function DiagnosticsContent() {
               >
                 Clear
               </button>
-              <button
-                type="button"
-                onClick={handleSaveAndNext}
-                disabled={!selectedEmp || !isArrived || isSaving || selectedEmp?.isLocked}
-                className="px-6 py-2 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 flex items-center space-x-1.5"
-              >
-                <Check className="w-4 h-4" />
-                <span>{isSaving ? "Saving..." : "Save & Next"}</span>
-              </button>
+              {selectedEmp?.checklistStatus !== "COMPLETED" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveAndNext(true)}
+                    disabled={!selectedEmp || !isArrived || isSaving || uploading || selectedEmp?.isLocked}
+                    className="px-4 py-2 border border-amber-300 bg-amber-50 text-amber-900 rounded-xl text-xs font-bold disabled:opacity-50"
+                    title="The test is done now; attach the report file later from 'Reports pending'"
+                  >
+                    Done – attach report later
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveAndNext(false)}
+                    disabled={!selectedEmp || !isArrived || isSaving || uploading || selectedEmp?.isLocked}
+                    className="px-6 py-2 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 flex items-center space-x-1.5"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>{isSaving ? "Saving..." : "Save & Next"}</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

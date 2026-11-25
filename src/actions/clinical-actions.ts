@@ -33,6 +33,7 @@ import {
 import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
+import { pendingReportStations } from "@/lib/diagnostic-files";
 import { stationsForServiceStations } from "@/lib/station-routing";
 import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds } from "@/lib/visits";
 import {
@@ -1144,6 +1145,13 @@ export async function submitOfficeDoctorReview(params: {
     }
     if (params.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && !params.followUpDate) {
       throw new ValidationError("A follow-up date is required for Temporarily Unfit.");
+    }
+    // Phase 3A: every report file must be attached before the final sign-off.
+    const pendingReports = await pendingReportStations(params.employeeId, params.campId);
+    if (pendingReports.length) {
+      throw new ValidationError(
+        `Report(s) still pending: ${pendingReports.map((s) => s.replace(/_/g, " ")).join(", ")}. Attach them at the desk before signing.`
+      );
     }
 
     const doctorName = clinicianDisplayName(user);

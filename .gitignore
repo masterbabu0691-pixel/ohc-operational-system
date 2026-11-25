@@ -43,3 +43,6 @@ next-env.d.ts
 certificates
 # Local sample files from the business (contain real employee data) — never commit
 samples/
+
+# Local file storage for uploaded clinical documents (never commit)
+storage-data/

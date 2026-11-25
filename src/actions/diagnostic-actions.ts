@@ -1,7 +1,7 @@
 // src/actions/diagnostic-actions.ts
 "use server";
 
-import { db } from "@/db";
+import { db, withTransaction } from "@/db";
 import {
   employees,
   agencies,
@@ -11,6 +11,7 @@ import {
   doctorReviews,
   services,
   labParameterAliases,
+  files,
   stationTypeEnum,
 } from "@/db/schema";
 import { eq, and, desc, sql } from "drizzle-orm";
@@ -38,6 +39,7 @@ import {
 } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, optionalNumber, toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
+import { filesForRecords, isFinalReviewLocked, linkFilesToRecord, pendingReportStations } from "@/lib/diagnostic-files";
 
 function assertStation(station: string): Station {
   if (!stationTypeEnum.enumValues.includes(station as Station)) throw new ValidationError("Invalid station.");
@@ -277,6 +279,10 @@ export async function saveDiagnosticResult(params: {
   attachmentUrls?: string[];
   capturedAfterCamp?: boolean;
   extractedViaOcr?: boolean;
+  /** Uploaded file ids (via /api/files) to attach to this result. */
+  fileIds?: string[];
+  /** Phase 3A: test done at the desk now; the report file (and findings) are attached later. */
+  attachLater?: boolean;
   /** Ignored: the author is always the signed-in user. */
   enteredBy?: string;
 }) {
@@ -284,6 +290,14 @@ export async function saveDiagnosticResult(params: {
     const station = assertStation(params.station);
     const { user } = await requireStationWrite(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    const fileIds = params.fileIds ?? [];
+    if (params.attachLater && fileIds.length) {
+      throw new ValidationError("Choose either 'attach report later' or attach the file now, not both.");
+    }
+    // Lab results are the parameter values themselves; a written summary is optional there.
+    if (station !== "PATHOLOGY_LAB" && !params.attachLater && !String(params.findingsSummary || "").trim()) {
+      throw new ValidationError("Enter the findings, or choose 'Done – attach report later'.");
+    }
 
     const lockCheck = await db
       .select({ isLocked: stationChecklist.isLocked, arrivalStatus: stationChecklist.arrivalStatus })
@@ -315,40 +329,45 @@ export async function saveDiagnosticResult(params: {
     const recordId = `diag_${nanoid(10)}`;
 
     // New results are appended (a correction after unlock adds a new row; earlier rows are kept).
-    await db.insert(diagnosticRecords).values({
-      id: recordId,
-      employeeId: params.employeeId,
-      campId: params.campId,
-      serviceId,
-      serviceCode: params.serviceCode,
-      station,
-      structuredData: params.structuredData || {},
-      findingsSummary: String(params.findingsSummary || "").trim(),
-      isAbnormal: params.isAbnormal || false,
-      identityMismatch: params.identityMismatch || false,
-      identityMismatchNote: cleanText(params.identityMismatchNote),
-      attachmentUrls: params.attachmentUrls || [],
-      capturedAfterCamp: params.capturedAfterCamp || false,
-      extractedViaOcr: params.extractedViaOcr || false,
-      enteredBy: user.name,
+    // Result, file links and station status commit together.
+    await withTransaction(async (tx) => {
+      await tx.insert(diagnosticRecords).values({
+        id: recordId,
+        employeeId: params.employeeId,
+        campId: params.campId,
+        serviceId,
+        serviceCode: params.serviceCode,
+        station,
+        structuredData: params.structuredData || {},
+        findingsSummary: String(params.findingsSummary || "").trim(),
+        isAbnormal: params.isAbnormal || false,
+        identityMismatch: params.identityMismatch || false,
+        identityMismatchNote: cleanText(params.identityMismatchNote),
+        attachmentUrls: params.attachmentUrls || [],
+        capturedAfterCamp: params.capturedAfterCamp || false,
+        extractedViaOcr: params.extractedViaOcr || false,
+        reportStatus: params.attachLater ? "REPORT_PENDING" : "COMPLETE",
+        enteredBy: user.name,
+      });
+      await linkFilesToRecord(tx, fileIds, { recordId, employeeId: params.employeeId, campId: params.campId, station });
+      // The test itself is done (the person did the test) — only the report may follow later.
+      await tx
+        .update(stationChecklist)
+        .set({
+          status: "COMPLETED",
+          arrivalStatus: "COMPLETED",
+          isLocked: true,
+          completedAt: new Date(),
+          completedBy: user.name,
+        })
+        .where(
+          and(
+            eq(stationChecklist.employeeId, params.employeeId),
+            eq(stationChecklist.campId, params.campId),
+            eq(stationChecklist.station, station)
+          )
+        );
     });
-
-    await db
-      .update(stationChecklist)
-      .set({
-        status: "COMPLETED",
-        arrivalStatus: "COMPLETED",
-        isLocked: true,
-        completedAt: new Date(),
-        completedBy: user.name,
-      })
-      .where(
-        and(
-          eq(stationChecklist.employeeId, params.employeeId),
-          eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, station)
-        )
-      );
 
     await writeAudit(user, {
       action: "DIAGNOSTIC_RESULT_SAVED",
@@ -362,7 +381,8 @@ export async function saveDiagnosticResult(params: {
         isAbnormal: params.isAbnormal || false,
         identityMismatch: params.identityMismatch || false,
         extractedViaOcr: params.extractedViaOcr || false,
-        attachments: (params.attachmentUrls || []).length,
+        files: fileIds,
+        reportStatus: params.attachLater ? "REPORT_PENDING" : "COMPLETE",
       },
     });
 
@@ -580,11 +600,14 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
     for (const s of campConfig.services) defs.set(s.id, s);
     const contractedServices = effectiveIds.map((id) => defs.get(id)).filter((s): s is SnapshotService => Boolean(s));
 
+    // File metadata only (opened on demand via /api/files/:id — never re-sent as content).
+    const fileRows = await filesForRecords(diagRows.map((d) => d.id));
     return {
       employee: emp,
       agencyName: empRows[0]?.agencyName || "Direct Payroll",
       fieldExam: fieldExamRows[0] || null,
-      diagnostics: diagRows,
+      diagnostics: diagRows.map((d) => ({ ...d, files: fileRows.filter((f) => f.entityId === d.id && f.status === "ACTIVE") })),
+      pendingReports: await pendingReportStations(employeeId, campId),
       review: reviewRows[0] || null,
       contractedServices,
     };
@@ -666,6 +689,182 @@ export async function officeDoctorUpdateEmployeeData(params: {
       newState: { ...update, vitalsChanged, reason: cleanText(params.reason) },
     });
 
+    revalidatePath("/doctor/office");
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
+  }
+}
+
+// =========================================================================
+// Phase 3A — "attach report later", pending reports, file replacement
+// =========================================================================
+
+const DIAGNOSTIC_DESKS = ["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY"] as const;
+
+function assertDiagnosticDesk(station: string): Station {
+  if (!(DIAGNOSTIC_DESKS as readonly string[]).includes(station)) throw new ValidationError("Invalid diagnostic desk.");
+  return station as Station;
+}
+
+/** Employees at this desk whose test is done but whose report file is still pending. */
+export async function getPendingReports(campId: string, station: (typeof stationTypeEnum.enumValues)[number]) {
+  try {
+    const stn = assertDiagnosticDesk(station);
+    await requireStationRead(stn, campId);
+    const rows = await db
+      .select({
+        recordId: diagnosticRecords.id,
+        employeeId: diagnosticRecords.employeeId,
+        createdAt: diagnosticRecords.createdAt,
+        enteredBy: diagnosticRecords.enteredBy,
+        reportStatus: diagnosticRecords.reportStatus,
+        uhid: employees.uhid,
+        empCode: employees.empCode,
+        fullName: employees.fullName,
+        agencyName: agencies.name,
+      })
+      .from(diagnosticRecords)
+      .innerJoin(employees, eq(diagnosticRecords.employeeId, employees.id))
+      .leftJoin(agencies, eq(employees.agencyId, agencies.id))
+      .where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, stn)))
+      .orderBy(desc(diagnosticRecords.createdAt));
+    // Only the latest result per employee counts.
+    const seen = new Set<string>();
+    return rows.filter((r) => {
+      if (seen.has(r.employeeId)) return false;
+      seen.add(r.employeeId);
+      return r.reportStatus === "REPORT_PENDING";
+    });
+  } catch (err: unknown) {
+    console.error("getPendingReports error:", err);
+    return [];
+  }
+}
+
+/** Latest result at a desk for one employee, with its files (metadata only, never content). */
+export async function getStationRecord(
+  employeeId: string,
+  campId: string,
+  station: (typeof stationTypeEnum.enumValues)[number]
+) {
+  try {
+    const stn = assertStation(station);
+    const { user } = await requireStationRead(stn, campId);
+    await assertEmployeeInCamp(user, employeeId, campId);
+    const record = (
+      await db
+        .select({
+          id: diagnosticRecords.id,
+          findingsSummary: diagnosticRecords.findingsSummary,
+          isAbnormal: diagnosticRecords.isAbnormal,
+          reportStatus: diagnosticRecords.reportStatus,
+          enteredBy: diagnosticRecords.enteredBy,
+          createdAt: diagnosticRecords.createdAt,
+        })
+        .from(diagnosticRecords)
+        .where(
+          and(
+            eq(diagnosticRecords.employeeId, employeeId),
+            eq(diagnosticRecords.campId, campId),
+            eq(diagnosticRecords.station, stn)
+          )
+        )
+        .orderBy(desc(diagnosticRecords.createdAt))
+        .limit(1)
+    )[0];
+    if (!record) return null;
+    return { record, files: await filesForRecords([record.id]), finalReviewLocked: await isFinalReviewLocked(employeeId) };
+  } catch (err: unknown) {
+    console.error("getStationRecord error:", err);
+    return null;
+  }
+}
+
+async function loadRecordForChange(recordId: string) {
+  const rec = (await db.select().from(diagnosticRecords).where(eq(diagnosticRecords.id, recordId)).limit(1))[0];
+  if (!rec) throw new ValidationError("Result not found.");
+  const stn = assertDiagnosticDesk(rec.station);
+  // Same desk role or coordinator (owner decision 25-11-2026).
+  const { user } = await requireStationWrite(stn, rec.campId);
+  await assertEmployeeInCamp(user, rec.employeeId, rec.campId);
+  if (await isFinalReviewLocked(rec.employeeId)) {
+    throw new ValidationError("The final report is already signed. A Super Admin must reopen it before files can change.");
+  }
+  return { rec, user, stn };
+}
+
+/** Attach the report file(s) and findings to a test that was marked "done, report later". */
+export async function attachDiagnosticReport(params: {
+  recordId: string;
+  fileIds: string[];
+  findingsSummary: string;
+  isAbnormal?: boolean;
+}) {
+  try {
+    const { rec, user, stn } = await loadRecordForChange(params.recordId);
+    if (rec.reportStatus !== "REPORT_PENDING") throw new ValidationError("This result already has its report.");
+    if (!params.fileIds?.length) throw new ValidationError("Attach at least one report file or photo.");
+    const findings = String(params.findingsSummary || "").trim();
+    if (!findings) throw new ValidationError("Enter the findings for this report.");
+
+    await withTransaction(async (tx) => {
+      await linkFilesToRecord(tx, params.fileIds, { recordId: rec.id, employeeId: rec.employeeId, campId: rec.campId, station: stn });
+      await tx
+        .update(diagnosticRecords)
+        .set({
+          reportStatus: "COMPLETE",
+          findingsSummary: findings,
+          isAbnormal: Boolean(params.isAbnormal),
+          capturedAfterCamp: true,
+          updatedAt: new Date(),
+        })
+        .where(eq(diagnosticRecords.id, rec.id));
+    });
+
+    await writeAudit(user, {
+      action: "DIAGNOSTIC_REPORT_ATTACHED",
+      entityType: "DIAGNOSTIC_RECORD",
+      entityId: rec.id,
+      previousState: { reportStatus: rec.reportStatus, findingsSummary: rec.findingsSummary },
+      newState: { reportStatus: "COMPLETE", findingsSummary: findings, isAbnormal: Boolean(params.isAbnormal), files: params.fileIds },
+    });
+    revalidatePath("/diagnostics");
+    revalidatePath("/doctor/office");
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
+  }
+}
+
+/** Replace a wrong file. The old file is kept (marked REPLACED) with the reason. */
+export async function replaceDiagnosticFile(params: { recordId: string; oldFileId: string; newFileId: string; reason: string }) {
+  try {
+    const { rec, user, stn } = await loadRecordForChange(params.recordId);
+    const reason = String(params.reason || "").trim();
+    if (!reason) throw new ValidationError("Enter the reason for replacing the file.");
+    const old = (await db.select().from(files).where(eq(files.id, params.oldFileId)).limit(1))[0];
+    if (!old || old.entityType !== "DIAGNOSTIC_RECORD" || old.entityId !== rec.id || old.status !== "ACTIVE") {
+      throw new ValidationError("The file to replace was not found on this result.");
+    }
+
+    await withTransaction(async (tx) => {
+      await linkFilesToRecord(tx, [params.newFileId], { recordId: rec.id, employeeId: rec.employeeId, campId: rec.campId, station: stn });
+      await tx
+        .update(files)
+        .set({ status: "REPLACED", replacedByFileId: params.newFileId, replaceReason: reason, replacedAt: new Date(), replacedBy: user.name })
+        .where(eq(files.id, old.id));
+      await tx.update(diagnosticRecords).set({ updatedAt: new Date() }).where(eq(diagnosticRecords.id, rec.id));
+    });
+
+    await writeAudit(user, {
+      action: "DIAGNOSTIC_FILE_REPLACED",
+      entityType: "DIAGNOSTIC_RECORD",
+      entityId: rec.id,
+      previousState: { fileId: old.id, name: old.originalName, sha256: old.sha256 },
+      newState: { fileId: params.newFileId, reason },
+    });
+    revalidatePath("/diagnostics");
     revalidatePath("/doctor/office");
     return { success: true };
   } catch (err: unknown) {

@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
+import { fileUrl } from "@/lib/upload-client";
 
 type FitnessOption = "FIT" | "FIT_WITH_CONDITION" | "TEMPORARILY_UNFIT_FOLLOW_UP" | "UNFIT";
 
@@ -388,7 +389,27 @@ export default function OfficeDoctorPortal() {
                             <span>{diag.station.replace("_", " ")}</span>
                             {diag.isAbnormal && <span className="text-rose-600">ABNORMAL</span>}
                           </div>
-                          <div className="text-slate-600">{diag.findingsSummary}</div>
+                          {diag.reportStatus === "REPORT_PENDING" ? (
+                            <div className="font-bold text-amber-700">Test done – report not attached yet</div>
+                          ) : (
+                            <div className="text-slate-600">{diag.findingsSummary}</div>
+                          )}
+                          {/* Phase 3A: files open on demand as links (not reloaded every time) */}
+                          {Array.isArray(diag.files) && diag.files.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {diag.files.map((f: { id: string; originalName: string }) => (
+                                <a
+                                  key={f.id}
+                                  href={fileUrl(f.id)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-2 py-1 rounded-md border border-teal-200 bg-teal-50 font-semibold text-teal-800"
+                                >
+                                  Open {f.originalName}
+                                </a>
+                              ))}
+                            </div>
+                          )}
                           {Array.isArray(diag.attachmentUrls) &&
                             diag.attachmentUrls.map((url: string, idx: number) => (
                               <img
@@ -540,6 +561,12 @@ export default function OfficeDoctorPortal() {
                   </div>
 
                   <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-3">
+                    {dossier?.pendingReports?.length > 0 && (
+                      <span className="w-full text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+                        Cannot sign yet: report(s) pending for{" "}
+                        {dossier.pendingReports.map((s: string) => s.replace(/_/g, " ")).join(", ")}. Ask the desk to attach them.
+                      </span>
+                    )}
                     {signer && (
                       <>
                         <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
@@ -556,8 +583,8 @@ export default function OfficeDoctorPortal() {
                     )}
                     <button
                       type="submit"
-                      disabled={isSubmitting}
-                      className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md"
+                      disabled={isSubmitting || dossier?.pendingReports?.length > 0}
+                      className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md disabled:opacity-40"
                     >
                       {isSubmitting ? "Certifying..." : "Sign & Generate Medical Examination Report"}
                     </button>
