@@ -53,3 +53,53 @@ The old code keeps working after the migration because every change is additive,
 
 Roll back the Vercel deployment first. Then, only if needed, review and run `0001_phase1_security.rollback.sql`.
 That file explains which steps discard Phase 1 data. The new role values cannot be removed from the enum, but leaving them in place is harmless.
+
+---
+
+# Phase 2: Persons, Camp Visits, Exit Desk (same branch, apply together with Phase 1)
+
+## What this adds
+
+- Each real person has one permanent record and one UHID, with a separate visit per camp.
+  - Within a client, one Emp Code always means the same person, so returning employees are linked automatically.
+- Vyora staff get "possible same person" suggestions across clients. Nothing is merged automatically.
+- Each camp keeps a frozen copy of its package, so later package edits never change existing camps.
+- New Exit desk (`/exit`) and a live escaped/missing board on the Camp Coordinator page.
+- Check-in now creates the stations of the desks actually used.
+  - Vitals → reception + Nurse-Vitals.
+  - Vision → Nurse-Vision.
+  - Doctor exam → Field Doctor + Office Doctor.
+  - Blood test → Phlebotomy + Lab.
+- New UHIDs look like `VYOHC-2026-000016`. Already-issued UHIDs never change.
+
+## Already verified (25-11-2026) on an ANONYMISED copy of the live data (1,592 visits, 9 camps)
+
+- 0001 → 0002 → 0003 → 0004 applied cleanly, and re-running each was harmless.
+- Linking: 1,592 persons and employments created, and every visit linked.
+- UHIDs: the 14 issued UHIDs moved to their persons.
+- Snapshots: all 9 camps got one.
+- Duplicates: 3 duplicate station rows archived, 0 remaining.
+- 0004: apply → rollback → re-apply restored and re-applied exactly.
+- The app was run against that copy. The largest camp (523 employees) loads in about 1.7 s, and old signed reports still open.
+- Unit tests 141/141. End-to-end 121/121 on the test database.
+
+## Steps (after Phase 1 step 4, before deploying the code)
+
+Run each file in the Neon SQL Editor, **in this order**:
+
+1. `0002_phase2_persons_visits.sql`
+2. `0003_phase2_uhid_vyohc.sql`. Run it as ONE statement, because it contains a function.
+3. `0004_phase2_routing_data_fixes.sql`
+
+Then verify. All of the following must return `0`:
+```sql
+SELECT count(*) FROM employees WHERE person_id IS NULL OR client_employee_id IS NULL;
+SELECT count(*) FROM camps WHERE config_snapshot IS NULL;
+SELECT count(*) FROM (SELECT 1 FROM station_checklist GROUP BY employee_id, camp_id, station HAVING count(*) > 1) x;
+SELECT count(*) FROM client_packages WHERE active_service_ids ? 'srv_doc_exam';
+```
+
+## Rollback (Phase 2)
+
+Roll back the code first, then run `0004_…rollback.sql`, then `0002_…rollback.sql`. Re-run `0000_baseline_generate_next_uhid.sql` to restore the old UHID prefix.
+Read the notes inside `0002_…rollback.sql`: once returning employees exist, the old per-client rule cannot be restored, by design, so that no visits are lost.

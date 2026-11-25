@@ -33,6 +33,7 @@ import {
 import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
+import { stationsForServiceStations } from "@/lib/station-routing";
 import {
   SIGNED_REPORT_LOCKED_MESSAGE,
   isSignedReportReopenedSince,
@@ -153,8 +154,10 @@ export async function receptionCheckIn(params: {
     // Routing comes from THIS camp's frozen package (Phase 2), plus any person-specific extras.
     const campConfig = await getCampServiceConfig(params.campId);
     const activeServiceIds = customServiceIds && customServiceIds.length > 0 ? customServiceIds : campConfig.serviceIds;
-    const stationsSet = new Set<StationType>();
-    for (const s of await resolveServices(params.campId, activeServiceIds)) stationsSet.add(s.station as StationType);
+    // Desks that actually perform each contracted service (owner decision 25-11-2026).
+    const stationsSet = new Set<StationType>(
+      stationsForServiceStations((await resolveServices(params.campId, activeServiceIds)).map((s) => s.station))
+    );
 
     // Legacy fallback keyword mapping only if service IDs didn't match any definition
     if (stationsSet.size === 0 && activeServiceIds.length > 0) {
@@ -212,6 +215,23 @@ export async function receptionCheckIn(params: {
           )
           .onConflictDoNothing();
       }
+
+      // Reception's part of Vitals & Anthropometry is done once height AND weight are recorded.
+      // If either is missing, the station stays pending (never assumed).
+      await tx
+        .update(stationChecklist)
+        .set(
+          heightCm && weightKg
+            ? { arrivalStatus: "COMPLETED", status: "COMPLETED", completedAt: new Date(), completedBy: actor.name }
+            : { arrivalStatus: "PENDING", status: "PENDING", completedAt: null, completedBy: null }
+        )
+        .where(
+          and(
+            eq(stationChecklist.employeeId, params.employeeId),
+            eq(stationChecklist.campId, params.campId),
+            eq(stationChecklist.station, "VITALS_ANTHROPOMETRY")
+          )
+        );
     });
 
     await writeAudit(actor, {
@@ -376,6 +396,43 @@ export async function toggleEmployeeArrivalAtStation(params: {
 // 3. NURSING STATION (MANDATORY ARRIVED + EDIT LOCK)
 // =========================================================================
 
+/** Arrival + lock gate shared by the two nurse desks. Returns an error result or null. */
+async function nurseDeskGate(employeeId: string, campId: string, station: "NURSING_STATION" | "VISION_SCREENING") {
+  const row = (
+    await db
+      .select({ isLocked: stationChecklist.isLocked, arrivalStatus: stationChecklist.arrivalStatus })
+      .from(stationChecklist)
+      .where(
+        and(
+          eq(stationChecklist.employeeId, employeeId),
+          eq(stationChecklist.campId, campId),
+          eq(stationChecklist.station, station)
+        )
+      )
+      .limit(1)
+  )[0];
+  if (row?.isLocked) {
+    return { success: false as const, isLocked: true, error: "Entry is LOCKED. Request Camp Coordinator permission to rewrite." };
+  }
+  if (row?.arrivalStatus !== "ARRIVED") {
+    return { success: false as const, error: "Please click 'Mark As Arrived' first before saving." };
+  }
+  return null;
+}
+
+async function completeNurseDesk(employeeId: string, campId: string, station: "NURSING_STATION" | "VISION_SCREENING", by: string) {
+  await db
+    .update(stationChecklist)
+    .set({ arrivalStatus: "COMPLETED", status: "COMPLETED", isLocked: true, completedAt: new Date(), completedBy: by })
+    .where(
+      and(eq(stationChecklist.employeeId, employeeId), eq(stationChecklist.campId, campId), eq(stationChecklist.station, station))
+    );
+}
+
+/**
+ * Nurse-Vitals desk: BP, pulse, SpO2 (owner decision 25-11-2026: vitals and vision are
+ * separate desks run by different nurses). Vision is saved by submitVisionScreening.
+ */
 export async function submitNurseVitals(params: {
   employeeId: string;
   campId: string;
@@ -383,58 +440,34 @@ export async function submitNurseVitals(params: {
   bpDiastolic: string;
   pulseBpm: string;
   spo2: string;
-  visionDistRight: string;
-  visionDistLeft: string;
-  visionNearRight: string;
-  visionNearLeft: string;
-  colorVision: string;
+  /** Ignored: vision is recorded at the Nurse-Vision desk (submitVisionScreening). */
+  visionDistRight?: string;
+  visionDistLeft?: string;
+  visionNearRight?: string;
+  visionNearLeft?: string;
+  colorVision?: string;
   /** Ignored: the recorder is always the signed-in user. Kept for call compatibility. */
   nurseName?: string;
 }) {
   try {
     const { user } = await requireStationWrite("NURSING_STATION", params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
-
-    const existing = await db
-      .select({ isLocked: stationChecklist.isLocked, arrivalStatus: stationChecklist.arrivalStatus })
-      .from(stationChecklist)
-      .where(
-        and(
-          eq(stationChecklist.employeeId, params.employeeId),
-          eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, "NURSING_STATION")
-        )
-      )
-      .limit(1);
-
-    if (existing[0]?.isLocked) {
-      return {
-        success: false,
-        isLocked: true,
-        error: "Entry is LOCKED. Request Camp Coordinator permission to rewrite.",
-      };
-    }
-
-    if (existing[0]?.arrivalStatus !== "ARRIVED") {
-      return { success: false, error: "Please click 'Mark As Arrived' first before saving Nurse vitals." };
-    }
+    const gate = await nurseDeskGate(params.employeeId, params.campId, "NURSING_STATION");
+    if (gate) return gate;
 
     const values = {
       nurseBpSystolic: optionalNumber(params.bpSystolic, "BP systolic", CLINICAL_RANGES.bpSystolic),
       nurseBpDiastolic: optionalNumber(params.bpDiastolic, "BP diastolic", CLINICAL_RANGES.bpDiastolic),
       nursePulseBpm: optionalNumber(params.pulseBpm, "Pulse", CLINICAL_RANGES.pulseBpm),
       nurseSpo2: optionalNumber(params.spo2, "SpO2", CLINICAL_RANGES.spo2),
-      nurseVisionDistanceRight: cleanText(params.visionDistRight),
-      nurseVisionDistanceLeft: cleanText(params.visionDistLeft),
-      nurseVisionNearRight: cleanText(params.visionNearRight),
-      nurseVisionNearLeft: cleanText(params.visionNearLeft),
-      nurseColorVision: cleanText(params.colorVision),
     };
-    if (
-      values.nurseBpSystolic &&
-      values.nurseBpDiastolic &&
-      Number(values.nurseBpDiastolic) >= Number(values.nurseBpSystolic)
-    ) {
+    if (!Object.values(values).some(Boolean)) {
+      throw new ValidationError("Enter at least one vital sign (BP, pulse or SpO2).");
+    }
+    if ((values.nurseBpSystolic && !values.nurseBpDiastolic) || (!values.nurseBpSystolic && values.nurseBpDiastolic)) {
+      throw new ValidationError("Enter both systolic and diastolic BP.");
+    }
+    if (values.nurseBpSystolic && values.nurseBpDiastolic && Number(values.nurseBpDiastolic) >= Number(values.nurseBpSystolic)) {
       throw new ValidationError("Diastolic BP must be lower than systolic BP.");
     }
 
@@ -446,11 +479,6 @@ export async function submitNurseVitals(params: {
           nurseBpDiastolic: employees.nurseBpDiastolic,
           nursePulseBpm: employees.nursePulseBpm,
           nurseSpo2: employees.nurseSpo2,
-          nurseVisionDistanceRight: employees.nurseVisionDistanceRight,
-          nurseVisionDistanceLeft: employees.nurseVisionDistanceLeft,
-          nurseVisionNearRight: employees.nurseVisionNearRight,
-          nurseVisionNearLeft: employees.nurseVisionNearLeft,
-          nurseColorVision: employees.nurseColorVision,
           nurseRecordedAt: employees.nurseRecordedAt,
         })
         .from(employees)
@@ -462,23 +490,74 @@ export async function submitNurseVitals(params: {
       .update(employees)
       .set({ ...values, nurseRecordedAt: new Date() })
       .where(eq(employees.id, params.employeeId));
+    await completeNurseDesk(params.employeeId, params.campId, "NURSING_STATION", user.name);
 
-    await db
-      .update(stationChecklist)
-      .set({ arrivalStatus: "COMPLETED", isLocked: true, completedAt: new Date(), completedBy: user.name })
-      .where(
-        and(
-          eq(stationChecklist.employeeId, params.employeeId),
-          eq(stationChecklist.campId, params.campId),
-          eq(stationChecklist.station, "NURSING_STATION")
-        )
-      );
-
+    const wasRecorded = Boolean(previous?.nurseBpSystolic || previous?.nursePulseBpm || previous?.nurseSpo2);
     await writeAudit(user, {
-      action: previous?.nurseRecordedAt ? "NURSE_VITALS_CORRECTED" : "NURSE_VITALS_RECORDED",
+      action: wasRecorded ? "NURSE_VITALS_CORRECTED" : "NURSE_VITALS_RECORDED",
       entityType: "EMPLOYEE",
       entityId: params.employeeId,
-      previousState: previous?.nurseRecordedAt ? previous : null,
+      previousState: wasRecorded ? previous : null,
+      newState: values,
+    });
+
+    revalidatePath("/nurse");
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
+  }
+}
+
+/** Nurse-Vision desk: distance / near vision and colour vision. "Not tested" stays empty. */
+export async function submitVisionScreening(params: {
+  employeeId: string;
+  campId: string;
+  visionDistRight: string;
+  visionDistLeft: string;
+  visionNearRight: string;
+  visionNearLeft: string;
+  colorVision: string;
+}) {
+  try {
+    const { user } = await requireStationWrite("VISION_SCREENING", params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    const gate = await nurseDeskGate(params.employeeId, params.campId, "VISION_SCREENING");
+    if (gate) return gate;
+
+    const values = {
+      nurseVisionDistanceRight: cleanText(params.visionDistRight),
+      nurseVisionDistanceLeft: cleanText(params.visionDistLeft),
+      nurseVisionNearRight: cleanText(params.visionNearRight),
+      nurseVisionNearLeft: cleanText(params.visionNearLeft),
+      nurseColorVision: cleanText(params.colorVision),
+    };
+    if (!Object.values(values).some(Boolean)) {
+      throw new ValidationError("Record at least one vision result (distance, near or colour vision).");
+    }
+
+    const previous = (
+      await db
+        .select({
+          nurseVisionDistanceRight: employees.nurseVisionDistanceRight,
+          nurseVisionDistanceLeft: employees.nurseVisionDistanceLeft,
+          nurseVisionNearRight: employees.nurseVisionNearRight,
+          nurseVisionNearLeft: employees.nurseVisionNearLeft,
+          nurseColorVision: employees.nurseColorVision,
+        })
+        .from(employees)
+        .where(eq(employees.id, params.employeeId))
+        .limit(1)
+    )[0];
+
+    await db.update(employees).set(values).where(eq(employees.id, params.employeeId));
+    await completeNurseDesk(params.employeeId, params.campId, "VISION_SCREENING", user.name);
+
+    const wasRecorded = Boolean(previous && Object.values(previous).some(Boolean));
+    await writeAudit(user, {
+      action: wasRecorded ? "VISION_SCREENING_CORRECTED" : "VISION_SCREENING_RECORDED",
+      entityType: "EMPLOYEE",
+      entityId: params.employeeId,
+      previousState: wasRecorded ? previous : null,
       newState: values,
     });
 

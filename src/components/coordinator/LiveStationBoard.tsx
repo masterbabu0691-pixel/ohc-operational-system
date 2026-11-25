@@ -144,7 +144,10 @@ export function LiveStationBoard({ campId }: { campId: string }) {
                   return (
                     <React.Fragment key={s.station}>
                       <tr>
-                        <td className="py-2 pr-2 font-semibold text-[#002642]">{label(s.station)}</td>
+                        <td className="py-2 pr-2 font-semibold text-[#002642]">
+                          {label(s.station)}
+                          {s.postCamp && <span className="ml-1.5 text-[10px] font-bold text-slate-400">POST-CAMP</span>}
+                        </td>
                         <td className="py-2 px-2 text-right font-bold text-emerald-700">
                           {s.done}/{s.total}
                         </td>

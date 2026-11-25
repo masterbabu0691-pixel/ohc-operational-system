@@ -7,13 +7,25 @@ import {
   getStationEmployeesWithStatus,
   toggleEmployeeArrivalAtStation,
   submitNurseVitals,
+  submitVisionScreening,
   requestCorrectionUnlock,
 } from "@/actions/clinical-actions";
 import { Search, Building2, Lock, CheckCircle2, Clock, AlertTriangle } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
+// Owner decision 25-11-2026: vitals and vision are separate desks, usually run by two nurses.
+type Desk = "VITALS" | "VISION";
+const DESK_STATION: Record<Desk, "NURSING_STATION" | "VISION_SCREENING"> = {
+  VITALS: "NURSING_STATION",
+  VISION: "VISION_SCREENING",
+};
+const DISTANCE_OPTIONS = ["6/6", "6/9", "6/12", "6/18", "6/24", "6/36", "6/60"];
+const NEAR_OPTIONS = ["N6", "N8", "N10", "N12", "N18", "N24", "N36"];
+
 export default function NurseStationPage() {
+  const [desk, setDesk] = useState<Desk>("VITALS");
+  const station = DESK_STATION[desk];
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
   const [employees, setEmployees] = useState<any[]>([]);
@@ -47,8 +59,9 @@ export default function NurseStationPage() {
 
   const loadList = async () => {
     if (!selectedCampId) return;
-    const list = await getStationEmployeesWithStatus(selectedCampId, "NURSING_STATION");
-    setEmployees(list);
+    const list = await getStationEmployeesWithStatus(selectedCampId, station);
+    // Vision desk: only employees whose package includes vision (they have a Vision station).
+    setEmployees(desk === "VISION" ? list.filter((e) => e.checklistId) : list);
     if (selectedEmp) {
       const updated = list.find((e) => e.id === selectedEmp.id);
       if (updated) setSelectedEmp(updated);
@@ -56,8 +69,9 @@ export default function NurseStationPage() {
   };
 
   useEffect(() => {
+    setSelectedEmp(null);
     loadList();
-  }, [selectedCampId]);
+  }, [selectedCampId, desk]);
 
   const handleSelectEmployee = (emp: any) => {
     setSelectedEmp(emp);
@@ -77,7 +91,7 @@ export default function NurseStationPage() {
     const res = await toggleEmployeeArrivalAtStation({
       employeeId: selectedEmp.id,
       campId: selectedCampId,
-      station: "NURSING_STATION",
+      station,
     });
     if (res.success) {
       setSelectedEmp({ ...selectedEmp, arrivalStatus: res.arrivalStatus });
@@ -93,28 +107,27 @@ export default function NurseStationPage() {
     if (!selectedEmp) return;
 
     if (selectedEmp.arrivalStatus !== "ARRIVED") {
-      alert("Mandatory Rule: Please click 'Mark As Arrived' first before saving Nurse vitals.");
+      alert("Mandatory Rule: Please click 'Mark As Arrived' first before saving.");
       return;
     }
 
     setIsSaving(true);
-    const res = await submitNurseVitals({
-      employeeId: selectedEmp.id,
-      campId: selectedCampId,
-      bpSystolic,
-      bpDiastolic,
-      pulseBpm,
-      spo2,
-      visionDistRight,
-      visionDistLeft,
-      visionNearRight,
-      visionNearLeft,
-      colorVision,
-    });
+    const res =
+      desk === "VITALS"
+        ? await submitNurseVitals({ employeeId: selectedEmp.id, campId: selectedCampId, bpSystolic, bpDiastolic, pulseBpm, spo2 })
+        : await submitVisionScreening({
+            employeeId: selectedEmp.id,
+            campId: selectedCampId,
+            visionDistRight,
+            visionDistLeft,
+            visionNearRight,
+            visionNearLeft,
+            colorVision,
+          });
     setIsSaving(false);
 
     if (res.success) {
-      alert(`Vitals recorded for ${selectedEmp.fullName}! Moving to next desk...`);
+      alert(`${desk === "VITALS" ? "Vitals" : "Vision"} recorded for ${selectedEmp.fullName}.`);
       setSelectedEmp(null);
       loadList();
     } else {
@@ -127,7 +140,7 @@ export default function NurseStationPage() {
     const res = await requestCorrectionUnlock({
       campId: selectedCampId,
       employeeId: selectedEmp.id,
-      station: "NURSING_STATION",
+      station,
       reason: unlockReason,
     });
     if (res.success) {
@@ -158,12 +171,28 @@ export default function NurseStationPage() {
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
-            <h1 className="text-2xl font-black text-[#002642]">Nurse Workstation</h1>
-            <p className="text-xs text-slate-500">Measure Blood Pressure, Pulse, SpO2, and Vision screening.</p>
+            <h1 className="text-2xl font-black text-[#002642]">
+              Nurse Workstation: {desk === "VITALS" ? "Vitals Desk" : "Vision Desk"}
+            </h1>
+            <p className="text-xs text-slate-500">
+              {desk === "VITALS" ? "Blood pressure, pulse and SpO2." : "Distance & near vision and colour vision."}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <StationAttendanceBar campId={selectedCampId} stationName="NURSE" />
+            <div className="flex bg-slate-200/70 p-1 rounded-xl text-sm font-bold" role="tablist" aria-label="Nurse desk">
+              {(["VITALS", "VISION"] as Desk[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setDesk(d)}
+                  className={`px-4 py-2 rounded-lg ${desk === d ? "bg-white text-[#002642] shadow-xs" : "text-slate-600"}`}
+                >
+                  {d === "VITALS" ? "Vitals desk" : "Vision desk"}
+                </button>
+              ))}
+            </div>
+            <StationAttendanceBar campId={selectedCampId} stationName={station} />
             <select
               value={selectedCampId}
               onChange={(e) => setSelectedCampId(e.target.value)}
@@ -269,7 +298,7 @@ export default function NurseStationPage() {
                 {!isArrived && selectedEmp.arrivalStatus !== "COMPLETED" && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-900 flex items-center space-x-2">
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Mandatory: Click &quot;Mark As Arrived&quot; above before saving Nurse vitals.</span>
+                    <span>Mandatory: Click &quot;Mark As Arrived&quot; above before saving.</span>
                   </div>
                 )}
 
@@ -292,91 +321,60 @@ export default function NurseStationPage() {
                   </span>
                 </div>
 
-                {/* Blank Inputs with Grey Placeholders */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">BP Systolic *</label>
-                    <input
-                      type="number"
-                      required
-                      disabled={selectedEmp.isLocked}
-                      placeholder="120"
-                      value={bpSystolic}
-                      onChange={(e) => setBpSystolic(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-[#002642] placeholder:text-slate-400 placeholder:font-normal disabled:bg-slate-100"
-                    />
+                {desk === "VITALS" ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {[
+                      ["BP Systolic *", bpSystolic, setBpSystolic, "120"],
+                      ["BP Diastolic *", bpDiastolic, setBpDiastolic, "80"],
+                      ["Pulse (bpm) *", pulseBpm, setPulseBpm, "72"],
+                      ["SpO2 (%) *", spo2, setSpo2, "99"],
+                    ].map(([lbl, val, setter, ph]) => (
+                      <div key={lbl as string}>
+                        <label className="block text-xs font-medium text-slate-600 mb-1">{lbl as string}</label>
+                        <input
+                          type="number"
+                          required
+                          disabled={selectedEmp.isLocked}
+                          placeholder={ph as string}
+                          value={val as string}
+                          onChange={(e) => (setter as (v: string) => void)(e.target.value)}
+                          className="w-full px-3 py-3 border border-slate-300 rounded-xl text-base font-bold text-[#002642] placeholder:text-slate-400 placeholder:font-normal disabled:bg-slate-100"
+                        />
+                      </div>
+                    ))}
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">BP Diastolic *</label>
-                    <input
-                      type="number"
-                      required
-                      disabled={selectedEmp.isLocked}
-                      placeholder="80"
-                      value={bpDiastolic}
-                      onChange={(e) => setBpDiastolic(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-[#002642] placeholder:text-slate-400 placeholder:font-normal disabled:bg-slate-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">Pulse (bpm) *</label>
-                    <input
-                      type="number"
-                      required
-                      disabled={selectedEmp.isLocked}
-                      placeholder="72"
-                      value={pulseBpm}
-                      onChange={(e) => setPulseBpm(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-[#002642] placeholder:text-slate-400 placeholder:font-normal disabled:bg-slate-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">SpO2 (%) *</label>
-                    <input
-                      type="number"
-                      required
-                      disabled={selectedEmp.isLocked}
-                      placeholder="99"
-                      value={spo2}
-                      onChange={(e) => setSpo2(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold text-[#002642] placeholder:text-slate-400 placeholder:font-normal disabled:bg-slate-100"
-                    />
-                  </div>
-                </div>
-
-                {/* Vision Screening — Phase 1: no defaults; untested values are saved as "not recorded" */}
-                <div className="pt-3 border-t border-slate-100 space-y-3">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">Vision Screening</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                    <div>
-                      <label className="block font-medium mb-1">Dist. Right</label>
-                      <select disabled={selectedEmp.isLocked} value={visionDistRight} onChange={(e) => setVisionDistRight(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-[#002642]">
-                        <option value="">Not tested</option>
-                        <option value="6/6">6/6</option>
-                        <option value="6/9">6/9</option>
-                        <option value="6/12">6/12</option>
-                        <option value="6/18">6/18</option>
-                        <option value="6/24">6/24</option>
-                        <option value="6/36">6/36</option>
-                        <option value="6/60">6/60</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Dist. Left</label>
-                      <select disabled={selectedEmp.isLocked} value={visionDistLeft} onChange={(e) => setVisionDistLeft(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-[#002642]">
-                        <option value="">Not tested</option>
-                        <option value="6/6">6/6</option>
-                        <option value="6/9">6/9</option>
-                        <option value="6/12">6/12</option>
-                        <option value="6/18">6/18</option>
-                        <option value="6/24">6/24</option>
-                        <option value="6/36">6/36</option>
-                        <option value="6/60">6/60</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Color Vision</label>
-                      <select disabled={selectedEmp.isLocked} value={colorVision} onChange={(e) => setColorVision(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl font-bold text-[#002642]">
+                ) : (
+                  /* Vision desk: no defaults; anything not tested stays empty ("not recorded") */
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                    {[
+                      ["Distance vision: Right", visionDistRight, setVisionDistRight, DISTANCE_OPTIONS],
+                      ["Distance vision: Left", visionDistLeft, setVisionDistLeft, DISTANCE_OPTIONS],
+                      ["Near vision: Right", visionNearRight, setVisionNearRight, NEAR_OPTIONS],
+                      ["Near vision: Left", visionNearLeft, setVisionNearLeft, NEAR_OPTIONS],
+                    ].map(([lbl, val, setter, opts]) => (
+                      <div key={lbl as string}>
+                        <label className="block font-medium mb-1">{lbl as string}</label>
+                        <select
+                          disabled={selectedEmp.isLocked}
+                          value={val as string}
+                          onChange={(e) => (setter as (v: string) => void)(e.target.value)}
+                          className="w-full px-3 py-3 border border-slate-300 rounded-xl font-bold text-[#002642]"
+                        >
+                          <option value="">Not tested</option>
+                          {(opts as string[]).map((o) => (
+                            <option key={o} value={o}>{o}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                    <div className="sm:col-span-2">
+                      <label className="block font-medium mb-1">Colour vision</label>
+                      <select
+                        disabled={selectedEmp.isLocked}
+                        value={colorVision}
+                        onChange={(e) => setColorVision(e.target.value)}
+                        className="w-full px-3 py-3 border border-slate-300 rounded-xl font-bold text-[#002642]"
+                      >
                         <option value="">Not tested</option>
                         <option value="Normal">Normal</option>
                         <option value="Red green deficiency">Red green deficiency</option>
@@ -385,7 +383,7 @@ export default function NurseStationPage() {
                       </select>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <div className="pt-4 border-t border-slate-100 flex justify-end">
                   <button
@@ -393,13 +391,13 @@ export default function NurseStationPage() {
                     disabled={isSaving || selectedEmp.isLocked}
                     className="px-6 py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-md transition disabled:opacity-40"
                   >
-                    {selectedEmp.isLocked ? "Locked" : isSaving ? "Saving Vitals..." : "Save Vitals & Send to Next"}
+                    {selectedEmp.isLocked ? "Locked" : isSaving ? "Saving..." : desk === "VITALS" ? "Save Vitals" : "Save Vision"}
                   </button>
                 </div>
               </form>
             ) : (
               <div className="text-center py-20 text-slate-400 text-xs">
-                Select a checked-in patient from the left queue to record vitals.
+                Select a checked-in patient from the left queue.
               </div>
             )}
           </div>
@@ -417,7 +415,7 @@ export default function NurseStationPage() {
               rows={3}
               value={unlockReason}
               onChange={(e) => setUnlockReason(e.target.value)}
-              placeholder="Explain why Nurse vitals need correction..."
+              placeholder="Explain why this entry needs correction..."
               className="w-full p-2.5 border border-slate-300 rounded-xl text-xs"
             />
             <div className="flex justify-end space-x-2">

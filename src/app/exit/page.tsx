@@ -190,20 +190,21 @@ export default function ExitDeskPage() {
                 <div className="flex flex-wrap gap-2">
                   {selected.stations.map((s) => {
                     const done = ["COMPLETED", "SKIPPED", "NA"].includes(s.status);
+                    const postCamp = !selected.pending.includes(s.station) && !done;
                     return (
                       <span
                         key={s.station}
                         className={`px-3 py-1.5 rounded-lg text-xs font-bold border ${
                           done
                             ? "bg-emerald-50 border-emerald-200 text-emerald-800"
-                            : s.station === "OFFICE_DOCTOR_REVIEW"
+                            : postCamp
                             ? "bg-slate-50 border-slate-200 text-slate-500"
                             : "bg-rose-50 border-rose-300 text-rose-800"
                         }`}
                       >
                         {done ? "✓ " : "• "}
                         {label(s.station)}
-                        {s.station === "OFFICE_DOCTOR_REVIEW" && !done ? " (after camp)" : ""}
+                        {postCamp ? " (post-camp)" : ""}
                       </span>
                     );
                   })}

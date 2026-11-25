@@ -180,11 +180,19 @@ let uhidA1;
   check("Check-in without height/weight stores NO BMI (previously 22.0)", r1.value?.success === true && (r1.value?.bmi === null || r1.value?.bmi === "$undefined" || r1.value?.bmi === undefined), JSON.stringify(r1.value));
   uhidA1 = r1.value?.uhid;
   check("Permanent UHID issued in the new VYOHC format", /^VYOHC-\d{4}-\d{6}$/.test(uhidA1 || ""), uhidA1);
+  // Routing (owner decision 25-11-2026): stations follow the desks actually used.
+  const st1 = Object.fromEntries((await dbq("select station, arrival_status from station_checklist where employee_id='emp_testA1'")).map((r) => [r.station, r.arrival_status]));
+  const expected = ["VITALS_ANTHROPOMETRY", "NURSING_STATION", "VISION_SCREENING", "PHLEBOTOMY", "PATHOLOGY_LAB", "CHEST_XRAY", "ECG", "FIELD_DOCTOR_EXAM", "OFFICE_DOCTOR_REVIEW"];
+  check("Check-in creates the stations of the desks actually used (incl. Nurse, Phlebotomy, Field + Office Doctor)",
+    expected.every((s) => s in st1) && !("DOCTOR_EXAMINATION" in st1), Object.keys(st1).join(","));
+  check("Reception vitals stay PENDING when height/weight are missing", st1.VITALS_ANTHROPOMETRY === "PENDING");
   const recepEdit = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.reception });
   check("RECEPTIONIST cannot change an existing check-in (needs Coordinator/Super Admin)", refused(recepEdit), recepEdit.value?.error);
   const r2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.coordinator, path: "/reception" });
   check("Coordinator correction keeps the SAME UHID (previously regenerated)", r2.value?.uhid === uhidA1, `${uhidA1} -> ${r2.value?.uhid}`);
   check("BMI is calculated when height and weight are entered", r2.value?.bmi === "23.7", r2.value?.bmi);
+  const vit = (await dbq("select arrival_status s from station_checklist where employee_id='emp_testA1' and station='VITALS_ANTHROPOMETRY'"))[0]?.s;
+  check("Reception vitals marked DONE once height and weight are recorded", vit === "COMPLETED", vit);
   const bad = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA2", campId: "cmp_testA", heightCm: "1720", weightKg: "70" }], { cookie: S.reception });
   check("Implausible height (1720 cm) is rejected, not stored", bad.value?.success === false, bad.value?.error);
   await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA2", campId: "cmp_testA", heightCm: "165", weightKg: "60" }], { cookie: S.reception });
@@ -204,6 +212,17 @@ let uhidA1;
   check("Nurse saves valid vitals", ok.value?.success === true, ok.value?.error);
   const relock = await call("clinical-actions.submitNurseVitals", [{ employeeId: "emp_testA1", campId: "cmp_testA", bpSystolic: "130", bpDiastolic: "85", pulseBpm: "72", spo2: "98", visionDistRight: "", visionDistLeft: "", visionNearRight: "", visionNearLeft: "", colorVision: "" }], { cookie: S.nurse });
   check("Saved nurse entry is locked against silent edits", relock.value?.success === false && relock.value?.isLocked === true);
+  // Two nurse desks (owner decision 25-11-2026): vision is NOT saved by the vitals desk.
+  const visAfterVitals = (await dbq("select nurse_vision_dist_right v, (select arrival_status from station_checklist where employee_id='emp_testA1' and station='VISION_SCREENING') s from employees where id='emp_testA1'"))[0];
+  check("Vitals desk does not record vision (separate Vision desk)", visAfterVitals.v === null && visAfterVitals.s === "PENDING", JSON.stringify(visAfterVitals));
+  const visNoArrive = await call("clinical-actions.submitVisionScreening", [{ employeeId: "emp_testA1", campId: "cmp_testA", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "N6", visionNearLeft: "N8", colorVision: "Normal" }], { cookie: S.nurse, path: "/nurse" });
+  check("Vision desk also requires 'Mark as Arrived' first", refused(visNoArrive));
+  await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "VISION_SCREENING" }], { cookie: S.nurse, path: "/nurse" });
+  const visEmpty = await call("clinical-actions.submitVisionScreening", [{ employeeId: "emp_testA1", campId: "cmp_testA", visionDistRight: "", visionDistLeft: "", visionNearRight: "", visionNearLeft: "", colorVision: "" }], { cookie: S.nurse, path: "/nurse" });
+  check("Vision desk refuses an all-empty save (nothing is assumed)", refused(visEmpty), visEmpty.value?.error);
+  const visOk = await call("clinical-actions.submitVisionScreening", [{ employeeId: "emp_testA1", campId: "cmp_testA", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "N6", visionNearLeft: "N8", colorVision: "Normal" }], { cookie: S.nurse, path: "/nurse" });
+  const visRow = (await dbq("select e.nurse_vision_near_left n, c.arrival_status s, c.is_locked l from employees e join station_checklist c on c.employee_id=e.id and c.station='VISION_SCREENING' where e.id='emp_testA1'"))[0];
+  check("Vision desk records distance, NEAR and colour vision and locks the entry", visOk.value?.success === true && visRow.n === "N8" && visRow.s === "COMPLETED" && visRow.l === true, visOk.value?.error || JSON.stringify(visRow));
   const phleboAsNurse = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testA1", campId: "cmp_testA", scannedBarcode: "KIT-1", bloodCollected: true, urineCollected: true }], { cookie: S.nurse });
   check("NURSE cannot record phlebotomy", !phleboAsNurse.executed || refused(phleboAsNurse));
   // FIELD_DOCTOR may open /doctor/field, where the shared station actions live; nursing writes must still be refused.
@@ -280,7 +299,7 @@ const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "N
 }
 
 // ================================================================ PHASE 2
-const ALL_PKG_SERVICES = ["srv_vitals", "srv_nursing", "srv_cbc", "srv_phlebo", "srv_ecg", "srv_xray", "srv_field_exam", "srv_office_review"];
+const ALL_PKG_SERVICES = ["srv_vitals", "srv_vision", "srv_cbc", "srv_xray", "srv_ecg", "srv_doctor_exam"];
 const personOf = async (empId) => (await dbq("select person_id from employees where id=$1", [empId]))[0]?.person_id;
 
 // --- P1: returning employee (one person per Emp Code per company)
@@ -346,6 +365,7 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const f = await call("exit-actions.findVisitsForExit", ["cmp_testA", uhidA1], { cookie: S.reception, path: "/exit" });
   const v = (f.value || [])[0];
   check("Exit desk finds the employee by UHID with pending stations", v?.id === "emp_testA1" && v.pending.length > 0, JSON.stringify(v?.pending));
+  check("Post-camp work (lab results, office doctor sign-off) never counts as pending at exit", v && !v.pending.includes("PATHOLOGY_LAB") && !v.pending.includes("OFFICE_DOCTOR_REVIEW"), JSON.stringify(v?.pending));
   const noReason = await call("exit-actions.confirmExit", [{ employeeId: "emp_testA1", campId: "cmp_testA" }], { cookie: S.reception, path: "/exit" });
   check("Leaving with pending stations needs a reason", refused(noReason), noReason.value?.error);
   const esc = await call("exit-actions.confirmExit", [{ employeeId: "emp_testA1", campId: "cmp_testA", reason: "Left for shift" }], { cookie: S.reception, path: "/exit" });

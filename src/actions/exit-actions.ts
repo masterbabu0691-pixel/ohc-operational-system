@@ -12,6 +12,7 @@ import { assertCampAccess, assertEmployeeInCamp, requireUser } from "@/lib/authz
 import { writeAudit } from "@/lib/audit";
 import { EXIT_DESK_ROLES, OVERSIGHT_READ_ROLES, UNLOCK_APPROVER_ROLES } from "@/lib/policy";
 import { ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
+import { POST_CAMP_STATIONS } from "@/lib/station-routing";
 
 const DONE_STATES = new Set(["COMPLETED", "SKIPPED", "NA"]);
 
@@ -32,9 +33,9 @@ const STATION_ORDER = [
   "OFFICE_DOCTOR_REVIEW",
 ];
 
-// The office doctor's final review normally happens after the camp day, so it never makes
-// someone "escaped" at the exit desk.
-const NOT_REQUIRED_BEFORE_EXIT = new Set(["OFFICE_DOCTOR_REVIEW"]);
+// Owner's camp model (25-11-2026): only IN-CAMP stations can make someone ESCAPED.
+// Post-camp work (laboratory, office doctor review & sign-off, MRD) happens after the camp day.
+const NOT_REQUIRED_BEFORE_EXIT = new Set<string>(POST_CAMP_STATIONS);
 
 async function stationsForVisit(employeeId: string, campId: string) {
   const rows = await db
@@ -265,6 +266,7 @@ export async function getLiveStationBoard(campId: string) {
       })
       .map(([station, s]) => ({
         station,
+        postCamp: NOT_REQUIRED_BEFORE_EXIT.has(station),
         total: s.total,
         done: s.done,
         inQueueCount: s.inQueue.length,

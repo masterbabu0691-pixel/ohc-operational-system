@@ -5,6 +5,7 @@ import { db, withTransaction } from "@/db";
 import { employees, camps, agencies, services, stationChecklist, persons } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
+import { stationsForServiceStations } from "@/lib/station-routing";
 import { resolveIdentity } from "@/lib/visits";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
@@ -148,7 +149,8 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
 
     const empId = `emp_${nanoid(10)}`;
     const finalEmpCode = cleanText(input.empCode)?.toUpperCase() || `WALKIN-${nanoid(5).toUpperCase()}`;
-    const stations = Array.from(new Set((await resolveServices(input.campId, serviceIds)).map((s) => s.station)));
+    // Desks that actually perform each service (owner decision 25-11-2026).
+    const stations = stationsForServiceStations((await resolveServices(input.campId, serviceIds)).map((s) => s.station));
     // Pre-issue a UHID outside the transaction (sequence gaps are harmless); used only if the
     // person does not already have one.
     const freshUhid = await generateNextUhid();
@@ -205,9 +207,11 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
             id: `chk_${nanoid(10)}`,
             employeeId: empId,
             campId: input.campId,
-            station: station as (typeof stationChecklist.$inferInsert)["station"],
-            status: "PENDING",
-            arrivalStatus: "PENDING" as const,
+            station,
+            // Reception's part of Vitals & Anthropometry is done when height AND weight are recorded.
+            ...(station === "VITALS_ANTHROPOMETRY" && heightCm && weightKg
+              ? { status: "COMPLETED", arrivalStatus: "COMPLETED" as const, completedAt: new Date(), completedBy: actor.name }
+              : { status: "PENDING", arrivalStatus: "PENDING" as const }),
             isLocked: false,
           }))
         );

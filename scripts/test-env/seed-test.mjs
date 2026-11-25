@@ -33,6 +33,9 @@ const services = [
   ["srv_xray", "SRV_XRAY", "Chest X-Ray (PA View)", "CHEST_XRAY", "DIAGNOSTICS", "X-Ray"],
   ["srv_field_exam", "SRV_FIELD_EXAM", "Field Doctor Physical Exam", "FIELD_DOCTOR_EXAM", "DOCTOR_FITNESS", "General"],
   ["srv_office_review", "SRV_OFFICE_REVIEW", "Office Doctor Fitness Review", "OFFICE_DOCTOR_REVIEW", "DOCTOR_FITNESS", "General"],
+  // Same catalogue entries the live system uses:
+  ["srv_vision", "SRV_VISION", "Vision Screening", "VISION_SCREENING", "VITALS_ANTHROPOMETRY", "General"],
+  ["srv_doctor_exam", "SRV_DOC_EXAM", "Doctor Systemic Exam & Fitness", "DOCTOR_EXAMINATION", "DOCTOR_FITNESS", "General"],
 ];
 for (const [id, code, name, station, main, sub] of services) {
   await q(
@@ -41,7 +44,9 @@ for (const [id, code, name, station, main, sub] of services) {
     [id, code, name, station, main, sub, JSON.stringify({ fields: [] })]
   );
 }
-const pkgServices = services.map((s) => s[0]);
+// Package mirrors the LIVE layout; desks come from the routing map
+// (vitals → reception + nurse vitals, blood test → phlebotomy + lab, doctor exam → field + office).
+const pkgServices = ["srv_vitals", "srv_vision", "srv_cbc", "srv_xray", "srv_ecg", "srv_doctor_exam"];
 
 // --- Two clients (A and B) for isolation testing
 for (const c of ["A", "B"]) {
@@ -59,7 +64,7 @@ for (const c of ["A", "B"]) {
     packageId: `pkg_test${c}`,
     packageName: `TEST Package ${c}`,
     serviceIds: pkgServices,
-    services: services.map(([id, code, name, station, main, sub]) => ({
+    services: services.filter((s) => pkgServices.includes(s[0])).map(([id, code, name, station, main, sub]) => ({
       id, code, name, station, mainCategory: main, subCategory: sub, schemaDefinition: { fields: [] }, isActive: true,
     })),
     snapshotAt: new Date().toISOString(),
