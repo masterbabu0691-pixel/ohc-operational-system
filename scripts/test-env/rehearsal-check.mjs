@@ -70,6 +70,21 @@ check("Office doctor opens an existing signed record (old data still readable)",
 const mrd = await call("getCampMrdRecords", [signed.camp_id], sa, "/mrd");
 check("MRD camp records load", Array.isArray(mrd.value?.employees) && mrd.value.employees.length > 0, `${mrd.value?.employees?.length} employees`);
 
+// Phase 3B: lab desk on real data — only real library parameters, no placeholder / fallback fields
+const lab = await login("lab@test.vyora.local");
+const lib = new Set((await sql.query("select canonical_key k from lab_parameter_aliases")).map((r) => r.k));
+const lq = await call("getLabQueue", [checkedInCamp], lab, "/lab");
+const keys = (lq.value || []).flatMap((e) => (e.labTests || []).flatMap((t) => t.keys));
+const unknown = Array.from(new Set(keys.filter((k) => !lib.has(k))));
+check("Lab queue loads on real data with only real parameters (no placeholders / Widal fallback)",
+  Array.isArray(lq.value) && lq.value.length > 0 && unknown.length === 0 && !keys.includes("widal"),
+  `${lq.value?.length} patients, params: ${Array.from(new Set(keys)).join(",")}${unknown.length ? " UNKNOWN: " + unknown.join(",") : ""}`);
+const oldLab = (await sql.query("select employee_id, camp_id from diagnostic_records where station='PATHOLOGY_LAB' and structured_data ? 'hemoglobin' limit 1"))[0];
+if (oldLab) {
+  const od = await call("getEmployeeFullDossier", [oldLab.employee_id, oldLab.camp_id], doc, "/doctor/office");
+  check("An older lab result (old value names) still opens for the Office Doctor", (od.value?.diagnostics || []).some((d) => d.station === "PATHOLOGY_LAB"));
+}
+
 const pre = (await sql.query("select id, camp_id from employees where check_in_status='PRE_REGISTERED' limit 1"))[0];
 const ci = await call("receptionCheckIn", [{ employeeId: pre.id, campId: pre.camp_id, heightCm: "170", weightKg: "70" }], rec, "/reception");
 check("First check-in after migration issues VYOHC-2026-000016", ci.value?.uhid === "VYOHC-2026-000016", ci.value?.uhid ?? ci.value?.error);

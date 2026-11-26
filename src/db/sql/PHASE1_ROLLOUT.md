@@ -160,4 +160,4 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
   - It adds the standard parameter list and standard lab tests (short CBC, real Lipid Profile).
   - It corrects SRV_CBC / SRV_BS / SRV_LIPID on live, including camps' frozen package copies.
 - Reference ranges are DEFAULTS marked "Not checked by doctor". A doctor must check them, and Super Admin records the doctor's name in Admin > Services.
-- Verified on the private test database (e2e 183/183). Not yet run on the anonymised live copy.
+- Verified on the private test database (e2e 183/183) and rehearsed 26-11-2026 on a fresh anonymised copy of live: 0001→0008 all clean, 0008 re-run harmless. The 3 live lab tests were corrected in all 9 camps' package copies, and the 4 old lab results still open.

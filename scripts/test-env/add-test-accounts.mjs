@@ -26,6 +26,7 @@ const staff = [
   ["usr_t_coord", "TEST Camp Coordinator", "coordinator@test.vyora.local", "CAMP_COORDINATOR", null, null],
   ["usr_t_recep", "TEST Receptionist", "reception@test.vyora.local", "RECEPTIONIST", null, null],
   ["usr_t_office", "TEST Dr Office Doctor", "officedoctor@test.vyora.local", "OFFICE_DOCTOR", null, { q: "MBBS, AFIH", reg: "TEST-OD-2002", c: "TEST Council" }],
+  ["usr_t_lab", "TEST Lab Technician", "lab@test.vyora.local", "LAB_TECHNICIAN", null, null],
   ["usr_t_field", "TEST Dr Field Doctor", "fielddoctor@test.vyora.local", "FIELD_DOCTOR", null, { q: "MBBS", reg: "TEST-FD-1001", c: "TEST Council" }],
   ...(hrClientId ? [["usr_t_hrA", "TEST Client HR", "hr-a@test.vyora.local", "CLIENT_HR", hrClientId, null]] : []),
 ];
