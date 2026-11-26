@@ -192,3 +192,12 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 - The print page is `/print/summary?camp=…[&ids=…]&lh=1|0&signed=1|0`. It follows the client's settings and puts DRAFT on unsigned reports. Client logins only get signed reports, and every print is audited.
 - Buttons: "Print summary" on the Office Doctor page (one patient) and "Print summaries (bulk)" on the MRD page.
 - The health card is NOT built yet: the user will send a reference design.
+
+# Health card + card & report settings + PFR (26-11-2026)
+
+- Run `0013_pfr_test.sql` after 0012. It adds "Peak Flow (PFR)" to the test catalogue.
+- New dependency: `qrcode` (run `npm ci` before building).
+- Card print page: `/print/card?camp=…[&ids=…]&layout=a4|cr80|epson`.
+  - It is built to the owner's reference design, with Band 2 dynamic per package and the QR under Valid Till.
+  - Every print is audited.
+- Admin › "Card & Report Settings" (Super Admin edits): the QR link and the letterhead details (company name, office, CIN, phone, email, website). This replaced the old unused "Print Layout" page, whose settings were never printed.

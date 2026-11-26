@@ -8,7 +8,7 @@ import { db } from "@/db";
 import { agencies, camps, clients, diagnosticRecords, doctorReviews, employees, fieldDoctorExams, services, users } from "@/db/schema";
 import { getCampServiceConfig } from "@/lib/camp-config";
 import { loadLabLibrary } from "@/lib/lab-library";
-import { LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
+import { CARD_LABELS, LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
 import { indiaDate, validTill as computeValidTill } from "@/lib/validity";
 import { getStorage } from "@/lib/storage";
 import { files } from "@/db/schema";
@@ -40,6 +40,30 @@ export interface SummaryData {
   diagnostics: SummaryRow[];
   conclusion: { fitness: string; advice: string } | null; // null = hidden by client setting / not signed
   doctor: { name: string; qualification: string; regNo: string; signatureDataUrl: string | null } | null;
+  /** Health card (I-card) content. */
+  card: {
+    empCode: string;
+    name: string;
+    ageSex: string;
+    bloodGroup: string;
+    vitals: { ht: string; wt: string; bmi: string; pulse: string; spo2: string; bp: string };
+    vision: string | null;
+    systemic: string;
+    /** Band 2: every test of the package individually with its result; abnormal first. */
+    cells: SummaryRow[];
+    remarks: string | null; // null = hidden by client setting (no fitness word on the card)
+  };
+}
+
+const NORMALISH = /\b(normal|nad|clear|intact|soft|absent|no abnormality|within normal)\b/i;
+const looksNormal = (t: string | null | undefined) => Boolean(t && NORMALISH.test(t) && !/abnormal/i.test(t));
+/** Short card text for a diagnostic result: "Normal" when not abnormal, else the finding (short) + "*". */
+function cardDiag(r: { findingsSummary: string | null; isAbnormal: boolean; reportStatus: string } | undefined, station: string) {
+  if (!r) return "Not done";
+  if (r.reportStatus === "REPORT_PENDING") return "Pending";
+  if (!r.isAbnormal) return station === "ECG" && /sinus/i.test(r.findingsSummary || "") ? "NSR" : "Normal";
+  const t = (r.findingsSummary || "Abnormal").trim();
+  return t.length > 22 ? t.slice(0, 21) + "…" : t;
 }
 
 const FITNESS_LABEL: Record<string, string> = {
@@ -122,7 +146,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       .where(and(eq(diagnosticRecords.campId, campId), inArray(diagnosticRecords.employeeId, ids)))
       .orderBy(desc(diagnosticRecords.createdAt)),
     getCampServiceConfig(campId),
-    db.select({ id: services.id, station: services.station }).from(services),
+    db.select({ id: services.id, station: services.station, code: services.code }).from(services),
     loadLabLibrary(),
   ]);
   const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
@@ -130,7 +154,11 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
     ? await db.select({ id: users.id, qualification: users.qualification }).from(users).where(inArray(users.id, doctorIds))
     : [];
   const stationOf = new Map<string, string>(live.map((s) => [s.id, s.station as string]));
-  for (const s of campConfig.services) stationOf.set(s.id, s.station);
+  const codeOf = new Map<string, string>(live.map((s) => [s.id, s.code]));
+  for (const s of campConfig.services) {
+    stationOf.set(s.id, s.station);
+    codeOf.set(s.id, s.code);
+  }
   const libByKey = new Map(library.map((p) => [p.canonicalKey, p]));
 
   const out: SummaryData[] = [];
@@ -179,6 +207,38 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       : e.pastHistory || "Not recorded";
 
     const showVision = pkgStations.has("VISION_SCREENING") || Boolean(e.nurseVisionDistanceRight || e.nurseColorVision);
+
+    // Health card Band 2: each lab value, urine, then each diagnostic (and PFR when in the package).
+    const labCells: SummaryRow[] = Object.entries(labValues)
+      .filter(([k]) => !isUrineKey(k))
+      .sort(([a], [b]) => (libByKey.get(a)?.sortOrder ?? 999) - (libByKey.get(b)?.sortOrder ?? 999))
+      .map(([k, v]) => ({ label: CARD_LABELS[k] || libByKey.get(k)?.displayLabel || k, value: v, abnormal: (lab?.abnormalKeys ?? []).includes(k) || isParamAbnormal(v, libByKey.get(k), e.gender) }));
+    const urineText = urineSummary(labValues, library, e.gender);
+    const diagCells: SummaryRow[] = [];
+    const add = (station: string, label: string) => {
+      if (!(pkgStations.has(station) || latest.has(station))) return;
+      const r = latest.get(station);
+      diagCells.push({ label, value: cardDiag(r, station), abnormal: Boolean(r?.isAbnormal) });
+    };
+    add("CHEST_XRAY", "X-Ray");
+    add("ECG", "ECG");
+    add("SPIROMETRY_PFT", "PFT");
+    const pfrVal = (latest.get("SPIROMETRY_PFT")?.structuredData as Record<string, string> | undefined)?.pfr;
+    if (pfrVal || pkgIds.some((id) => codeOf.get(id) === "SRV_PFR")) {
+      diagCells.push({ label: "PFR", value: pfrVal ? `${pfrVal} L/min` : "Not done" });
+    }
+    add("AUDIOMETRY", "Audio");
+    const allCells = [
+      ...labCells,
+      ...(urineText ? [{ label: "Urine", value: urineText === "Normal" ? "Normal" : urineText, abnormal: urineText !== "Normal" }] : []),
+      ...diagCells,
+    ];
+    const cardCells = [...allCells.filter((c) => c.abnormal), ...allCells.filter((c) => !c.abnormal)];
+    const sys = fx
+      ? ([["CVS", fx.cvsFinding], ["RS", fx.rsFinding], ["CNS", fx.cnsFinding], ["Abd", fx.abdomenFinding]] as [string, string][])
+      : [];
+    const sysAbn = sys.filter(([, v]) => !looksNormal(v));
+    const systemic = !fx ? "Not examined" : sysAbn.length === 0 ? "CVS, RS, CNS, Abd – Normal" : sys.map(([k, v]) => `${k}: ${looksNormal(v) ? "Normal" : v}`).join(" · ");
     const doc = review ? doctors.find((d) => d.id === review.doctorId) : null;
 
     out.push({
@@ -241,6 +301,26 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
           abnormal: Boolean(r?.isAbnormal),
         };
       }),
+      card: {
+        empCode: e.empCode,
+        name: e.fullName.toUpperCase(),
+        ageSex: `${e.age ? `${e.age} Y` : "–"} / ${e.gender ? e.gender[0] : "–"}`,
+        bloodGroup: e.bloodGroup || "–",
+        vitals: {
+          ht: e.heightCm || "–",
+          wt: e.weightKg || "–",
+          bmi: e.bmi || "–",
+          pulse: e.doctorPulseBpm || e.nursePulseBpm || "–",
+          spo2: e.doctorSpo2 || e.nurseSpo2 || "–",
+          bp,
+        },
+        vision: showVision
+          ? `R ${e.nurseVisionDistanceRight || "–"}  |  L ${e.nurseVisionDistanceLeft || "–"}  |  Color : ${e.nurseColorVision || "Not tested"}`
+          : null,
+        systemic,
+        cells: cardCells,
+        remarks: signed && review && !camp.hideJudgement ? review.recommendations || "—" : null,
+      },
       conclusion:
         signed && review && !camp.hideJudgement
           ? { fitness: fitnessLabel(review.fitnessStatus), advice: review.recommendations || "" }
@@ -249,7 +329,8 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         signed && review
           ? {
               name: review.doctorName,
-              qualification: doc?.qualification || "",
+              // The signing name may already carry the qualification ("Dr X, MBBS"); never print it twice.
+              qualification: doc?.qualification && !review.doctorName.includes(doc.qualification) ? doc.qualification : "",
               regNo: review.doctorRegNo,
               signatureDataUrl: await signatureDataUrl(review.signatureFileId),
             }

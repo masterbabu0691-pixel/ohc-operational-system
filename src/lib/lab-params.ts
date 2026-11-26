@@ -241,3 +241,12 @@ export function urineSummary(values: Record<string, string>, library: LabParamet
     })
     .join(", ");
 }
+
+/** Short names for the health card (Band 2). */
+export const CARD_LABELS: Record<string, string> = {
+  hb: "Hb", rbcCount: "RBC", wbc: "WBC", platelets: "Plt", esr: "ESR",
+  fbs: "FBS", rbs: "RBS", ppbs: "PPBS", hba1c: "HbA1c",
+  sgpt: "SGPT", sgot: "SGOT", creatinine: "Creat", urea: "Urea", uricAcid: "Uric Acid",
+  totalCholesterol: "T.Chol", triglycerides: "TG", hdl: "HDL", ldl: "LDL", vldl: "VLDL", tcHdlRatio: "TC/HDL",
+  widal: "Widal",
+};

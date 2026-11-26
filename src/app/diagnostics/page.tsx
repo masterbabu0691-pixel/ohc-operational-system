@@ -76,6 +76,8 @@ function DiagnosticsContent() {
   const [replaceTarget, setReplaceTarget] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [findingsSummary, setFindingsSummary] = useState("");
+  // Peak Flow (PFR, L/min) — only for patients whose package includes it (PFT desk).
+  const [pfr, setPfr] = useState("");
   const [isAbnormal, setIsAbnormal] = useState(false);
   const [capturedAfterCamp, setCapturedAfterCamp] = useState(false);
   const [isArrived, setIsArrived] = useState(false);
@@ -144,6 +146,7 @@ function DiagnosticsContent() {
   const handleSelectEmployee = async (emp: any) => {
     setSelectedEmp(emp);
     setFindingsSummary("");
+    setPfr("");
     tpl.mark([]);
     if (emp.checklistStatus !== "COMPLETED" && !emp.isLocked) prefillFindings();
     setIsAbnormal(false);
@@ -332,6 +335,11 @@ function DiagnosticsContent() {
       alert("Enter the findings, or use 'Done – attach report later'.");
       return;
     }
+    const needsPfr = activeStation === "SPIROMETRY_PFT" && Boolean(selectedEmp.needsPfr);
+    if (needsPfr && !attachLater && !pfr.trim()) {
+      alert("Enter the Peak Flow (PFR) in L/min — it is part of this client's package.");
+      return;
+    }
 
     setIsSaving(true);
     setSuccessBanner("");
@@ -348,6 +356,7 @@ function DiagnosticsContent() {
       attachLater,
       capturedAfterCamp,
       templateFields: attachLater ? [] : tpl.templated,
+      ...(activeStation === "SPIROMETRY_PFT" && selectedEmp.needsPfr && pfr.trim() ? { structuredData: { pfr: pfr.trim() } } : {}),
     });
 
     setIsSaving(false);
@@ -749,6 +758,22 @@ function DiagnosticsContent() {
                       />
                       <TemplateNote on={tpl.isTemplated("findingsSummary")} onConfirm={() => tpl.touch("findingsSummary")} />
                     </div>
+                    {activeStation === "SPIROMETRY_PFT" && selectedEmp.needsPfr && (
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">Peak Flow – PFR (L/min) *</label>
+                        <input
+                          type="number"
+                          min={50}
+                          max={1000}
+                          disabled={selectedEmp.isLocked}
+                          value={pfr}
+                          onChange={(e) => setPfr(e.target.value)}
+                          placeholder="e.g. 420"
+                          className="w-40 px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold"
+                        />
+                        <p className="text-[11px] text-slate-500">This client&apos;s package includes Peak Flow; it is printed on the health card.</p>
+                      </div>
+                    )}
 
                     <div className="space-y-2">
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">

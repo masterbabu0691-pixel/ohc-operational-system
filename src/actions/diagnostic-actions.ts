@@ -47,6 +47,8 @@ import { cleanTemplateFields, type TemplateDesk } from "@/lib/templates";
 import { redactJudgement } from "@/lib/judgement";
 import { certificateDates, clientReportOptions } from "@/lib/report-options";
 
+const PFR_CODE = "SRV_PFR";
+
 // Diagnostic desks whose findings box has a normal template (Phase 3C).
 const TEMPLATE_STATIONS = new Set<string>(["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY"]);
 
@@ -162,9 +164,10 @@ export async function getDiagnosticTechnicianScope() {
 export async function getStationQueue(campId: string, station: (typeof stationTypeEnum.enumValues)[number]) {
   try {
     await requireStationRead(assertStation(station), campId);
-    return await db
+    const rows = await db
       .select({
         employeeId: employees.id,
+        assignedServiceIds: employees.assignedServiceIds,
         uhid: employees.uhid,
         empCode: employees.empCode,
         fullName: employees.fullName,
@@ -188,6 +191,24 @@ export async function getStationQueue(campId: string, station: (typeof stationTy
       .leftJoin(agencies, eq(employees.agencyId, agencies.id))
       .where(and(eq(stationChecklist.campId, campId), eq(stationChecklist.station, station)))
       .orderBy(stationChecklist.arrivalStatus, employees.uhid);
+    // PFT desk: whose package includes Peak Flow (PFR) -> the desk shows a PFR box for them.
+    let pfrIds = new Set<string>();
+    if (station === "SPIROMETRY_PFT") {
+      const [config, pfr] = await Promise.all([
+        getCampServiceConfig(campId),
+        db.select({ id: services.id }).from(services).where(eq(services.code, PFR_CODE)),
+      ]);
+      pfrIds = new Set([...pfr.map((x) => x.id), ...config.services.filter((x) => x.code === PFR_CODE).map((x) => x.id)]);
+      const campHasPfr = config.serviceIds.some((id) => pfrIds.has(id));
+      return rows.map(({ assignedServiceIds, ...r }) => ({
+        ...r,
+        needsPfr: Array.isArray(assignedServiceIds) && assignedServiceIds.length ? assignedServiceIds.some((id) => pfrIds.has(id)) : campHasPfr,
+      }));
+    }
+    return rows.map(({ assignedServiceIds: _a, ...r }) => {
+      void _a;
+      return { ...r, needsPfr: false };
+    });
   } catch (err: unknown) {
     console.error("Error fetching station queue:", err);
     return [];
@@ -362,6 +383,15 @@ async function storeDiagnosticResult(
     // Phase 1: never invent a dangling service id; store NULL when the code is not catalogued.
     const serviceId = serviceRecord[0]?.id || null;
     const recordId = `diag_${nanoid(10)}`;
+    // PFT: the only structured value is Peak Flow (PFR, L/min); anything else is dropped.
+    if (station === "SPIROMETRY_PFT") {
+      const raw = String((params.structuredData as Record<string, unknown> | undefined)?.pfr ?? "").trim();
+      if (raw) {
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 50 || n > 1000) throw new ValidationError("PFR must be between 50 and 1000 L/min.");
+        params = { ...params, structuredData: { pfr: String(Math.round(n)) } };
+      } else params = { ...params, structuredData: {} };
+    }
 
     // New results are appended (a correction after unlock adds a new row; earlier rows are kept).
     // Result, file links and station status commit together.

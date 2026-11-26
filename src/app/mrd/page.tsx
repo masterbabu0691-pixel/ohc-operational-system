@@ -235,6 +235,16 @@ export default function MrdPage() {
                 Print summaries (bulk)
               </a>
             )}
+            {selectedCampId && (
+              <a
+                href={`/print/card?camp=${encodeURIComponent(selectedCampId)}&signed=1&layout=a4`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-2 bg-[#0e8f8a] text-white rounded-lg text-xs font-bold"
+              >
+                Print health cards (bulk)
+              </a>
+            )}
           </div>
         </div>
 

@@ -740,7 +740,15 @@ export default function OfficeDoctorPortal() {
               rel="noreferrer"
               className="flex-1 py-1.5 rounded-lg bg-[#002642] text-white font-semibold flex items-center justify-center gap-1"
             >
-              <Printer className="w-3.5 h-3.5" /> Print summary
+              <Printer className="w-3.5 h-3.5" /> Summary
+            </a>
+            <a
+              href={`/print/card?camp=${encodeURIComponent(selectedCampId)}&ids=${encodeURIComponent(selectedEmp.id)}&layout=a4`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 py-1.5 rounded-lg bg-[#0e8f8a] text-white font-semibold flex items-center justify-center gap-1"
+            >
+              <Printer className="w-3.5 h-3.5" /> Card
             </a>
           </div>
         )}
@@ -850,6 +858,7 @@ export default function OfficeDoctorPortal() {
               <div className="bg-white border border-slate-200 rounded-xl p-2">{remarksPanel}</div>
               <div className="flex gap-2 text-xs">
                 <a href={`/print/summary?camp=${encodeURIComponent(selectedCampId)}&ids=${encodeURIComponent(selectedEmp.id)}&lh=1`} target="_blank" rel="noreferrer" className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold text-center">Print summary</a>
+                <a href={`/print/card?camp=${encodeURIComponent(selectedCampId)}&ids=${encodeURIComponent(selectedEmp.id)}&layout=a4`} target="_blank" rel="noreferrer" className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold text-center">Print card</a>
                 <button type="button" onClick={() => setShowSignatureDialog(true)} className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold">
                   My signature {mySignatureId ? "✓" : "(not saved)"}
                 </button>

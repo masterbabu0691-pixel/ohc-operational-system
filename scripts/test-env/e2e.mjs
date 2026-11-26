@@ -150,7 +150,7 @@ for (const email of Object.keys(creds)) {
   check("ADMIN cannot create a SUPER_ADMIN", adminMakesSuper.value?.success === false, adminMakesSuper.value?.error);
   const shortPw = await call("admin-actions.createOrUpdateUser", [{ name: "Short", email: "short@test.vyora.local", password: "abc123", role: "NURSE" }], { cookie: S.superadmin });
   check("Passwords shorter than 10 characters are rejected", shortPw.value?.success === false, shortPw.value?.error);
-  const settings = await call("admin-actions.saveSystemSetting", ["print_branding", { hacked: true }], { cookie: S.auditor, path: "/admin/settings" });
+  const settings = await call("settings-actions.saveSiteSettings", [{ qrUrl: "https://hacked.example" }], { cookie: S.auditor, path: "/admin/settings" });
   check("AUDITOR cannot change system settings (refused by the action)", refused(settings), settings.value?.error);
   const users = await call("admin-actions.getAdminUsers", [], { cookie: S.auditor, path: "/admin/users" });
   check("AUDITOR cannot list staff accounts", emptyOrNull(users));
@@ -685,6 +685,45 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Client HR only ever gets SIGNED reports (no drafts)", !/DRAFT – NOT SIGNED/.test(prA) && /MEDICAL EXAMINATION REPORT/.test(prA));
   const prAnon = await fetch(baseUrl + "/print/summary?camp=cmp_testA", { redirect: "manual" });
   check("Printing needs sign-in", prAnon.status === 307 || prAnon.status === 302 || prAnon.status === 401, `${prAnon.status}`);
+
+  // --- Health card (I-card): layouts, QR from settings, client settings, PFR
+  const txt = (h) => h.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  const card = await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA2&layout=a4", { headers: { Cookie: S.officedoctor } });
+  const cardHtml = await card.text();
+  if (process.env.E2E_DEBUG_DIR) fs.writeFileSync(process.env.E2E_DEBUG_DIR + "/card-a2.html", cardHtml);
+  check("Card print page renders front + back (exam date, valid till, bands, QR)", card.status === 200 && /MEDICAL EXAMINATION CARD/.test(cardHtml) && /BAND 2 : LAB/.test(cardHtml) && /VALID TILL DATE/.test(cardHtml) && /data:image\/png;base64/.test(cardHtml));
+  check("…Band 2 is built from the package's tests (Hb from the lab, X-Ray)", /Hb : 11\.0/.test(txt(cardHtml)) && /X-Ray : /.test(txt(cardHtml)) && !/PFR :/.test(txt(cardHtml)));
+  const cr80 = await (await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA2&layout=cr80", { headers: { Cookie: S.officedoctor } })).text();
+  check("Direct card printer layout uses the exact CR80 page size", /size: 85\.6mm 53\.98mm/.test(cr80));
+  const ep = await (await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA2&layout=epson&ox=2&oy=-1", { headers: { Cookie: S.officedoctor } })).text();
+  check("Epson tray layout accepts a position adjustment (no cut marks)", /Tray position/.test(ep) && !/class="cm h tl"/.test(ep));
+  await dbq("update clients set hide_client_name_on_reports = true, hide_judgement_on_reports = true where id='cli_testA'");
+  const card2 = await (await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA2&layout=a4", { headers: { Cookie: S.officedoctor } })).text();
+  check("Card: client name row removed and remarks hidden when the client asks", !card2.includes("TEST CLIENT A PVT LTD") && !/Remarks :/.test(txt(card2)) && /DIRECT PAYROLL/.test(card2));
+  await dbq("update clients set hide_client_name_on_reports = false, hide_judgement_on_reports = false where id='cli_testA'");
+  const setBad = await call("settings-actions.saveSiteSettings", [{ qrUrl: "javascript:alert(1)" }], { cookie: S.superadmin, path: "/admin/settings" });
+  check("QR link must be a web address", refused(setBad), setBad.value?.error);
+  const setOk = await call("settings-actions.saveSiteSettings", [{ qrUrl: "www.example-test.com/verify" }], { cookie: S.superadmin, path: "/admin/settings" });
+  check("Super Admin changes the QR link without a code change", setOk.value?.success === true && setOk.value?.settings?.qrUrl === "https://www.example-test.com/verify", setOk.value?.error);
+  const setAdmin = await call("settings-actions.saveSiteSettings", [{ phone: "000" }], { cookie: S.admin, path: "/admin/settings" });
+  check("Only Super Admin can change card & report settings", refused(setAdmin), setAdmin.value?.error);
+
+  // PFR: only for packages that include it
+  await dbq("update employees set assigned_service_ids = '[\"srv_xray\",\"srv_std_srv_pfr\"]'::jsonb, check_in_status='CHECKED_IN' where id='emp_testA3'");
+  await dbq("insert into station_checklist (id, employee_id, camp_id, station, status, arrival_status) values ('chk_t_a3_pft','emp_testA3','cmp_testA','SPIROMETRY_PFT','PENDING','PENDING') on conflict do nothing");
+  const pq = await call("diagnostic-actions.getStationQueue", ["cmp_testA", "SPIROMETRY_PFT"], { cookie: S.diag, path: "/diagnostics" });
+  check("PFT desk knows this patient's package includes Peak Flow (PFR)", (pq.value || []).find((x) => x.employeeId === "emp_testA3")?.needsPfr === true, JSON.stringify(pq.value?.[0])?.slice(0, 160));
+  await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA3", "cmp_testA", "SPIROMETRY_PFT"], { cookie: S.diag, path: "/diagnostics" });
+  const pfrBad = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA3", campId: "cmp_testA", station: "SPIROMETRY_PFT", serviceCode: "SRV_PFT", findingsSummary: "Normal spirometry", structuredData: { pfr: "9999" } }], { cookie: S.diag, path: "/diagnostics" });
+  check("PFR outside 50–1000 L/min is refused", refused(pfrBad), pfrBad.value?.error);
+  const pfrOk = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA3", campId: "cmp_testA", station: "SPIROMETRY_PFT", serviceCode: "SRV_PFT", findingsSummary: "Normal spirometry", structuredData: { pfr: "420", junk: "x" } }], { cookie: S.diag, path: "/diagnostics" });
+  const pfrRow = (await dbq("select structured_data s from diagnostic_records where employee_id='emp_testA3' and station='SPIROMETRY_PFT' order by created_at desc limit 1"))[0]?.s;
+  check("PFR saved (only the PFR value is kept)", pfrOk.value?.success === true && JSON.stringify(pfrRow) === JSON.stringify({ pfr: "420" }), JSON.stringify(pfrRow) + " " + (pfrOk.value?.error || ""));
+  const card3 = await (await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA3&layout=a4", { headers: { Cookie: S.officedoctor } })).text();
+  if (process.env.E2E_DEBUG_DIR) fs.writeFileSync(process.env.E2E_DEBUG_DIR + "/card-a3.html", card3);
+  check("Card prints PFR for a package that includes it", /PFR : 420 L\/min/.test(txt(card3)), txt(card3).slice(txt(card3).indexOf("BAND 2"), txt(card3).indexOf("BAND 2") + 160));
+  const card4 = await (await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA2&layout=a4", { headers: { Cookie: S.officedoctor } })).text();
+  check("…and no PFR for a package without it", !/PFR :/.test(txt(card4)));
 
   const campA2 = (await dbq("select id from camps where name='TEST Camp A 2027'"))[0]?.id;
   const imp = await call("camp-actions.bulkUploadEmployees", [campA2, "ignored", [

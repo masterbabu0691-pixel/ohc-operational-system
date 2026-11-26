@@ -287,10 +287,10 @@ export default function CampMonitorDashboardPage() {
               <Link href="/admin/settings" className="group border border-slate-200 hover:border-amber-500 rounded-xl p-3 bg-slate-50 hover:bg-white transition block space-y-1">
                 <Printer className="w-4 h-4 text-amber-600" />
                 <div className="font-bold text-xs text-[#002642] group-hover:text-amber-600 flex items-center justify-between">
-                  <span>Print Layout</span>
+                  <span>Card &amp; Report Settings</span>
                   <ArrowRight className="w-3 h-3 opacity-0 group-hover:opacity-100 transition" />
                 </div>
-                <p className="text-[10px] text-slate-500 leading-tight">Form 32 headers and branding.</p>
+                <p className="text-[10px] text-slate-500 leading-tight">QR link and letterhead details.</p>
               </Link>
             </div>
 

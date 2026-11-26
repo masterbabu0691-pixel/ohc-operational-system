@@ -7,6 +7,7 @@ import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES, isClientScoped } from "@/lib/policy";
 import { buildSummaries, campHidesJudgementFor, type SummaryData, type SummaryRow } from "@/lib/summary-report";
 import { COMPANY } from "@/lib/company";
+import { loadSiteSettings, type SiteSettings } from "@/lib/site-settings";
 import { printDate } from "@/lib/validity";
 import { PrintToolbar } from "@/components/print/PrintToolbar";
 
@@ -24,6 +25,7 @@ export default async function PrintSummaryPage({ searchParams }: { searchParams:
 
   let data: SummaryData[] = [];
   let hideJudgement = false;
+  let site: SiteSettings | null = null;
   try {
     const user = await requireUser(PRINT_ROLES);
     if (!campId) throw new AuthError("FORBIDDEN", "Choose a camp to print.");
@@ -31,6 +33,7 @@ export default async function PrintSummaryPage({ searchParams }: { searchParams:
     if (isClientScoped(user.role)) signedOnly = true; // clients only ever get signed reports
     data = await buildSummaries(campId, { employeeIds: ids.length ? ids : undefined, signedOnly });
     hideJudgement = await campHidesJudgementFor(campId);
+    site = await loadSiteSettings();
     await writeAudit(user, {
       action: "SUMMARY_PRINTED",
       entityType: "CAMP",
@@ -49,7 +52,7 @@ export default async function PrintSummaryPage({ searchParams }: { searchParams:
       <PrintToolbar count={data.length} letterhead={letterhead} signedOnly={signedOnly} unsigned={data.filter((d) => !d.signed).length} />
       {data.length === 0 && <div className="empty">No reports to print{signedOnly ? " (no signed reports yet)" : ""}.</div>}
       {data.map((d) => (
-        <SummaryPage key={d.employeeId} d={d} letterhead={letterhead} hideJudgement={hideJudgement} />
+        <SummaryPage key={d.employeeId} d={d} letterhead={letterhead} hideJudgement={hideJudgement} site={site!} />
       ))}
     </div>
   );
@@ -100,7 +103,7 @@ function Col({ title, rows }: { title: string; rows: SummaryRow[] }) {
   );
 }
 
-function SummaryPage({ d, letterhead, hideJudgement }: { d: SummaryData; letterhead: boolean; hideJudgement: boolean }) {
+function SummaryPage({ d, letterhead, hideJudgement, site }: { d: SummaryData; letterhead: boolean; hideJudgement: boolean; site: SiteSettings }) {
   const names: SummaryRow[] = [
     ...(d.clientName !== null ? [{ label: "Client Name", value: d.clientName }] : []),
     ...(d.agencyName !== null ? [{ label: "Agency / Contractor", value: d.agencyName }] : []),
@@ -113,15 +116,15 @@ function SummaryPage({ d, letterhead, hideJudgement }: { d: SummaryData; letterh
       {letterhead ? (
         <header className="lh">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={COMPANY.logo} alt="Vyora Healthcare" />
+          <img src={COMPANY.logo} alt={site.companyName} />
           <div className="co">
-            <b>{COMPANY.name}</b>
+            <b>{site.companyName}</b>
             <br />
             <span>
-              <b>Reg. Office:</b> {COMPANY.regOffice}
+              <b>Reg. Office:</b> {site.regOffice}
             </span>
             <br />
-            <b>CIN:</b> {COMPANY.cin}
+            <b>CIN:</b> {site.cin}
           </div>
         </header>
       ) : (
@@ -223,7 +226,7 @@ function SummaryPage({ d, letterhead, hideJudgement }: { d: SummaryData; letterh
               <br />
               REG. NO: {d.doctor.regNo}
               <br />
-              {COMPANY.name.toUpperCase()}
+              {site.companyName.toUpperCase()}
             </div>
           ) : (
             <div className="doc muted">Not yet signed by the Office Doctor</div>
@@ -235,9 +238,9 @@ function SummaryPage({ d, letterhead, hideJudgement }: { d: SummaryData; letterh
 
       {letterhead ? (
         <footer className="foot">
-          <span>☎ {COMPANY.phone}</span>
-          <span>✉ {COMPANY.email}</span>
-          <span>🌐 {COMPANY.website}</span>
+          <span>☎ {site.phone}</span>
+          <span>✉ {site.email}</span>
+          <span>🌐 {site.website}</span>
         </footer>
       ) : (
         <div className="blank-foot" />
