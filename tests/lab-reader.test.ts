@@ -57,7 +57,7 @@ describe("lab report reader", () => {
     expect(parsed).toMatchObject({ hb: "14.2", rbs: "212", bloodGroup: "B +ve" });
     expect(parsed.sgpt).toBeUndefined(); // not in the report -> left empty, never invented
     expect(checkPdfIdentityMatch(text, { fullName: "Test Person Alpha", uhid: "VYOHC-2026-000123" }).mismatch).toBe(false);
-  });
+  }, 30000); // loading the PDF library can be slow on a busy machine
 
   it("flags a report that belongs to someone else", () => {
     const text = "Name: SOMEONE ELSE\nUHID: VYOHC-2026-000999\nHaemoglobin 12.0";

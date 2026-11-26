@@ -12,8 +12,8 @@ import {
   saveLabPathologyResult,
 } from "@/actions/diagnostic-actions";
 import { requestCorrectionUnlock } from "@/actions/clinical-actions";
-import { checkPdfIdentityMatch, parseLabTextWithAliases, readLabReportText } from "@/lib/lab-reader";
-import { fileUrl, uploadClinicalFile } from "@/lib/upload-client";
+import { fileUrl } from "@/lib/upload-client";
+import { useLabReading } from "@/components/lab/LabReadingProvider";
 import { isParamAbnormal, rangeLabel, type LabParameter } from "@/lib/lab-params";
 import type { LabTest } from "@/lib/lab-library";
 import {
@@ -29,23 +29,6 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
-
-/**
- * One patient's report reading. Each job belongs to ONE patient only: its values can only ever be
- * put into that patient's form, never into whoever happens to be open when it finishes.
- */
-type LabReadJob = {
-  status: "reading" | "done" | "failed";
-  progress: string;
-  files: { id: string; name: string }[];
-  text: string;
-  usedOcr: boolean;
-  values: Record<string, string>;
-  bloodGroup?: string;
-  mismatch: boolean;
-  mismatchNote: string;
-  error?: string;
-};
 
 export default function LaboratoryQueuePage() {
   const [camps, setCamps] = useState<any[]>([]);
@@ -65,9 +48,9 @@ export default function LaboratoryQueuePage() {
   const [findingsSummary, setFindingsSummary] = useState("");
   const [isAbnormal, setIsAbnormal] = useState(false);
 
-  // Report readings per patient (employeeId -> job). The technician can move on while one reads.
-  const [jobs, setJobs] = useState<Record<string, LabReadJob>>({});
-  const selectedIdRef = useRef<string | null>(null);
+  // Report readings per patient, kept app-wide (continue on other pages, resume after reopening).
+  const { jobs, startReading, clearJob } = useLabReading();
+  const appliedRef = useRef("");
   const [identityMismatch, setIdentityMismatch] = useState(false);
   const [identityMismatchNote, setIdentityMismatchNote] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -137,7 +120,7 @@ export default function LaboratoryQueuePage() {
 
   const handleSelectEmp = (emp: any) => {
     setSelectedEmp(emp);
-    selectedIdRef.current = emp.employeeId;
+    appliedRef.current = "";
     const saved = emp.savedLabData || {};
     setBloodGroup(emp.bloodGroup || "");
     setLabValues({ ...saved });
@@ -147,16 +130,23 @@ export default function LaboratoryQueuePage() {
     setIdentityMismatchNote(emp.identityMismatchNote || "");
     setExtraTestIds(emp.savedExtraServiceIds || []);
     setExtraPick("");
-    // A finished reading for THIS patient fills THIS patient's form (for checking before saving).
-    const job = jobs[emp.employeeId];
-    if (job?.status === "done") {
-      setLabValues({ ...saved, ...job.values });
-      if (job.bloodGroup) setBloodGroup(job.bloodGroup);
-      setIdentityMismatch(job.mismatch);
-      setIdentityMismatchNote(job.mismatchNote);
-      if (valuesAbnormal(job.values, emp.gender)) setIsAbnormal(true);
-    }
   };
+
+  // A finished reading for the OPEN patient fills that patient's form once (for checking before
+  // saving). Readings for other patients only show "Scan done" on their card.
+  const openJob = selectedEmp ? jobs[selectedEmp.employeeId] : undefined;
+  useEffect(() => {
+    if (!selectedEmp || openJob?.status !== "done" || openJob.employeeId !== selectedEmp.employeeId) return;
+    const key = `${openJob.employeeId}:${openJob.files.map((f) => f.id).join(",")}`;
+    if (appliedRef.current === key) return;
+    appliedRef.current = key;
+    setLabValues((prev) => ({ ...prev, ...openJob.values }));
+    if (openJob.bloodGroup) setBloodGroup(openJob.bloodGroup);
+    setIdentityMismatch(openJob.mismatch);
+    setIdentityMismatchNote(openJob.mismatchNote);
+    if (valuesAbnormal(openJob.values, selectedEmp.gender)) setIsAbnormal(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openJob, selectedEmp]);
 
   const handleValueChange = (key: string, val: string) => {
     const next = { ...labValues, [key]: val };
@@ -177,17 +167,13 @@ export default function LaboratoryQueuePage() {
     }
   };
 
-  const updateJob = (employeeId: string, patch: Partial<LabReadJob>) =>
-    setJobs((prev) => ({ ...prev, [employeeId]: { ...(prev[employeeId] as LabReadJob), ...patch } }));
-
-  const handleOcrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleOcrUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = "";
-    // Snapshot of THIS patient and THIS patient's contracted fields: the result belongs to them only.
+    // Snapshot of THIS patient and THIS patient's parameters: the result belongs to them only.
     const emp = selectedEmp;
-    const fields = dynamicFields;
     if (picked.length === 0 || !emp) return;
-    if (fields.length === 0) {
+    if (dynamicFields.length === 0) {
       alert("No lab tests in this patient's package. Add a test as \"Extra\" first, then upload the report.");
       return;
     }
@@ -196,59 +182,13 @@ export default function LaboratoryQueuePage() {
       return;
     }
     if (jobs[emp.employeeId]?.status === "reading") return;
-
-    const id = emp.employeeId;
-    setJobs((prev) => ({
-      ...prev,
-      [id]: { status: "reading", progress: "Starting...", files: [], text: "", usedOcr: false, values: {}, mismatch: false, mismatchNote: "" },
-    }));
-
-    try {
-      let text = "";
-      let usedOcr = false;
-      const stored: { id: string; name: string }[] = [];
-      for (const [i, file] of picked.entries()) {
-        const label = picked.length > 1 ? `File ${i + 1} of ${picked.length}: ` : "";
-        // Keep the PDF as the patient's lab report (stored securely) while its text is read.
-        const [up, read] = await Promise.all([
-          uploadClinicalFile(file, { kind: "LAB_REPORT", station: "PATHOLOGY_LAB", campId: selectedCampId, employeeId: id }),
-          readLabReportText(file, (m) => updateJob(id, { progress: label + m })),
-        ]);
-        stored.push({ id: up.id, name: up.name });
-        text += `\n=== ${file.name} ===\n${read.text}`;
-        usedOcr = usedOcr || read.usedOcr;
-      }
-
-      const parsed = parseLabTextWithAliases(text, aliases);
-      const values: Record<string, string> = {};
-      fields.forEach((f) => {
-        if (parsed[f.key]) values[f.key] = parsed[f.key];
-      });
-      const idCheck = checkPdfIdentityMatch(text, emp);
-      const job: LabReadJob = {
-        status: "done",
-        progress: "",
-        files: stored,
-        text,
-        usedOcr,
-        values,
-        bloodGroup: parsed.bloodGroup,
-        mismatch: idCheck.mismatch,
-        mismatchNote: idCheck.note,
-      };
-      setJobs((prev) => ({ ...prev, [id]: job }));
-
-      // Fill the form now ONLY if this same patient is still open; otherwise their card shows "Scan done".
-      if (selectedIdRef.current === id) {
-        setLabValues((prev) => ({ ...prev, ...values }));
-        if (parsed.bloodGroup) setBloodGroup(parsed.bloodGroup);
-        setIdentityMismatch(idCheck.mismatch);
-        setIdentityMismatchNote(idCheck.note);
-        if (valuesAbnormal(values, emp.gender)) setIsAbnormal(true);
-      }
-    } catch (err: any) {
-      updateJob(id, { status: "failed", progress: "", error: err?.message || "Could not read the file." });
-    }
+    startReading({
+      patient: emp,
+      campId: selectedCampId,
+      files: picked,
+      fieldKeys: dynamicFields.map((f) => f.key),
+      library: aliases,
+    });
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -281,13 +221,7 @@ export default function LaboratoryQueuePage() {
     setIsSaving(false);
 
     if (res.success) {
-      const savedId = selectedEmp.employeeId;
-      setJobs((prev) => {
-        const next = { ...prev };
-        delete next[savedId];
-        return next;
-      });
-      selectedIdRef.current = null;
+      clearJob(selectedEmp.employeeId);
       alert(`Lab values saved for ${selectedEmp.fullName}!`);
       setSelectedEmp(null);
       loadQueue();

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "@/app/globals.css";
 import { SessionChip } from "@/components/layout/SessionChip";
+import { LabReadingProvider } from "@/components/lab/LabReadingProvider";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -28,8 +29,11 @@ export default function RootLayout({
     <html lang="en">
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-slate-50`}>
         {/* Upper bar removed - only your left sidebar is active */}
-        {children}
-        <SessionChip />
+        {/* Lab report reading continues on every page (and resumes after reopening the app). */}
+        <LabReadingProvider>
+          {children}
+          <SessionChip />
+        </LabReadingProvider>
       </body>
     </html>
   );
