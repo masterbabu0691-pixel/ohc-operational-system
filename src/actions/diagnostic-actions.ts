@@ -44,7 +44,8 @@ import { diagnosticListColumns, filesForRecords, isFinalReviewLocked, linkFilesT
 import { contractedLabTests, labTestCatalogue, loadLabLibrary, toLabTest, type LabTest } from "@/lib/lab-library";
 import { abnormalKeysOf, type LabParameter } from "@/lib/lab-params";
 import { cleanTemplateFields, type TemplateDesk } from "@/lib/templates";
-import { campHidesJudgement, redactJudgement } from "@/lib/judgement";
+import { redactJudgement } from "@/lib/judgement";
+import { certificateDates, clientReportOptions } from "@/lib/report-options";
 
 // Diagnostic desks whose findings box has a normal template (Phase 3C).
 const TEMPLATE_STATIONS = new Set<string>(["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY"]);
@@ -693,7 +694,9 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
       .filter((d) => d.station === "PATHOLOGY_LAB")
       .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))[0];
     const extraIds = latestLab?.extraServiceIds ?? [];
-    const hideJudgement = await campHidesJudgement(campId);
+    const options = await clientReportOptions(campId);
+    const hideJudgement = Boolean(options?.hideJudgement);
+    const certificate = await certificateDates(employeeId, reviewRows[0] ?? null, options?.defaultValidityMonths ?? 12);
     const labExtraTests = extraIds.length
       ? (await db.select({ name: services.name }).from(services).where(inArray(services.id, extraIds))).map((r) => r.name)
       : [];
@@ -707,6 +710,10 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
       review: redactJudgement(reviewRows[0] || null, user.role, hideJudgement),
       /** Client setting: judgement + remarks are left off the client's reports. */
       hideJudgementOnReports: hideJudgement,
+      /** Client settings for the summary / health card (names hidden or shown). */
+      reportOptions: { hideClientName: Boolean(options?.hideClientName), hideAgencyName: Boolean(options?.hideAgencyName), clientName: options?.clientName ?? "" },
+      /** Examination date + valid till (fixed once signed). */
+      certificate,
       contractedServices,
     };
   } catch (err: unknown) {

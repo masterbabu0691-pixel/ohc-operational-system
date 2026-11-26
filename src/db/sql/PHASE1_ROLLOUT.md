@@ -169,3 +169,11 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
   - Wording is edited at /templates by Super Admin or Office Doctor, and every edit is audited.
 - Client setting "Hide fitness judgement & doctor remarks": client logins (MRD, record view) no longer receive them, and the coming A4 summary, Excel and card will leave them out. Vyora staff still see everything.
 - Verified on the private test database (e2e 195/195).
+
+# Client demands (26-11-2026) — hide names, exam date, validity
+
+- Run `0010_client_report_options_validity.sql` after 0009. It only adds 7 columns and is re-runnable.
+- Client Manager has three new settings: "Hide the client's company name", "Hide the agency / contractor name" (a separate tick box), and "Certificate valid for N months" (default 12).
+- An employee can have their own validity, from the Excel column "Validity (months)" or set by reception at check-in.
+- At sign-off the report fixes three things: the medical examination date (the India date the employee was examined at the camp), the validity in months, and "valid till" (exam date + months − 1 day).
+- The coming A4 summary and health card will use these. Verified on the private test database (e2e 202/202).

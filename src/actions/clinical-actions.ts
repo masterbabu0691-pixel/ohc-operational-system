@@ -20,6 +20,7 @@ import {
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cleanTemplateFields } from "@/lib/templates";
+import { indiaDate, parseValidityMonths, validTill } from "@/lib/validity";
 import { nanoid } from "nanoid";
 import {
   assertCampAccess,
@@ -104,10 +105,20 @@ export async function receptionCheckIn(params: {
   specialContainerName?: string;
   /** Set after reception confirms the warning "already checked in at another site". */
   confirmOtherSite?: boolean;
+  /** Certificate validity for this employee in months; "" = client default; undefined = unchanged. */
+  validityMonths?: number | string | null;
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
     await assertEmployeeInCamp(actor, params.employeeId, params.campId);
+    let validityMonths: number | null | undefined;
+    if (params.validityMonths !== undefined) {
+      try {
+        validityMonths = parseValidityMonths(params.validityMonths);
+      } catch (e) {
+        throw new ValidationError(e instanceof Error ? e.message : "Invalid validity.");
+      }
+    }
 
     const heightCm = optionalNumber(params.heightCm, "Height (cm)", CLINICAL_RANGES.heightCm);
     const weightKg = optionalNumber(params.weightKg, "Weight (kg)", CLINICAL_RANGES.weightKg);
@@ -219,6 +230,7 @@ export async function receptionCheckIn(params: {
           weightKg,
           bmi: calculatedBmi,
           assignedServiceIds: customServiceIds,
+          ...(validityMonths !== undefined ? { validityMonths } : {}),
           ...(params.specialContainerRequired !== undefined
             ? {
                 specialContainerRequired: params.specialContainerRequired,
@@ -1256,7 +1268,29 @@ export async function submitOfficeDoctorReview(params: {
       ? `${user.registrationNumber} (${user.registrationCouncil})`
       : user.registrationNumber;
 
+    // Certificate dates (fixed at sign-off): examined at the camp on the check-in day (else the
+    // field exam day), valid for the employee's own months or the client's default.
+    const cert = (
+      await db
+        .select({
+          checkedInAt: employees.checkedInAt,
+          ownMonths: employees.validityMonths,
+          clientMonths: clients.defaultValidityMonths,
+          examinedAt: fieldDoctorExams.examinedAt,
+        })
+        .from(employees)
+        .innerJoin(clients, eq(employees.clientId, clients.id))
+        .leftJoin(fieldDoctorExams, eq(fieldDoctorExams.employeeId, employees.id))
+        .where(eq(employees.id, params.employeeId))
+        .limit(1)
+    )[0];
+    const examinationDate = indiaDate(cert?.checkedInAt ?? cert?.examinedAt ?? new Date());
+    const validityMonths = cert?.ownMonths ?? cert?.clientMonths ?? 12;
+
     const reviewValues = {
+      examinationDate,
+      validityMonths,
+      validTill: validTill(examinationDate, validityMonths),
       doctorId: user.id,
       doctorName,
       doctorRegNo,

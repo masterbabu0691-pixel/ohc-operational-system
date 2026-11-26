@@ -2,10 +2,8 @@
 // Per-client setting (Phase 3C, owner decision 26-11-2026): "hide fitness judgement & doctor
 // remarks" on everything the CLIENT receives (A4 summary, client Excel, PVC card, and the
 // client logins' screens). Doctors still record them; Vyora staff still see them.
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import { camps, clients } from "@/db/schema";
 import { isClientScoped } from "@/lib/policy";
+import { clientReportOptions } from "@/lib/report-options";
 
 const JUDGEMENT_FIELDS = [
   "fitnessStatus",
@@ -21,15 +19,7 @@ const JUDGEMENT_FIELDS = [
 ] as const;
 
 export async function campHidesJudgement(campId: string): Promise<boolean> {
-  const row = (
-    await db
-      .select({ hide: clients.hideJudgementOnReports })
-      .from(camps)
-      .innerJoin(clients, eq(camps.clientId, clients.id))
-      .where(eq(camps.id, campId))
-      .limit(1)
-  )[0];
-  return Boolean(row?.hide);
+  return Boolean((await clientReportOptions(campId))?.hideJudgement);
 }
 
 /** For client logins of a client with the setting on: the review without judgement and remarks. */

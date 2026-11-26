@@ -123,6 +123,9 @@ export default function ClientsPage() {
   const [totalStrength, setTotalStrength] = useState("101-250");
   const [campMonth, setCampMonth] = useState(CAMP_MONTHS[new Date().getMonth()]);
   const [hideJudgement, setHideJudgement] = useState(false);
+  const [hideClientName, setHideClientName] = useState(false);
+  const [hideAgencyName, setHideAgencyName] = useState(false);
+  const [validityMonths, setValidityMonths] = useState("12");
   const [additionalContacts, setAdditionalContacts] = useState<AdditionalContact[]>([]);
   const [agenciesInput, setAgenciesInput] = useState("Direct Payroll, Apex Labor Services");
   const [packageName, setPackageName] = useState("Standard Health Checkup Package");
@@ -174,6 +177,9 @@ export default function ClientsPage() {
     setTotalStrength("101-250");
     setCampMonth(CAMP_MONTHS[new Date().getMonth()]);
     setHideJudgement(false);
+    setHideClientName(false);
+    setHideAgencyName(false);
+    setValidityMonths("12");
     setAdditionalContacts([]);
     setAgenciesInput("Direct Payroll, Apex Labor Services");
     setPackageName("Standard Health Checkup Package");
@@ -195,6 +201,9 @@ export default function ClientsPage() {
     setTotalStrength(c.totalStrength || "101-250");
     setCampMonth(c.campMonth || CAMP_MONTHS[new Date().getMonth()]);
     setHideJudgement(Boolean(c.hideJudgementOnReports));
+    setHideClientName(Boolean(c.hideClientNameOnReports));
+    setHideAgencyName(Boolean(c.hideAgencyNameOnReports));
+    setValidityMonths(String(c.defaultValidityMonths ?? 12));
     setAdditionalContacts(Array.isArray(c.additionalContacts) ? c.additionalContacts : []);
     setAgenciesInput(
       c.agencies?.length > 0
@@ -277,6 +286,9 @@ export default function ClientsPage() {
           totalStrength,
           campMonth,
           hideJudgementOnReports: hideJudgement,
+          hideClientNameOnReports: hideClientName,
+          hideAgencyNameOnReports: hideAgencyName,
+          defaultValidityMonths: validityMonths,
           additionalContacts,
           agenciesList: agencyArray,
           packageId: editingPackageId,
@@ -308,6 +320,9 @@ export default function ClientsPage() {
           totalStrength,
           campMonth,
           hideJudgementOnReports: hideJudgement,
+          hideClientNameOnReports: hideClientName,
+          hideAgencyNameOnReports: hideAgencyName,
+          defaultValidityMonths: validityMonths,
           additionalContacts,
           agenciesList: agencyArray,
           packageName,
@@ -511,6 +526,30 @@ export default function ClientsPage() {
                   </select>
                 </div>
               </div>
+            </div>
+
+            <div className="p-2.5 rounded-md border border-slate-200 bg-slate-50 text-xs space-y-2">
+              <div className="font-semibold text-slate-700">Summary &amp; health card for this client</div>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={hideClientName} onChange={(e) => setHideClientName(e.target.checked)} className="mt-0.5" />
+                <span>Hide the client&apos;s company name</span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={hideAgencyName} onChange={(e) => setHideAgencyName(e.target.checked)} className="mt-0.5" />
+                <span>Hide the agency / contractor name</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <span>Certificate valid for</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={validityMonths}
+                  onChange={(e) => setValidityMonths(e.target.value)}
+                  className="w-16 px-2 py-1 border border-slate-300 rounded-md bg-white"
+                />
+                <span>months (default; an employee can have their own period)</span>
+              </label>
             </div>
 
             <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 text-xs cursor-pointer">

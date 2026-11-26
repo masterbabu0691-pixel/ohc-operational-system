@@ -10,6 +10,7 @@ import { requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { ADMIN_ROLES, COORDINATOR_ROLES } from "@/lib/policy";
 import { ValidationError, toActionError } from "@/lib/action-errors";
+import { parseValidityMonths } from "@/lib/validity";
 
 export interface AdditionalContact {
   name: string;
@@ -20,6 +21,15 @@ export interface AdditionalContact {
 }
 
 // 1. Fetch all available clinical services
+/** Client default validity: blank -> null (keep / use 12), invalid -> readable error. */
+function clientValidity(raw: unknown): number | null {
+  try {
+    return parseValidityMonths(raw);
+  } catch (e) {
+    throw new ValidationError(e instanceof Error ? e.message : "Invalid validity.");
+  }
+}
+
 export async function getMasterServices() {
   await requireUser();
   return await db.select().from(services).where(eq(services.isActive, true));
@@ -67,6 +77,11 @@ export async function createClientWithPackage(formData: {
   campMonth?: string;
   /** Phase 3C: hide fitness judgement + doctor remarks on what the client receives. */
   hideJudgementOnReports?: boolean;
+  /** Client demands 26-11-2026: leave these names off the summary + health card. */
+  hideClientNameOnReports?: boolean;
+  hideAgencyNameOnReports?: boolean;
+  /** Default certificate validity in months (employees may have their own). */
+  defaultValidityMonths?: number | string;
   additionalContacts?: AdditionalContact[];
   agenciesList: string[];
   packageName: string;
@@ -124,6 +139,9 @@ export async function createClientWithPackage(formData: {
       totalStrength: formData.totalStrength?.trim() || null,
       campMonth: formData.campMonth?.trim() || null,
       hideJudgementOnReports: Boolean(formData.hideJudgementOnReports),
+      hideClientNameOnReports: Boolean(formData.hideClientNameOnReports),
+      hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports),
+      defaultValidityMonths: clientValidity(formData.defaultValidityMonths) ?? 12,
       additionalContacts: cleanContacts,
       isActive: true,
     });
@@ -186,6 +204,11 @@ export async function updateClientWithPackage(formData: {
   campMonth?: string;
   /** Phase 3C: hide fitness judgement + doctor remarks on what the client receives. */
   hideJudgementOnReports?: boolean;
+  /** Client demands 26-11-2026: leave these names off the summary + health card. */
+  hideClientNameOnReports?: boolean;
+  hideAgencyNameOnReports?: boolean;
+  /** Default certificate validity in months (employees may have their own). */
+  defaultValidityMonths?: number | string;
   additionalContacts?: AdditionalContact[];
   agenciesList: string[];
   packageId?: string | null;
@@ -230,6 +253,9 @@ export async function updateClientWithPackage(formData: {
         totalStrength: formData.totalStrength?.trim() || null,
         campMonth: formData.campMonth?.trim() || null,
         ...(formData.hideJudgementOnReports !== undefined ? { hideJudgementOnReports: Boolean(formData.hideJudgementOnReports) } : {}),
+        ...(formData.hideClientNameOnReports !== undefined ? { hideClientNameOnReports: Boolean(formData.hideClientNameOnReports) } : {}),
+        ...(formData.hideAgencyNameOnReports !== undefined ? { hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports) } : {}),
+        ...(clientValidity(formData.defaultValidityMonths) !== null ? { defaultValidityMonths: clientValidity(formData.defaultValidityMonths)! } : {}),
         additionalContacts: cleanContacts,
         ...(formData.isActive !== undefined ? { isActive: formData.isActive } : {}),
       })

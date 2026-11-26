@@ -27,6 +27,7 @@ import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { fileUrl } from "@/lib/upload-client";
 import { LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
+import { printDate } from "@/lib/validity";
 import {
   TemplateBanner,
   TemplateNote,
@@ -766,17 +767,37 @@ export default function OfficeDoctorPortal() {
               <table className="w-full border-collapse border border-slate-800 text-[11px]">
                 <tbody>
                   <tr>
-                    <td className="border border-slate-800 p-1.5 font-semibold w-1/4">Exam Date :</td>
-                    <td className="border border-slate-800 p-1.5 w-1/4">{new Date().toLocaleDateString()}</td>
-                    <td className="border border-slate-800 p-1.5 font-semibold w-1/4">Serial No :</td>
-                    <td className="border border-slate-800 p-1.5 w-1/4 font-mono">{dossier.employee.uhid}</td>
+                    <td className="border border-slate-800 p-1.5 font-semibold w-1/4">Medical Exam Date :</td>
+                    <td className="border border-slate-800 p-1.5 w-1/4">{printDate(dossier.certificate.examinationDate)}</td>
+                    <td className="border border-slate-800 p-1.5 font-semibold w-1/4">Valid Till :</td>
+                    <td className="border border-slate-800 p-1.5 w-1/4">
+                      {printDate(dossier.certificate.validTill)} ({dossier.certificate.validityMonths} months)
+                      {dossier.certificate.provisional && <span className="text-[9px] text-slate-500 print:hidden"> – fixed at sign-off</span>}
+                    </td>
                   </tr>
                   <tr>
-                    <td className="border border-slate-800 p-1.5 font-semibold">Client Name :</td>
-                    <td className="border border-slate-800 p-1.5">{activeCamp?.clientName || "-"}</td>
-                    <td className="border border-slate-800 p-1.5 font-semibold">Agency :</td>
-                    <td className="border border-slate-800 p-1.5">{dossier.agencyName}</td>
+                    <td className="border border-slate-800 p-1.5 font-semibold">Serial No :</td>
+                    <td className="border border-slate-800 p-1.5 font-mono" colSpan={3}>{dossier.employee.uhid}</td>
                   </tr>
+                  {/* Client settings: names left off the client's copy; the row closes up when both are hidden. */}
+                  {!(dossier.reportOptions.hideClientName && dossier.reportOptions.hideAgencyName) && (
+                    <tr>
+                      {!dossier.reportOptions.hideClientName && (
+                        <>
+                          <td className="border border-slate-800 p-1.5 font-semibold">Client Name :</td>
+                          <td className="border border-slate-800 p-1.5" colSpan={dossier.reportOptions.hideAgencyName ? 3 : 1}>
+                            {dossier.reportOptions.clientName || activeCamp?.clientName || "-"}
+                          </td>
+                        </>
+                      )}
+                      {!dossier.reportOptions.hideAgencyName && (
+                        <>
+                          <td className="border border-slate-800 p-1.5 font-semibold">Agency :</td>
+                          <td className="border border-slate-800 p-1.5" colSpan={dossier.reportOptions.hideClientName ? 3 : 1}>{dossier.agencyName}</td>
+                        </>
+                      )}
+                    </tr>
+                  )}
                 </tbody>
               </table>
 

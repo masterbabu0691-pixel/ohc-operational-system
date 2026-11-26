@@ -103,6 +103,8 @@ export default function CampsPage() {
           phone: String(row["Phone"] || row["Mobile"] || ""),
           bloodGroup: String(row["Blood Group"] || row["blood_group"] || ""),
           tests: String(row["Tests"] || row["Assigned Tests"] || row["Service Codes"] || ""),
+          // Blank = the client's default validity.
+          validityMonths: String(row["Validity (months)"] ?? row["Validity Months"] ?? row["Validity"] ?? "").trim() || null,
         }))
         .filter((r) => r.empCode && r.fullName);
 
@@ -157,6 +159,7 @@ export default function CampsPage() {
         "Phone": "9876543210",
         "Blood Group": "B+ve",
         "Tests": "SRV_XRAY, SRV_PFT",
+        "Validity (months)": "",
       },
       {
         "Emp Code": "TM-1002",
@@ -169,6 +172,7 @@ export default function CampsPage() {
         "Phone": "9876543211",
         "Blood Group": "O+ve",
         "Tests": "",
+        "Validity (months)": 6,
       },
     ];
 
@@ -341,7 +345,7 @@ export default function CampsPage() {
                     {fileName ? fileName : "Click to browse or drop Excel spreadsheet"}
                   </span>
                   <span className="text-xs text-slate-400 mt-1 block">
-                    Supports .xlsx, .xls with Emp Code, Full Name, Age, Gender, Department, and optional Tests
+                    Supports .xlsx, .xls with Emp Code, Full Name, Age, Gender, Department, and optional Tests and Validity (months)
                   </span>
                 </label>
               </div>

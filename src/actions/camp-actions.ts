@@ -10,6 +10,7 @@ import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser } from
 import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES, RECEPTION_ROLES, SIGNED_REOPEN_ROLES } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
+import { parseValidityMonths } from "@/lib/validity";
 import { ARCHIVED_CAMP_STATUS, buildCampSnapshot, getCampServiceConfig } from "@/lib/camp-config";
 import { namesCompatible } from "@/lib/persons";
 import { ATTENDED_OTHER_SITE, newPersonRow, overlappingSiteCampIds } from "@/lib/visits";
@@ -174,6 +175,8 @@ export async function bulkUploadEmployees(
     phone?: string;
     bloodGroup?: string;
     tests?: string;
+    /** Certificate validity for this employee in months (blank = client default). */
+    validityMonths?: number | string | null;
   }>
 ) {
   try {
@@ -260,6 +263,14 @@ export async function bulkUploadEmployees(
         }
         gender = normalized;
       } else missingGender++;
+
+      let validityMonths: number | null = null;
+      try {
+        validityMonths = parseValidityMonths(row.validityMonths);
+      } catch (e) {
+        rowErrors.push(`Row ${lineNo} (${empCode}): ${e instanceof Error ? e.message : "invalid validity"}`);
+        return;
+      }
 
       // Owner rule: one Emp Code = one person within this client.
       const existing = employmentByCode.get(empCode);
@@ -356,6 +367,7 @@ export async function bulkUploadEmployees(
         designation: cleanText(row.designation),
         phone: cleanText(row.phone),
         bloodGroup: cleanText(row.bloodGroup),
+        validityMonths,
         assignedServiceIds,
         specialContainerRequired,
         specialContainerName,

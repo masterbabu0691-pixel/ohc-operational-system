@@ -43,6 +43,8 @@ export default function ReceptionPage() {
   // Check-In Form State (Pre-Registered)
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
   const [heightCm, setHeightCm] = useState("");
+  // Certificate validity for this employee (blank = the client's default).
+  const [validityMonths, setValidityMonths] = useState("");
   const [weightKg, setWeightKg] = useState("");
   const [isHazardousWorker, setIsHazardousWorker] = useState(false);
   const [assignedServiceIds, setAssignedServiceIds] = useState<string[]>([]);
@@ -105,6 +107,7 @@ export default function ReceptionPage() {
     setSelectedEmp(emp);
     setHeightCm(emp.heightCm || "");
     setWeightKg(emp.weightKg || "");
+    setValidityMonths(emp.validityMonths ? String(emp.validityMonths) : "");
     setIsHazardousWorker(emp.hazardProfile !== "ROUTINE");
     const initialServices =
       Array.isArray(emp.assignedServiceIds) && emp.assignedServiceIds.length > 0
@@ -140,6 +143,7 @@ export default function ReceptionPage() {
       heightCm,
       weightKg,
       customServiceIds: assignedServiceIds,
+      validityMonths,
     };
     let res = await receptionCheckIn(payload);
     // Multi-site camps: already checked in at another site of the same company → confirm on purpose.
@@ -453,6 +457,20 @@ export default function ReceptionPage() {
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                 Reception Anthropometry (Height & Weight)
               </h4>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-medium text-slate-600">Certificate valid for</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={validityMonths}
+                  onChange={(e) => setValidityMonths(e.target.value)}
+                  placeholder="default"
+                  className="w-20 px-2 py-1 border border-slate-300 rounded-lg"
+                />
+                <span className="text-slate-500">months (leave blank for the client&apos;s default)</span>
+              </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

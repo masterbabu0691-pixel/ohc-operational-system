@@ -47,6 +47,7 @@ export async function getCampReceptionList(campId: string) {
         bmi: employees.bmi,
         hazardProfile: employees.hazardProfile,
         assignedServiceIds: employees.assignedServiceIds,
+        validityMonths: employees.validityMonths,
         specialContainerRequired: employees.specialContainerRequired,
         specialContainerName: employees.specialContainerName,
         checkInStatus: employees.checkInStatus,

@@ -637,6 +637,33 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("…and when the setting is off, client HR sees the fitness result", hrRev2?.fitnessStatus === "FIT");
 }
 
+// ---------------------------------------------------------------- Client demands: names, exam date, validity
+{
+  const sgn = (await dbq("select examination_date::text e, validity_months m, valid_till::text v, ((examination_date + interval '12 months') - interval '1 day')::date::text expect from doctor_reviews where employee_id='emp_testA2'"))[0];
+  check("Sign-off fixes exam date + validity (client default 12 months) + valid till", sgn?.e && sgn.m === 12 && sgn.v === sgn.expect, JSON.stringify(sgn));
+  const dz = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA2", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Office Doctor's preview gets the fixed certificate dates", dz.value?.certificate?.provisional === false && dz.value?.certificate?.validTill === sgn?.v);
+
+  await dbq("update clients set hide_client_name_on_reports = true where id='cli_testA'");
+  const dz2 = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA2", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Client setting 'hide client name' reaches the report (agency setting separate)", dz2.value?.reportOptions?.hideClientName === true && dz2.value?.reportOptions?.hideAgencyName === false);
+  await dbq("update clients set hide_client_name_on_reports = false where id='cli_testA'");
+
+  const campA2 = (await dbq("select id from camps where name='TEST Camp A 2027'"))[0]?.id;
+  const imp = await call("camp-actions.bulkUploadEmployees", [campA2, "ignored", [
+    { empCode: "TA010", fullName: "TEST Six Month Worker", validityMonths: 6 },
+    { empCode: "TA011", fullName: "TEST Bad Validity", validityMonths: "abc" },
+  ]], { cookie: S.reception, path: "/camps" });
+  const v10 = (await dbq("select id, validity_months m from employees where camp_id=$1 and emp_code='TA010'", [campA2]))[0];
+  check("Excel import: 'Validity (months)' column stored per employee", v10?.m === 6, JSON.stringify(v10));
+  check("…an invalid validity is reported for that row", (imp.value?.rowErrors || []).some((e) => /TA011/.test(e) && /Validity/.test(e)), JSON.stringify(imp.value?.rowErrors));
+  const bad = await call("clinical-actions.receptionCheckIn", [{ employeeId: v10?.id, campId: campA2, heightCm: "170", weightKg: "70", validityMonths: "61" }], { cookie: S.reception, path: "/reception" });
+  check("Reception: a validity over 60 months is refused", refused(bad), bad.value?.error);
+  const okCi = await call("clinical-actions.receptionCheckIn", [{ employeeId: v10?.id, campId: campA2, heightCm: "170", weightKg: "70", validityMonths: "12" }], { cookie: S.reception, path: "/reception" });
+  const v10b = (await dbq("select validity_months m from employees where id=$1", [v10?.id]))[0]?.m;
+  check("Reception can change an employee's validity", okCi.value?.success === true && v10b === 12, okCi.value?.error);
+}
+
 // ---------------------------------------------------------------- SESSION REVOCATION
 {
   const before = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.auditor });

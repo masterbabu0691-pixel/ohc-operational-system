@@ -82,6 +82,11 @@ export const clients = pgTable("clients", {
   // Phase 3C: hide fitness judgement + doctor remarks on what the CLIENT receives
   // (A4 summary, client Excel, PVC card). Doctors still always record them.
   hideJudgementOnReports: boolean("hide_judgement_on_reports").default(false).notNull(),
+  // Client demands (26-11-2026): leave the client's name / the agency name off summary + health card,
+  // and how long a fitness certificate is valid by default (an employee may have their own period).
+  hideClientNameOnReports: boolean("hide_client_name_on_reports").default(false).notNull(),
+  hideAgencyNameOnReports: boolean("hide_agency_name_on_reports").default(false).notNull(),
+  defaultValidityMonths: integer("default_validity_months").default(12).notNull(),
   additionalContacts: jsonb("additional_contacts")
     .$type<Array<{ name: string; designation?: string; department?: string; email?: string; phone?: string }>>()
     .default([]),
@@ -283,6 +288,8 @@ export const employees = pgTable(
     nurseColorVision: text("nurse_color_vision"),
     // Phase 3C: vision fields saved while still the pre-filled template text.
     visionTemplateFields: jsonb("vision_template_fields").$type<string[]>().default([]).notNull(),
+    // Certificate validity for THIS employee when it differs from the client default (e.g. 6 months).
+    validityMonths: integer("validity_months"),
     nurseRecordedAt: timestamp("nurse_recorded_at"),
 
     // Field Doctor Re-write Overrides (BP, Pulse, SpO2 only)
@@ -474,6 +481,11 @@ export const doctorReviews = pgTable("doctor_reviews", {
   fieldDoctorExamRemark: text("field_doctor_exam_remark"),
   // Phase 3C: remarks signed while still the pre-filled template text.
   templateFields: jsonb("template_fields").$type<string[]>().default([]).notNull(),
+  // Fixed at sign-off so a printed summary / card never changes later:
+  // examination date (day examined at the camp) + validity months -> valid till.
+  examinationDate: date("examination_date"),
+  validityMonths: integer("validity_months"),
+  validTill: date("valid_till"),
 
   // Final Regulatory Determination
   fitnessStatus: fitnessStatusEnum("fitness_status").notNull(),
