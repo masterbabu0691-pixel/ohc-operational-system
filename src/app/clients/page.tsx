@@ -122,6 +122,7 @@ export default function ClientsPage() {
   const [address, setAddress] = useState("");
   const [totalStrength, setTotalStrength] = useState("101-250");
   const [campMonth, setCampMonth] = useState(CAMP_MONTHS[new Date().getMonth()]);
+  const [hideJudgement, setHideJudgement] = useState(false);
   const [additionalContacts, setAdditionalContacts] = useState<AdditionalContact[]>([]);
   const [agenciesInput, setAgenciesInput] = useState("Direct Payroll, Apex Labor Services");
   const [packageName, setPackageName] = useState("Standard Health Checkup Package");
@@ -172,6 +173,7 @@ export default function ClientsPage() {
     setAddress("");
     setTotalStrength("101-250");
     setCampMonth(CAMP_MONTHS[new Date().getMonth()]);
+    setHideJudgement(false);
     setAdditionalContacts([]);
     setAgenciesInput("Direct Payroll, Apex Labor Services");
     setPackageName("Standard Health Checkup Package");
@@ -192,6 +194,7 @@ export default function ClientsPage() {
     setAddress(c.address || "");
     setTotalStrength(c.totalStrength || "101-250");
     setCampMonth(c.campMonth || CAMP_MONTHS[new Date().getMonth()]);
+    setHideJudgement(Boolean(c.hideJudgementOnReports));
     setAdditionalContacts(Array.isArray(c.additionalContacts) ? c.additionalContacts : []);
     setAgenciesInput(
       c.agencies?.length > 0
@@ -273,6 +276,7 @@ export default function ClientsPage() {
           address,
           totalStrength,
           campMonth,
+          hideJudgementOnReports: hideJudgement,
           additionalContacts,
           agenciesList: agencyArray,
           packageId: editingPackageId,
@@ -303,6 +307,7 @@ export default function ClientsPage() {
           address,
           totalStrength,
           campMonth,
+          hideJudgementOnReports: hideJudgement,
           additionalContacts,
           agenciesList: agencyArray,
           packageName,
@@ -507,6 +512,16 @@ export default function ClientsPage() {
                 </div>
               </div>
             </div>
+
+            <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 text-xs cursor-pointer">
+              <input type="checkbox" checked={hideJudgement} onChange={(e) => setHideJudgement(e.target.checked)} className="mt-0.5" />
+              <span>
+                <span className="font-semibold text-slate-700">Hide fitness judgement &amp; doctor remarks on client reports</span>
+                <span className="block text-slate-500">
+                  Removed from the A4 summary, client Excel and health card for this client. Doctors still record them, and Vyora staff still see them.
+                </span>
+              </span>
+            </label>
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Plant / Office Address</label>

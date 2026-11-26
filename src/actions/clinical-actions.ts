@@ -19,6 +19,7 @@ import {
 } from "@/db/schema";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { cleanTemplateFields } from "@/lib/templates";
 import { nanoid } from "nanoid";
 import {
   assertCampAccess,
@@ -548,6 +549,8 @@ export async function submitVisionScreening(params: {
   visionNearRight: string;
   visionNearLeft: string;
   colorVision: string;
+  /** Phase 3C: fields saved while still the pre-filled template text. */
+  templateFields?: string[];
 }) {
   try {
     const { user } = await requireStationWrite("VISION_SCREENING", params.campId);
@@ -580,7 +583,8 @@ export async function submitVisionScreening(params: {
         .limit(1)
     )[0];
 
-    await db.update(employees).set(values).where(eq(employees.id, params.employeeId));
+    const visionTemplateFields = cleanTemplateFields("VISION_SCREENING", params.templateFields);
+    await db.update(employees).set({ ...values, visionTemplateFields }).where(eq(employees.id, params.employeeId));
     await completeNurseDesk(params.employeeId, params.campId, "VISION_SCREENING", user.name);
 
     const wasRecorded = Boolean(previous && Object.values(previous).some(Boolean));
@@ -589,7 +593,7 @@ export async function submitVisionScreening(params: {
       entityType: "EMPLOYEE",
       entityId: params.employeeId,
       previousState: wasRecorded ? previous : null,
-      newState: values,
+      newState: { ...values, templateFields: visionTemplateFields },
     });
 
     revalidatePath("/nurse");
@@ -988,6 +992,8 @@ export async function submitFieldDoctorExam(params: {
   /** Explicit "no co-morbidities" — otherwise the list below must be filled. */
   noComorbidities?: boolean;
   comorbidities?: ComorbidityEntry[];
+  /** Phase 3C: findings saved while still the pre-filled template text. */
+  templateFields?: string[];
 }) {
   try {
     const { user } = await requireStationWrite("FIELD_DOCTOR_EXAM", params.campId);
@@ -1027,7 +1033,7 @@ export async function submitFieldDoctorExam(params: {
       clinicalRemarks: cleanText(params.clinicalRemarks),
     };
     const history = validateFieldHistory(params);
-    Object.assign(findings, history);
+    Object.assign(findings, history, { templateFields: cleanTemplateFields("FIELD_DOCTOR_EXAM", params.templateFields) });
 
     const doctorName = clinicianDisplayName(user);
 
@@ -1207,6 +1213,8 @@ export async function submitOfficeDoctorReview(params: {
   xrayRemark?: string;
   pftRemark?: string;
   audioRemark?: string;
+  /** Phase 3C: remarks signed while still the pre-filled template text. */
+  templateFields?: string[];
   fieldDoctorExamRemark?: string;
   fitnessStatus: (typeof FITNESS_VALUES)[number];
   followUpDate?: string;
@@ -1258,6 +1266,7 @@ export async function submitOfficeDoctorReview(params: {
       pftRemark: cleanText(params.pftRemark),
       audioRemark: cleanText(params.audioRemark),
       fieldDoctorExamRemark: cleanText(params.fieldDoctorExamRemark),
+      templateFields: cleanTemplateFields("OFFICE_DOCTOR_REVIEW", params.templateFields),
       fitnessStatus: params.fitnessStatus,
       followUpDate: params.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" ? params.followUpDate || null : null,
       clinicalNotes: advice,

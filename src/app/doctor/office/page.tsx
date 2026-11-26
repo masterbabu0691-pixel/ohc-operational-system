@@ -27,6 +27,13 @@ import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { fileUrl } from "@/lib/upload-client";
 import { LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
+import {
+  TemplateBanner,
+  TemplateNote,
+  templateInputClass,
+  useNormalTemplates,
+  useTemplateTracker,
+} from "@/components/shared/useNormalTemplates";
 
 type FitnessOption = "FIT" | "FIT_WITH_CONDITION" | "TEMPORARILY_UNFIT_FOLLOW_UP" | "UNFIT";
 // Data shapes come straight from the server actions, so the editor catches mismatches.
@@ -35,6 +42,32 @@ type LabAlias = Awaited<ReturnType<typeof getLabParameterAliases>>[number];
 type ListEmployee = Awaited<ReturnType<typeof getCampReceptionList>>[number];
 type Dossier = NonNullable<Awaited<ReturnType<typeof getEmployeeFullDossier>>>;
 type DiagnosticRow = Dossier["diagnostics"][number];
+
+type RemarkKey = "vitalsRemark" | "labRemark" | "xrayRemark" | "pftRemark" | "audioRemark";
+type RemarkStatus = "ok" | "not done" | "abnormal" | "pending";
+
+/** Which remarks may be "normal": only tests that were done, have their report, and are not abnormal. */
+function remarkStatuses(d: Dossier | null): Record<RemarkKey, RemarkStatus> {
+  const latest = new Map<string, DiagnosticRow>();
+  [...(d?.diagnostics || [])]
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .forEach((x) => {
+      if (!latest.has(x.station)) latest.set(x.station, x);
+    });
+  const st = (station: string): RemarkStatus => {
+    const x = latest.get(station);
+    if (!x) return "not done";
+    if (x.reportStatus === "REPORT_PENDING") return "pending";
+    return x.isAbnormal ? "abnormal" : "ok";
+  };
+  return {
+    vitalsRemark: d?.fieldExam ? "ok" : "not done",
+    labRemark: st("PATHOLOGY_LAB"),
+    xrayRemark: st("CHEST_XRAY"),
+    pftRemark: st("SPIROMETRY_PFT"),
+    audioRemark: st("AUDIOMETRY"),
+  };
+}
 
 export default function OfficeDoctorPortal() {
   const [camps, setCamps] = useState<Camp[]>([]);
@@ -67,6 +100,9 @@ export default function OfficeDoctorPortal() {
   const [followUpDate, setFollowUpDate] = useState("");
   const [adviceSummary, setAdviceSummary] = useState("");
   const [allNormalNote, setAllNormalNote] = useState("");
+  // Phase 3C: remarks pre-filled from the normal template (only for tests done & not abnormal).
+  const templates = useNormalTemplates();
+  const tpl = useTemplateTracker();
 
   const [showReportModal, setShowReportModal] = useState(false);
 
@@ -121,6 +157,26 @@ export default function OfficeDoctorPortal() {
         setPftRemark(r?.pftRemark || "");
         setAudioRemark(r?.audioRemark || "");
         setAllNormalNote("");
+        tpl.mark([]);
+        if (!r) {
+          const status = remarkStatuses(d);
+          const setters: Record<RemarkKey, (v: string) => void> = {
+            vitalsRemark: setVitalsRemark,
+            labRemark: setLabRemark,
+            xrayRemark: setXrayRemark,
+            pftRemark: setPftRemark,
+            audioRemark: setAudioRemark,
+          };
+          const filled: string[] = [];
+          (Object.keys(setters) as RemarkKey[]).forEach((k) => {
+            const text = templates.OFFICE_DOCTOR_REVIEW[k];
+            if (status[k] === "ok" && text) {
+              setters[k](text);
+              filled.push(k);
+            }
+          });
+          tpl.mark(filled);
+        }
         setFitnessStatus((r?.fitnessStatus as FitnessOption) || "");
         setFollowUpDate(r?.followUpDate || "");
         setAdviceSummary(r?.recommendations || "");
@@ -128,6 +184,7 @@ export default function OfficeDoctorPortal() {
       }
     }
     loadDossier();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedEmp, selectedCampId]);
 
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -226,6 +283,7 @@ export default function OfficeDoctorPortal() {
       xrayRemark,
       pftRemark,
       audioRemark,
+      templateFields: tpl.templated,
       fitnessStatus,
       followUpDate: fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" ? followUpDate : undefined,
       adviceSummary,
@@ -274,28 +332,26 @@ export default function OfficeDoctorPortal() {
   // One-tap "All Normal": fills only EMPTY remark boxes, and only for tests that were actually
   // done with a final result that is NOT flagged abnormal. Everything else is left for the doctor.
   const fillAllNormal = () => {
-    const latest = new Map<string, DiagnosticRow>();
-    [...(dossier?.diagnostics || [])]
-      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-      .forEach((d) => { if (!latest.has(d.station)) latest.set(d.station, d); });
-    const rows: { label: string; value: string; set: (v: string) => void; status: "ok" | "not done" | "abnormal" | "pending" }[] = [];
-    const diagStatus = (station: string) => {
-      const d = latest.get(station);
-      if (!d) return "not done" as const;
-      if (d.reportStatus === "REPORT_PENDING") return "pending" as const;
-      return d.isAbnormal ? ("abnormal" as const) : ("ok" as const);
-    };
-    rows.push({ label: "Vitals / Physical Exam", value: vitalsRemark, set: setVitalsRemark, status: dossier?.fieldExam ? "ok" : "not done" });
-    rows.push({ label: "Lab", value: labRemark, set: setLabRemark, status: diagStatus("PATHOLOGY_LAB") });
-    rows.push({ label: "X-Ray", value: xrayRemark, set: setXrayRemark, status: diagStatus("CHEST_XRAY") });
-    rows.push({ label: "PFT", value: pftRemark, set: setPftRemark, status: diagStatus("SPIROMETRY_PFT") });
-    rows.push({ label: "Audiometry", value: audioRemark, set: setAudioRemark, status: diagStatus("AUDIOMETRY") });
+    const status = remarkStatuses(dossier);
+    const rows: { key: RemarkKey; label: string; value: string; set: (v: string) => void }[] = [
+      { key: "vitalsRemark", label: "Vitals / Physical Exam", value: vitalsRemark, set: setVitalsRemark },
+      { key: "labRemark", label: "Lab", value: labRemark, set: setLabRemark },
+      { key: "xrayRemark", label: "X-Ray", value: xrayRemark, set: setXrayRemark },
+      { key: "pftRemark", label: "PFT", value: pftRemark, set: setPftRemark },
+      { key: "audioRemark", label: "Audiometry", value: audioRemark, set: setAudioRemark },
+    ];
     const skipped: string[] = [];
     let filled = 0;
     for (const r of rows) {
-      if (r.value.trim()) continue; // never overwrite what the doctor typed
-      if (r.status === "ok") { r.set("Normal"); filled++; }
-      else if (r.status !== "not done") skipped.push(`${r.label} (${r.status === "abnormal" ? "abnormal" : "report pending"})`);
+      if (status[r.key] === "ok") {
+        // The doctor's tap confirms normal: pre-filled template text counts as checked.
+        if (tpl.isTemplated(r.key)) tpl.touch(r.key);
+        if (r.value.trim()) continue; // never overwrite what the doctor typed
+        r.set(templates.OFFICE_DOCTOR_REVIEW[r.key] || "Normal");
+        filled++;
+      } else if (status[r.key] !== "not done" && !r.value.trim()) {
+        skipped.push(`${r.label} (${status[r.key] === "abnormal" ? "abnormal" : "report pending"})`);
+      }
     }
     setAllNormalNote(
       `${filled} remark(s) set to Normal.` +
@@ -307,7 +363,12 @@ export default function OfficeDoctorPortal() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 space-y-5">
       <div className="max-w-7xl mx-auto space-y-5">
-        <BackButton fallbackHref="/admin" label="Back to Dashboard" />
+        <div className="flex items-center justify-between gap-2">
+          <BackButton fallbackHref="/admin" label="Back to Dashboard" />
+          <a href="/templates" className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#002642]">
+            Edit normal templates
+          </a>
+        </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
@@ -529,26 +590,32 @@ export default function OfficeDoctorPortal() {
                     </button>
                     {allNormalNote && <span className="text-slate-600">{allNormalNote}</span>}
                   </div>
+                  <TemplateBanner count={tpl.templated.length} onConfirmAll={tpl.confirmAll} />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <div>
                       <label className="block font-medium mb-1">Vitals / Physical Exam Remark</label>
-                      <input type="text" value={vitalsRemark} onChange={(e) => setVitalsRemark(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
+                      <input type="text" value={vitalsRemark} onChange={(e) => { tpl.touch("vitalsRemark"); setVitalsRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("vitalsRemark"))}`} />
+                      <TemplateNote on={tpl.isTemplated("vitalsRemark")} onConfirm={() => tpl.touch("vitalsRemark")} />
                     </div>
                     <div>
                       <label className="block font-medium mb-1">Pathology Lab / Blood Remark</label>
-                      <input type="text" value={labRemark} onChange={(e) => setLabRemark(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
+                      <input type="text" value={labRemark} onChange={(e) => { tpl.touch("labRemark"); setLabRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("labRemark"))}`} />
+                      <TemplateNote on={tpl.isTemplated("labRemark")} onConfirm={() => tpl.touch("labRemark")} />
                     </div>
                     <div>
                       <label className="block font-medium mb-1">Chest X-Ray Remark</label>
-                      <input type="text" value={xrayRemark} onChange={(e) => setXrayRemark(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
+                      <input type="text" value={xrayRemark} onChange={(e) => { tpl.touch("xrayRemark"); setXrayRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("xrayRemark"))}`} />
+                      <TemplateNote on={tpl.isTemplated("xrayRemark")} onConfirm={() => tpl.touch("xrayRemark")} />
                     </div>
                     <div>
                       <label className="block font-medium mb-1">Spirometry (PFT) Remark</label>
-                      <input type="text" value={pftRemark} onChange={(e) => setPftRemark(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
+                      <input type="text" value={pftRemark} onChange={(e) => { tpl.touch("pftRemark"); setPftRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("pftRemark"))}`} />
+                      <TemplateNote on={tpl.isTemplated("pftRemark")} onConfirm={() => tpl.touch("pftRemark")} />
                     </div>
                     <div className="sm:col-span-2">
                       <label className="block font-medium mb-1">Audiometry Hearing Remark</label>
-                      <input type="text" value={audioRemark} onChange={(e) => setAudioRemark(e.target.value)} className="w-full px-3 py-1.5 border border-slate-300 rounded-xl" />
+                      <input type="text" value={audioRemark} onChange={(e) => { tpl.touch("audioRemark"); setAudioRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("audioRemark"))}`} />
+                      <TemplateNote on={tpl.isTemplated("audioRemark")} onConfirm={() => tpl.touch("audioRemark")} />
                     </div>
                   </div>
 
@@ -820,9 +887,18 @@ export default function OfficeDoctorPortal() {
 
               <div className="border border-t-0 border-slate-800 p-2 flex justify-between items-center text-[11px]">
                 <div>
-                  <strong>Conclusion / Remark:</strong>{" "}
-                  <span className="font-bold uppercase">{fitnessStatus ? fitnessStatus.replace(/_/g, " ") : "NOT DETERMINED"}</span>
-                  {adviceSummary ? ` — ${adviceSummary}` : ""}
+                  {dossier.hideJudgementOnReports ? (
+                    // Client setting: the client's copy leaves out the judgement and remarks (no gap).
+                    <div className="text-[10px] italic text-slate-500 print:hidden">
+                      Fitness judgement &amp; remarks are recorded but hidden on this client&apos;s reports (client setting).
+                    </div>
+                  ) : (
+                    <>
+                      <strong>Conclusion / Remark:</strong>{" "}
+                      <span className="font-bold uppercase">{fitnessStatus ? fitnessStatus.replace(/_/g, " ") : "NOT DETERMINED"}</span>
+                      {adviceSummary ? ` — ${adviceSummary}` : ""}
+                    </>
+                  )}
                   <div className="mt-1">
                     <strong>Examining / Certifying Doctor:</strong>{" "}
                     {signer ? `${signer.name} — Reg. No. ${signer.regNo}` : "Not yet signed"}

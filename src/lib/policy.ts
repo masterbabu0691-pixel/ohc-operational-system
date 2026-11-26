@@ -158,6 +158,9 @@ export function technicianStationAllowed(
   return user.assignedStation === station;
 }
 
+/** Phase 3C (owner decision 26-11-2026): who may edit the standard "normal" templates. */
+export const TEMPLATE_EDIT_ROLES: readonly Role[] = ["SUPER_ADMIN", "OFFICE_DOCTOR"];
+
 // ---------------------------------------------------------------------------
 // Page routing (middleware UX layer)
 // ---------------------------------------------------------------------------
@@ -175,6 +178,7 @@ const ALL_PAGES = [
   "/mrd",
   "/coordinator",
   "/exit",
+  "/templates",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -194,7 +198,7 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
     "/exit",
   ],
   FIELD_DOCTOR: ["/doctor/field", "/diagnostics"],
-  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd"],
+  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates"],
   DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd"],
   NURSE: ["/nurse"],
   RECEPTIONIST: ["/reception", "/camps", "/exit"],

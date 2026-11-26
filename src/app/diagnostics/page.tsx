@@ -15,6 +15,8 @@ import {
   attachDiagnosticReport,
   replaceDiagnosticFile,
 } from "@/actions/diagnostic-actions";
+import { TemplateNote, templateInputClass, useNormalTemplates, useTemplateTracker } from "@/components/shared/useNormalTemplates";
+import type { TemplateDesk } from "@/lib/templates";
 import { fileUrl, uploadClinicalFile, type UploadedFile } from "@/lib/upload-client";
 import { requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
@@ -54,6 +56,14 @@ function DiagnosticsContent() {
   const [barcodeInput, setBarcodeInput] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [successBanner, setSuccessBanner] = useState("");
+  // Phase 3C: findings pre-filled from the desk's normal template; yellow until checked.
+  const templates = useNormalTemplates();
+  const tpl = useTemplateTracker();
+  const prefillFindings = () => {
+    const text = templates[activeStation as TemplateDesk]?.findingsSummary || "";
+    setFindingsSummary(text);
+    tpl.mark(text ? ["findingsSummary"] : []);
+  };
 
   // Media Capture / Upload State
   // Phase 3A: files go to file storage (via /api/files), not into the database as text.
@@ -134,6 +144,8 @@ function DiagnosticsContent() {
   const handleSelectEmployee = async (emp: any) => {
     setSelectedEmp(emp);
     setFindingsSummary("");
+    tpl.mark([]);
+    if (emp.checklistStatus !== "COMPLETED" && !emp.isLocked) prefillFindings();
     setIsAbnormal(false);
     setAttached([]);
     setStationRecord(null);
@@ -142,6 +154,8 @@ function DiagnosticsContent() {
     if (emp.checklistStatus === "COMPLETED") {
       const rec = await getStationRecord(emp.employeeId || emp.id, selectedCampId, activeStation);
       setStationRecord(rec);
+      // Report attached later: its findings box is pre-filled too.
+      if (rec?.record?.reportStatus === "REPORT_PENDING" && !rec.finalReviewLocked) prefillFindings();
     }
   };
 
@@ -281,6 +295,7 @@ function DiagnosticsContent() {
       fileIds: attached.map((f) => f.id),
       findingsSummary,
       isAbnormal,
+      templateFields: tpl.templated,
     });
     setIsSaving(false);
     if (res.success) {
@@ -326,11 +341,13 @@ function DiagnosticsContent() {
       campId: selectedCampId,
       station: activeStation,
       serviceCode: `SRV_${activeStation}`,
-      findingsSummary,
+      // "Attach later": no report yet, so never store the untouched template as findings.
+      findingsSummary: attachLater && tpl.isTemplated("findingsSummary") ? "" : findingsSummary,
       isAbnormal,
       fileIds: attachLater ? [] : attached.map((f) => f.id),
       attachLater,
       capturedAfterCamp,
+      templateFields: attachLater ? [] : tpl.templated,
     });
 
     setIsSaving(false);
@@ -653,10 +670,14 @@ function DiagnosticsContent() {
                             <textarea
                               rows={3}
                               value={findingsSummary}
-                              onChange={(e) => setFindingsSummary(e.target.value)}
+                              onChange={(e) => {
+                                tpl.touch("findingsSummary");
+                                setFindingsSummary(e.target.value);
+                              }}
                               placeholder="Findings / impression from the report *"
-                              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
+                              className={`w-full px-3 py-2 border border-slate-300 rounded-xl text-sm ${templateInputClass(tpl.isTemplated("findingsSummary"))}`}
                             />
+                            <TemplateNote on={tpl.isTemplated("findingsSummary")} onConfirm={() => tpl.touch("findingsSummary")} />
                             <div className="flex flex-wrap items-center gap-2 text-xs">
                               {attached.map((f) => (
                                 <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="px-2 py-1 bg-white border rounded-lg text-[#008C8C] font-semibold">
@@ -719,10 +740,14 @@ function DiagnosticsContent() {
                         rows={3}
                         disabled={selectedEmp.isLocked}
                         value={findingsSummary}
-                        onChange={(e) => setFindingsSummary(e.target.value)}
+                        onChange={(e) => {
+                                tpl.touch("findingsSummary");
+                                setFindingsSummary(e.target.value);
+                              }}
                         placeholder="Record the actual findings / impression for this test"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 font-medium outline-none"
+                        className={`w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 font-medium outline-none ${templateInputClass(tpl.isTemplated("findingsSummary"))}`}
                       />
+                      <TemplateNote on={tpl.isTemplated("findingsSummary")} onConfirm={() => tpl.touch("findingsSummary")} />
                     </div>
 
                     <div className="space-y-2">

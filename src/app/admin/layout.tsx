@@ -51,6 +51,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Client Reports (MRD)", href: "/mrd", icon: TrendingUp, color: "text-rose-400" },
     { title: "Camp Coordinator", href: "/coordinator", icon: ShieldAlert, color: "text-amber-400" },
     { title: "Exit Desk", href: "/exit", icon: LogOut, color: "text-rose-300" },
+    { title: "Normal Templates", href: "/templates", icon: FileEdit, color: "text-amber-300" },
   ];
 
   // Navigation is filtered by role for convenience; the server enforces access on every action.

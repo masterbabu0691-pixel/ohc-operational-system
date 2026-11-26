@@ -43,6 +43,11 @@ import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
 import { diagnosticListColumns, filesForRecords, isFinalReviewLocked, linkFilesToRecord, pendingReportStations } from "@/lib/diagnostic-files";
 import { contractedLabTests, labTestCatalogue, loadLabLibrary, toLabTest, type LabTest } from "@/lib/lab-library";
 import { abnormalKeysOf, type LabParameter } from "@/lib/lab-params";
+import { cleanTemplateFields, type TemplateDesk } from "@/lib/templates";
+import { campHidesJudgement, redactJudgement } from "@/lib/judgement";
+
+// Diagnostic desks whose findings box has a normal template (Phase 3C).
+const TEMPLATE_STATIONS = new Set<string>(["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY"]);
 
 function assertStation(station: string): Station {
   if (!stationTypeEnum.enumValues.includes(station as Station)) throw new ValidationError("Invalid station.");
@@ -298,6 +303,8 @@ type DiagnosticSaveParams = {
   fileIds?: string[];
   /** Phase 3A: test done at the desk now; the report file (and findings) are attached later. */
   attachLater?: boolean;
+  /** Phase 3C: ["findingsSummary"] when the findings were saved still as the pre-filled template. */
+  templateFields?: string[];
   /** Ignored: the author is always the signed-in user. */
   enteredBy?: string;
 };
@@ -376,6 +383,7 @@ async function storeDiagnosticResult(
         reportStatus: params.attachLater ? "REPORT_PENDING" : "COMPLETE",
         extraServiceIds: params.extraServiceIds ?? [],
         abnormalKeys: params.abnormalKeys ?? [],
+        templateFields: TEMPLATE_STATIONS.has(station) ? cleanTemplateFields(station as TemplateDesk, params.templateFields) : [],
         enteredBy: user.name,
       });
       await linkFilesToRecord(tx, fileIds, { recordId, employeeId: params.employeeId, campId: params.campId, station });
@@ -412,6 +420,7 @@ async function storeDiagnosticResult(
         extractedViaOcr: params.extractedViaOcr || false,
         files: fileIds,
         reportStatus: params.attachLater ? "REPORT_PENDING" : "COMPLETE",
+        templateFields: TEMPLATE_STATIONS.has(station) ? cleanTemplateFields(station as TemplateDesk, params.templateFields) : [],
         ...(station === "PATHOLOGY_LAB"
           ? { extraServiceIds: params.extraServiceIds ?? [], abnormalKeys: params.abnormalKeys ?? [] }
           : {}),
@@ -684,6 +693,7 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
       .filter((d) => d.station === "PATHOLOGY_LAB")
       .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt))[0];
     const extraIds = latestLab?.extraServiceIds ?? [];
+    const hideJudgement = await campHidesJudgement(campId);
     const labExtraTests = extraIds.length
       ? (await db.select({ name: services.name }).from(services).where(inArray(services.id, extraIds))).map((r) => r.name)
       : [];
@@ -694,7 +704,9 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
       fieldExam: fieldExamRows[0] || null,
       diagnostics: diagRows.map((d) => ({ ...d, files: fileRows.filter((f) => f.entityId === d.id && f.status === "ACTIVE") })),
       pendingReports: await pendingReportStations(employeeId, campId),
-      review: reviewRows[0] || null,
+      review: redactJudgement(reviewRows[0] || null, user.role, hideJudgement),
+      /** Client setting: judgement + remarks are left off the client's reports. */
+      hideJudgementOnReports: hideJudgement,
       contractedServices,
     };
   } catch (err: unknown) {
@@ -886,6 +898,8 @@ export async function attachDiagnosticReport(params: {
   fileIds: string[];
   findingsSummary: string;
   isAbnormal?: boolean;
+  /** Phase 3C: ["findingsSummary"] when the findings are still the pre-filled template. */
+  templateFields?: string[];
 }) {
   try {
     const { rec, user, stn } = await loadRecordForChange(params.recordId);
@@ -903,6 +917,7 @@ export async function attachDiagnosticReport(params: {
           findingsSummary: findings,
           isAbnormal: Boolean(params.isAbnormal),
           capturedAfterCamp: true,
+          templateFields: TEMPLATE_STATIONS.has(stn) ? cleanTemplateFields(stn as TemplateDesk, params.templateFields) : [],
           updatedAt: new Date(),
         })
         .where(eq(diagnosticRecords.id, rec.id));
@@ -913,7 +928,7 @@ export async function attachDiagnosticReport(params: {
       entityType: "DIAGNOSTIC_RECORD",
       entityId: rec.id,
       previousState: { reportStatus: rec.reportStatus, findingsSummary: rec.findingsSummary },
-      newState: { reportStatus: "COMPLETE", findingsSummary: findings, isAbnormal: Boolean(params.isAbnormal), files: params.fileIds },
+      newState: { reportStatus: "COMPLETE", findingsSummary: findings, isAbnormal: Boolean(params.isAbnormal), files: params.fileIds, templateFields: TEMPLATE_STATIONS.has(stn) ? cleanTemplateFields(stn as TemplateDesk, params.templateFields) : [] },
     });
     revalidatePath("/diagnostics");
     revalidatePath("/doctor/office");

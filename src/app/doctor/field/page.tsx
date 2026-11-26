@@ -21,6 +21,14 @@ import { Search, Building2, Edit3, CheckCircle2, Clock, Lock, AlertTriangle } fr
 import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
+import {
+  TemplateBanner,
+  TemplateNote,
+  prefill,
+  templateInputClass,
+  useNormalTemplates,
+  useTemplateTracker,
+} from "@/components/shared/useNormalTemplates";
 
 const FINDING_FIELDS = [
   { key: "entFinding", label: "ENT", normal: "Normal" },
@@ -56,7 +64,14 @@ export default function FieldDoctorPortal() {
   // The doctor may explicitly apply standard "normal" wording to the fields still empty
   // (an attested action), but nothing is pre-filled.
   const [findings, setFindings] = useState<Record<FindingKey, string>>(EMPTY_FINDINGS);
-  const setFinding = (key: FindingKey, value: string) => setFindings((f) => ({ ...f, [key]: value }));
+  // Phase 3C: normal templates are pre-filled when a patient is opened (owner decision);
+  // a box stays "template" (yellow) until the doctor changes or confirms it.
+  const templates = useNormalTemplates();
+  const tpl = useTemplateTracker();
+  const setFinding = (key: FindingKey, value: string) => {
+    tpl.touch(key);
+    setFindings((f) => ({ ...f, [key]: value }));
+  };
   const missingFindings = FINDING_FIELDS.filter((f) => !findings[f.key].trim());
   const [clinicalRemarks, setClinicalRemarks] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -95,9 +110,16 @@ export default function FieldDoctorPortal() {
     setDocBpDia(emp.doctorBpDiastolic || emp.nurseBpDiastolic || "");
     setDocPulse(emp.doctorPulseBpm || emp.nursePulseBpm || "");
     setDocSpo2(emp.doctorSpo2 || emp.nurseSpo2 || "");
-    setFindings(EMPTY_FINDINGS);
     setHistory(EMPTY_HISTORY);
     setClinicalRemarks("");
+    if (emp.isLocked) {
+      setFindings(EMPTY_FINDINGS);
+      tpl.mark([]);
+    } else {
+      const { values, filled } = prefill(EMPTY_FINDINGS, templates.FIELD_DOCTOR_EXAM);
+      setFindings(values);
+      tpl.mark(filled);
+    }
   };
 
   const handleToggleArrived = async () => {
@@ -161,6 +183,7 @@ export default function FieldDoctorPortal() {
       ...findings,
       ...historyPayload(history),
       clinicalRemarks,
+      templateFields: tpl.templated,
     });
     setIsSaving(false);
 
@@ -405,7 +428,7 @@ export default function FieldDoctorPortal() {
                         setFindings((f) => {
                           const next = { ...f };
                           FINDING_FIELDS.forEach((fld) => {
-                            if (!next[fld.key].trim()) next[fld.key] = fld.normal;
+                            if (!next[fld.key].trim()) next[fld.key] = templates.FIELD_DOCTOR_EXAM[fld.key] || fld.normal;
                           });
                           return next;
                         })
@@ -417,11 +440,13 @@ export default function FieldDoctorPortal() {
                     </button>
                   )}
                 </div>
+                {!selectedEmp.isLocked && <TemplateBanner count={tpl.templated.length} onConfirmAll={tpl.confirmAll} />}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   {FINDING_FIELDS.map((fld) => (
                     <div key={fld.key}>
                       <label className="block font-medium mb-1">
                         {fld.label} <span className="text-rose-600">*</span>
+                        <TemplateNote on={tpl.isTemplated(fld.key)} onConfirm={() => tpl.touch(fld.key)} />
                       </label>
                       <input
                         type="text"
@@ -431,7 +456,11 @@ export default function FieldDoctorPortal() {
                         onChange={(e) => setFinding(fld.key, e.target.value)}
                         placeholder="Not recorded"
                         className={`w-full px-3 py-1.5 border rounded-xl ${
-                          findings[fld.key].trim() ? "border-slate-300" : "border-amber-400 bg-amber-50/40"
+                          tpl.isTemplated(fld.key)
+                            ? templateInputClass(true)
+                            : findings[fld.key].trim()
+                            ? "border-slate-300"
+                            : "border-amber-400 bg-amber-50/40"
                         }`}
                       />
                     </div>

@@ -65,6 +65,8 @@ export async function createClientWithPackage(formData: {
   address?: string;
   totalStrength?: string;
   campMonth?: string;
+  /** Phase 3C: hide fitness judgement + doctor remarks on what the client receives. */
+  hideJudgementOnReports?: boolean;
   additionalContacts?: AdditionalContact[];
   agenciesList: string[];
   packageName: string;
@@ -121,6 +123,7 @@ export async function createClientWithPackage(formData: {
       address: formData.address?.trim() || null,
       totalStrength: formData.totalStrength?.trim() || null,
       campMonth: formData.campMonth?.trim() || null,
+      hideJudgementOnReports: Boolean(formData.hideJudgementOnReports),
       additionalContacts: cleanContacts,
       isActive: true,
     });
@@ -181,6 +184,8 @@ export async function updateClientWithPackage(formData: {
   address?: string;
   totalStrength?: string;
   campMonth?: string;
+  /** Phase 3C: hide fitness judgement + doctor remarks on what the client receives. */
+  hideJudgementOnReports?: boolean;
   additionalContacts?: AdditionalContact[];
   agenciesList: string[];
   packageId?: string | null;
@@ -224,6 +229,7 @@ export async function updateClientWithPackage(formData: {
         address: formData.address?.trim() || null,
         totalStrength: formData.totalStrength?.trim() || null,
         campMonth: formData.campMonth?.trim() || null,
+        ...(formData.hideJudgementOnReports !== undefined ? { hideJudgementOnReports: Boolean(formData.hideJudgementOnReports) } : {}),
         additionalContacts: cleanContacts,
         ...(formData.isActive !== undefined ? { isActive: formData.isActive } : {}),
       })

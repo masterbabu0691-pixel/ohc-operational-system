@@ -79,6 +79,9 @@ export const clients = pgTable("clients", {
   address: text("address"),
   totalStrength: text("total_strength"),
   campMonth: text("camp_month"),
+  // Phase 3C: hide fitness judgement + doctor remarks on what the CLIENT receives
+  // (A4 summary, client Excel, PVC card). Doctors still always record them.
+  hideJudgementOnReports: boolean("hide_judgement_on_reports").default(false).notNull(),
   additionalContacts: jsonb("additional_contacts")
     .$type<Array<{ name: string; designation?: string; department?: string; email?: string; phone?: string }>>()
     .default([]),
@@ -278,6 +281,8 @@ export const employees = pgTable(
     nurseVisionNearRight: text("nurse_vision_near_right"),
     nurseVisionNearLeft: text("nurse_vision_near_left"),
     nurseColorVision: text("nurse_color_vision"),
+    // Phase 3C: vision fields saved while still the pre-filled template text.
+    visionTemplateFields: jsonb("vision_template_fields").$type<string[]>().default([]).notNull(),
     nurseRecordedAt: timestamp("nurse_recorded_at"),
 
     // Field Doctor Re-write Overrides (BP, Pulse, SpO2 only)
@@ -374,6 +379,8 @@ export const diagnosticRecords = pgTable("diagnostic_records", {
   // and the parameter keys found abnormal by the reference ranges (for reports / urine summary).
   extraServiceIds: jsonb("extra_service_ids").$type<string[]>().default([]).notNull(),
   abnormalKeys: jsonb("abnormal_keys").$type<string[]>().default([]).notNull(),
+  // Phase 3C: "findingsSummary" when it was saved still as the pre-filled template text.
+  templateFields: jsonb("template_fields").$type<string[]>().default([]).notNull(),
   enteredBy: text("entered_by").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -444,6 +451,8 @@ export const fieldDoctorExams = pgTable("field_doctor_exams", {
     Array<{ name: string; medicine: string; durationValue: number; durationUnit: "months" | "years" }>
   >(),
   hasComorbidities: boolean("has_comorbidities"),
+  // Phase 3C: findings saved while still the pre-filled template text.
+  templateFields: jsonb("template_fields").$type<string[]>().default([]).notNull(),
   examinedAt: timestamp("examined_at").defaultNow().notNull(),
 });
 
@@ -463,6 +472,8 @@ export const doctorReviews = pgTable("doctor_reviews", {
   pftRemark: text("pft_remark"),
   audioRemark: text("audio_remark"),
   fieldDoctorExamRemark: text("field_doctor_exam_remark"),
+  // Phase 3C: remarks signed while still the pre-filled template text.
+  templateFields: jsonb("template_fields").$type<string[]>().default([]).notNull(),
 
   // Final Regulatory Determination
   fitnessStatus: fitnessStatusEnum("fitness_status").notNull(),

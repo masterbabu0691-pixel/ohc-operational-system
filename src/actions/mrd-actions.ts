@@ -11,6 +11,7 @@ import { writeAudit } from "@/lib/audit";
 import { MRD_READ_ROLES, MRD_WRITE_ROLES } from "@/lib/policy";
 import { requireText, toActionError } from "@/lib/action-errors";
 import { diagnosticListColumns } from "@/lib/diagnostic-files";
+import { campHidesJudgement, redactJudgement } from "@/lib/judgement";
 
 // 1. Fetch Complete Camp Dossier Records for MRD Archival (client-isolated)
 export async function getCampMrdRecords(campId: string) {
@@ -60,7 +61,9 @@ export async function getCampMrdRecords(campId: string) {
     ]);
 
     const dossierMap = new Map(dossiers.map((d) => [d.employeeId, d]));
-    const reviewMap = new Map(reviews.map((r) => [r.employeeId, r]));
+    // Phase 3C: client logins do not receive judgement / remarks when the client has it hidden.
+    const hide = await campHidesJudgement(campId);
+    const reviewMap = new Map(reviews.map((r) => [r.employeeId, redactJudgement(r, user.role, hide)]));
 
     const diagMap = new Map<string, (typeof diagnostics)[number][]>();
     diagnostics.forEach((d) => {

@@ -11,6 +11,14 @@ import {
   requestCorrectionUnlock,
 } from "@/actions/clinical-actions";
 import { Search, Building2, Lock, CheckCircle2, Clock, AlertTriangle } from "lucide-react";
+import {
+  TemplateBanner,
+  TemplateNote,
+  prefill,
+  templateInputClass,
+  useNormalTemplates,
+  useTemplateTracker,
+} from "@/components/shared/useNormalTemplates";
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
@@ -22,6 +30,14 @@ const DESK_STATION: Record<Desk, "NURSING_STATION" | "VISION_SCREENING"> = {
 };
 const DISTANCE_OPTIONS = ["6/6", "6/9", "6/12", "6/18", "6/24", "6/36", "6/60"];
 const NEAR_OPTIONS = ["N6", "N8", "N10", "N12", "N18", "N24", "N36"];
+const COLOR_OPTIONS = ["Normal", "Red green deficiency", "Blue-yellow deficiency", "Complete color vision"];
+const VISION_OPTIONS: Record<string, string[]> = {
+  visionDistRight: DISTANCE_OPTIONS,
+  visionDistLeft: DISTANCE_OPTIONS,
+  visionNearRight: NEAR_OPTIONS,
+  visionNearLeft: NEAR_OPTIONS,
+  colorVision: COLOR_OPTIONS,
+};
 
 export default function NurseStationPage() {
   const [desk, setDesk] = useState<Desk>("VITALS");
@@ -43,6 +59,9 @@ export default function NurseStationPage() {
   const [visionNearRight, setVisionNearRight] = useState("");
   const [visionNearLeft, setVisionNearLeft] = useState("");
   const [colorVision, setColorVision] = useState("");
+  // Phase 3C: vision is pre-filled from the normal template; yellow until the nurse checks it.
+  const templates = useNormalTemplates();
+  const tpl = useTemplateTracker();
   const [isSaving, setIsSaving] = useState(false);
 
   const [showUnlockModal, setShowUnlockModal] = useState(false);
@@ -79,11 +98,25 @@ export default function NurseStationPage() {
     setBpDiastolic(emp.nurseBpDiastolic || "");
     setPulseBpm(emp.nursePulseBpm || "");
     setSpo2(emp.nurseSpo2 || "");
-    setVisionDistRight(emp.nurseVisionDistanceRight || "");
-    setVisionDistLeft(emp.nurseVisionDistanceLeft || "");
-    setVisionNearRight(emp.nurseVisionNearRight || "");
-    setVisionNearLeft(emp.nurseVisionNearLeft || "");
-    setColorVision(emp.nurseColorVision || "");
+    const saved = {
+      visionDistRight: emp.nurseVisionDistanceRight || "",
+      visionDistLeft: emp.nurseVisionDistanceLeft || "",
+      visionNearRight: emp.nurseVisionNearRight || "",
+      visionNearLeft: emp.nurseVisionNearLeft || "",
+      colorVision: emp.nurseColorVision || "",
+    };
+    // Pre-fill only a new, unlocked vision entry, and only with values the lists offer.
+    const nothingSaved = !Object.values(saved).some(Boolean);
+    const usable = Object.fromEntries(
+      Object.entries(templates.VISION_SCREENING).filter(([k, v]) => (VISION_OPTIONS[k] || []).includes(v))
+    );
+    const { values, filled } = nothingSaved && !emp.isLocked ? prefill(saved, usable) : { values: saved, filled: [] as string[] };
+    setVisionDistRight(values.visionDistRight);
+    setVisionDistLeft(values.visionDistLeft);
+    setVisionNearRight(values.visionNearRight);
+    setVisionNearLeft(values.visionNearLeft);
+    setColorVision(values.colorVision);
+    tpl.mark(filled);
   };
 
   const handleToggleArrived = async () => {
@@ -123,6 +156,7 @@ export default function NurseStationPage() {
             visionNearRight,
             visionNearLeft,
             colorVision,
+            templateFields: tpl.templated,
           });
     setIsSaving(false);
 
@@ -344,21 +378,32 @@ export default function NurseStationPage() {
                     ))}
                   </div>
                 ) : (
-                  /* Vision desk: no defaults; anything not tested stays empty ("not recorded") */
+                  /* Vision desk: pre-filled from the normal template (yellow until checked); 'Not tested' stays empty */
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                    {!selectedEmp.isLocked && (
+                      <div className="sm:col-span-2">
+                        <TemplateBanner count={tpl.templated.length} onConfirmAll={tpl.confirmAll} />
+                      </div>
+                    )}
                     {[
-                      ["Distance vision: Right", visionDistRight, setVisionDistRight, DISTANCE_OPTIONS],
-                      ["Distance vision: Left", visionDistLeft, setVisionDistLeft, DISTANCE_OPTIONS],
-                      ["Near vision: Right", visionNearRight, setVisionNearRight, NEAR_OPTIONS],
-                      ["Near vision: Left", visionNearLeft, setVisionNearLeft, NEAR_OPTIONS],
-                    ].map(([lbl, val, setter, opts]) => (
-                      <div key={lbl as string}>
-                        <label className="block font-medium mb-1">{lbl as string}</label>
+                      ["visionDistRight", "Distance vision: Right", visionDistRight, setVisionDistRight, DISTANCE_OPTIONS],
+                      ["visionDistLeft", "Distance vision: Left", visionDistLeft, setVisionDistLeft, DISTANCE_OPTIONS],
+                      ["visionNearRight", "Near vision: Right", visionNearRight, setVisionNearRight, NEAR_OPTIONS],
+                      ["visionNearLeft", "Near vision: Left", visionNearLeft, setVisionNearLeft, NEAR_OPTIONS],
+                    ].map(([key, lbl, val, setter, opts]) => (
+                      <div key={key as string}>
+                        <label className="block font-medium mb-1">
+                          {lbl as string}
+                          <TemplateNote on={tpl.isTemplated(key as string)} onConfirm={() => tpl.touch(key as string)} />
+                        </label>
                         <select
                           disabled={selectedEmp.isLocked}
                           value={val as string}
-                          onChange={(e) => (setter as (v: string) => void)(e.target.value)}
-                          className="w-full px-3 py-3 border border-slate-300 rounded-xl font-bold text-[#002642]"
+                          onChange={(e) => {
+                            tpl.touch(key as string);
+                            (setter as (v: string) => void)(e.target.value);
+                          }}
+                          className={`w-full px-3 py-3 border border-slate-300 rounded-xl font-bold text-[#002642] ${templateInputClass(tpl.isTemplated(key as string))}`}
                         >
                           <option value="">Not tested</option>
                           {(opts as string[]).map((o) => (
@@ -368,18 +413,23 @@ export default function NurseStationPage() {
                       </div>
                     ))}
                     <div className="sm:col-span-2">
-                      <label className="block font-medium mb-1">Colour vision</label>
+                      <label className="block font-medium mb-1">
+                        Colour vision
+                        <TemplateNote on={tpl.isTemplated("colorVision")} onConfirm={() => tpl.touch("colorVision")} />
+                      </label>
                       <select
                         disabled={selectedEmp.isLocked}
                         value={colorVision}
-                        onChange={(e) => setColorVision(e.target.value)}
-                        className="w-full px-3 py-3 border border-slate-300 rounded-xl font-bold text-[#002642]"
+                        onChange={(e) => {
+                          tpl.touch("colorVision");
+                          setColorVision(e.target.value);
+                        }}
+                        className={`w-full px-3 py-3 border border-slate-300 rounded-xl font-bold text-[#002642] ${templateInputClass(tpl.isTemplated("colorVision"))}`}
                       >
                         <option value="">Not tested</option>
-                        <option value="Normal">Normal</option>
-                        <option value="Red green deficiency">Red green deficiency</option>
-                        <option value="Blue-yellow deficiency">Blue-yellow deficiency</option>
-                        <option value="Complete color vision">Complete color vision</option>
+                        {COLOR_OPTIONS.map((o) => (
+                          <option key={o} value={o}>{o}</option>
+                        ))}
                       </select>
                     </div>
                   </div>

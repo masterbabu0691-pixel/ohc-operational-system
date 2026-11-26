@@ -220,7 +220,9 @@ let uhidA1;
   await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "VISION_SCREENING" }], { cookie: S.nurse, path: "/nurse" });
   const visEmpty = await call("clinical-actions.submitVisionScreening", [{ employeeId: "emp_testA1", campId: "cmp_testA", visionDistRight: "", visionDistLeft: "", visionNearRight: "", visionNearLeft: "", colorVision: "" }], { cookie: S.nurse, path: "/nurse" });
   check("Vision desk refuses an all-empty save (nothing is assumed)", refused(visEmpty), visEmpty.value?.error);
-  const visOk = await call("clinical-actions.submitVisionScreening", [{ employeeId: "emp_testA1", campId: "cmp_testA", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "N6", visionNearLeft: "N8", colorVision: "Normal" }], { cookie: S.nurse, path: "/nurse" });
+  const visOk = await call("clinical-actions.submitVisionScreening", [{ employeeId: "emp_testA1", campId: "cmp_testA", visionDistRight: "6/6", visionDistLeft: "6/9", visionNearRight: "N6", visionNearLeft: "N8", colorVision: "Normal", templateFields: ["visionDistRight", "colorVision", "nurseBpSystolic"] }], { cookie: S.nurse, path: "/nurse" });
+  const visTpl = (await dbq("select vision_template_fields t from employees where id='emp_testA1'"))[0]?.t;
+  check("Vision: boxes left as template are recorded (unknown names dropped)", JSON.stringify(visTpl) === JSON.stringify(["visionDistRight", "colorVision"]), JSON.stringify(visTpl));
   const visRow = (await dbq("select e.nurse_vision_near_left n, c.arrival_status s, c.is_locked l from employees e join station_checklist c on c.employee_id=e.id and c.station='VISION_SCREENING' where e.id='emp_testA1'"))[0];
   check("Vision desk records distance, NEAR and colour vision and locks the entry", visOk.value?.success === true && visRow.n === "N8" && visRow.s === "COMPLETED" && visRow.l === true, visOk.value?.error || JSON.stringify(visRow));
   const phleboAsNurse = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testA1", campId: "cmp_testA", scannedBarcode: "KIT-1", bloodCollected: true, urineCollected: true }], { cookie: S.nurse });
@@ -423,7 +425,7 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const adminArr = await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "FIELD_DOCTOR_EXAM" }], { cookie: S.admin, path: "/doctor/field" });
   check("Admin cannot mark arrival on doctor desks", refused(adminArr));
   // --- Phase 3: a co-morbidity is saved with medicine + duration and flagged
-  const withCm = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA2", campId: "cmp_testA", rewriteVitals: false, ...allFindings, pastHistory: [{ item: "Surgery", note: "Appendix 2019" }], noComorbidities: false, comorbidities: [{ name: "Hypertension", medicine: "Amlodipine 5mg", durationValue: 3, durationUnit: "years" }] }], { cookie: S.fielddoctor, path: "/doctor/field" });
+  const withCm = await call("clinical-actions.submitFieldDoctorExam", [{ employeeId: "emp_testA2", campId: "cmp_testA", rewriteVitals: false, ...allFindings, pastHistory: [{ item: "Surgery", note: "Appendix 2019" }], noComorbidities: false, comorbidities: [{ name: "Hypertension", medicine: "Amlodipine 5mg", durationValue: 3, durationUnit: "years" }], templateFields: ["entFinding", "oralFinding", "doctorName"] }], { cookie: S.fielddoctor, path: "/doctor/field" });
   check("Field doctor saves co-morbidity with medicine + duration", withCm.value?.success === true, withCm.value?.error);
   const cmRow = (await dbq("select has_comorbidities h, comorbidities c, past_history p from field_doctor_exams where employee_id='emp_testA2'"))[0];
   check("…stored and flagged (Hypertension, Amlodipine, 3 years; past history note kept)",
@@ -431,6 +433,8 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     JSON.stringify(cmRow));
   const a1Row = (await dbq("select has_comorbidities h from field_doctor_exams where employee_id='emp_testA1'"))[0];
   check("'No co-morbidities' is stored as not flagged", a1Row?.h === false, JSON.stringify(a1Row));
+  const fTpl = (await dbq("select template_fields t from field_doctor_exams where employee_id='emp_testA2'"))[0]?.t;
+  check("Field exam: findings left as template are recorded", JSON.stringify(fTpl) === JSON.stringify(["entFinding", "oralFinding"]), JSON.stringify(fTpl));
   const dups = await dbq("select count(*)::int n from (select 1 from station_checklist group by employee_id, camp_id, station having count(*) > 1) x");
   check("No duplicate station rows exist", dups[0].n === 0);
   let blocked = false;
@@ -549,7 +553,9 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Diagnostic technician uploads the X-ray report PDF", up1.status === 200 && up1.body.file?.mimeType === "application/pdf", JSON.stringify(up1.body));
   const noFindings = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "" }], { cookie: S.diag, path: "/diagnostics" });
   check("Attaching needs the findings", refused(noFindings));
-  const att = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "Both lung fields clear", isAbnormal: false }], { cookie: S.diag, path: "/diagnostics" });
+  const att = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "Both lung fields clear", isAbnormal: false, templateFields: ["findingsSummary"] }], { cookie: S.diag, path: "/diagnostics" });
+  const xTpl = (await dbq("select template_fields t from diagnostic_records where id=$1", [recRow.id]))[0]?.t;
+  check("X-ray findings left as template are recorded", JSON.stringify(xTpl) === JSON.stringify(["findingsSummary"]), JSON.stringify(xTpl));
   check("Report attached later; result becomes COMPLETE", att.value?.success === true && (await dbq("select report_status s from diagnostic_records where id=$1", [recRow.id]))[0].s === "COMPLETE", att.value?.error);
   const pend2 = await call("diagnostic-actions.getPendingReports", ["cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
   check("…and leaves the 'Reports pending' list", !(pend2.value || []).some((p) => p.employeeId === "emp_testA2"));
@@ -590,7 +596,7 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const crossLink = await call("diagnostic-actions.replaceDiagnosticFile", [{ recordId: recRow.id, oldFileId: up2.body.file.id, newFileId: upB.body.file?.id, reason: "x" }], { cookie: S.diag, path: "/diagnostics" });
   check("Another employee's file can never be attached to this result", refused(crossLink), crossLink.value?.error);
 
-  const sign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA2", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "Fit" }], { cookie: S.officedoctor });
+  const sign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA2", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "Fit", labRemark: "Normal", xrayRemark: "Normal", templateFields: ["xrayRemark"] }], { cookie: S.officedoctor });
   check("Once the report is attached, the Office Doctor can sign", sign.value?.success === true, sign.value?.error);
   const up3 = await upload(S.diag, xray, PDF, "late.pdf");
   const afterSign = await call("diagnostic-actions.replaceDiagnosticFile", [{ recordId: recRow.id, oldFileId: up2.body.file.id, newFileId: up3.body.file.id, reason: "late change" }], { cookie: S.diag, path: "/diagnostics" });
@@ -600,6 +606,35 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Uploads, views, attachments and replacements are all in the audit trail", acts.size === 4, Array.from(acts).join(","));
   const stored = (await dbq("select sha256, size_bytes from files where id=$1", [up1.body.file.id]))[0];
   check("Stored file record has size + checksum (no file content in the database)", stored?.size_bytes === PDF.length && /^[a-f0-9]{64}$/.test(stored?.sha256 || ""));
+}
+
+// ---------------------------------------------------------------- PHASE 3C — templates + hide judgement
+{
+  const rTpl = (await dbq("select template_fields t from doctor_reviews where employee_id='emp_testA2'"))[0]?.t;
+  check("Office doctor: remarks signed as template are recorded", JSON.stringify(rTpl) === JSON.stringify(["xrayRemark"]), JSON.stringify(rTpl));
+
+  const t0 = await call("template-actions.getNormalTemplates", [], { cookie: S.fielddoctor, path: "/doctor/field" });
+  check("Desks get the standard templates (e.g. X-ray, field exam ENT)", Boolean(t0.value?.templates?.CHEST_XRAY?.findingsSummary) && t0.value?.templates?.FIELD_DOCTOR_EXAM?.entFinding === "Normal" && t0.value?.canEdit === false);
+  const odSave = await call("template-actions.saveNormalTemplates", [{ desk: "CHEST_XRAY", values: { findingsSummary: "TEST template wording" } }], { cookie: S.officedoctor, path: "/templates" });
+  check("Office Doctor can edit the templates", odSave.value?.success === true, odSave.value?.error);
+  const t1 = await call("template-actions.getNormalTemplates", [], { cookie: S.diag, path: "/diagnostics" });
+  check("…the new wording reaches the desks", t1.value?.templates?.CHEST_XRAY?.findingsSummary === "TEST template wording");
+  const nurseSave = await call("template-actions.saveNormalTemplates", [{ desk: "CHEST_XRAY", values: { findingsSummary: "x" } }], { cookie: S.nurse, path: "/templates" });
+  check("Other staff cannot edit templates (page and action blocked)", !nurseSave.executed || refused(nurseSave));
+  const audit = (await dbq("select count(*)::int n from audit_logs where action='NORMAL_TEMPLATE_UPDATED'"))[0].n;
+  check("Template edits are in the audit trail", audit === 1, `${audit}`);
+
+  // Hide fitness judgement & remarks for client A's own logins
+  await dbq("update clients set hide_judgement_on_reports = true where id='cli_testA'");
+  const hrView = await call("mrd-actions.getCampMrdRecords", ["cmp_testA"], { cookie: S["hr-a"], path: "/mrd" });
+  const hrRev = (hrView.value?.employees || []).find((e) => e.id === "emp_testA2")?.doctorReview;
+  check("Client HR does NOT receive the judgement or remarks when the client hides them", hrRev && hrRev.fitnessStatus === null && hrRev.labRemark === null && hrRev.judgementHidden === true, JSON.stringify(hrRev)?.slice(0, 160));
+  const odView = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA2", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Vyora's Office Doctor still sees them (and the setting)", odView.value?.review?.fitnessStatus === "FIT" && odView.value?.hideJudgementOnReports === true);
+  await dbq("update clients set hide_judgement_on_reports = false where id='cli_testA'");
+  const hrView2 = await call("mrd-actions.getCampMrdRecords", ["cmp_testA"], { cookie: S["hr-a"], path: "/mrd" });
+  const hrRev2 = (hrView2.value?.employees || []).find((e) => e.id === "emp_testA2")?.doctorReview;
+  check("…and when the setting is off, client HR sees the fitness result", hrRev2?.fitnessStatus === "FIT");
 }
 
 // ---------------------------------------------------------------- SESSION REVOCATION
