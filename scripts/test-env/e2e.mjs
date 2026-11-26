@@ -289,9 +289,22 @@ const allFindings = { entFinding: "NAD", oralFinding: "NAD", headNeckFinding: "N
   check("Doctor without a registration number cannot sign", noReg.value?.success === false, noReg.value?.error);
   const adminSign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT" }], { cookie: S.superadmin });
   check("SUPER_ADMIN cannot sign a fitness certificate", adminSign.value?.success === false);
+  // Saved signature (26-11-2026): signing needs the doctor's saved signature.
+  const noSig = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "x" }], { cookie: S.officedoctor });
+  check("Signing without a saved signature is refused", refused(noSig) && /signature/i.test(noSig.value.error), noSig.value?.error);
+  const SIG_PNG = "data:image/png;base64," + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(600, 7)]).toString("base64");
+  const badSig = await call("signature-actions.saveMySignature", [{ imageDataUrl: "data:text/html;base64,PHNjcmlwdD4=" }], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Only an image can be saved as a signature", refused(badSig), badSig.value?.error);
+  const sigSave = await call("signature-actions.saveMySignature", [{ imageDataUrl: SIG_PNG }], { cookie: S.officedoctor, path: "/doctor/office" });
+  check("Office Doctor saves a signature once", sigSave.value?.success === true && Boolean(sigSave.value?.fileId), sigSave.value?.error);
+  const sigOwn = await fetch(baseUrl + "/api/files/" + sigSave.value?.fileId, { headers: { Cookie: S.officedoctor } });
+  const sigHr = await fetch(baseUrl + "/api/files/" + sigSave.value?.fileId, { headers: { Cookie: S["hr-a"] } });
+  check("The doctor can open their signature; client HR cannot", sigOwn.status === 200 && sigHr.status === 403, `${sigOwn.status}/${sigHr.status}`);
   const unfitNoReason = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "UNFIT" }], { cookie: S.officedoctor });
   check("UNFIT without a reason is rejected", unfitNoReason.value?.success === false);
   const sign = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA1", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "Fit for current duties", officeDoctorName: "Dr. S. Mukherjee, MBBS, AFIH", officeDoctorRegNo: "G-44210", officeDoctorId: "doc_office_01" }], { cookie: S.officedoctor });
+  const sigUsed = (await dbq("select signature_file_id f from doctor_reviews where employee_id='emp_testA1'"))[0]?.f;
+  check("The saved signature is recorded on the signed report", sigUsed === sigSave.value?.fileId, `${sigUsed}`);
   check("Office doctor signs; spoofed name/reg-no in the request are IGNORED",
     sign.value?.success === true && sign.value?.doctorName === "TEST Dr Office Doctor, MBBS, AFIH" && /TEST-OD-2002/.test(sign.value?.doctorRegNo || ""),
     `${sign.value?.doctorName} / ${sign.value?.doctorRegNo}`);
@@ -642,6 +655,9 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const sgn = (await dbq("select examination_date::text e, validity_months m, valid_till::text v, ((examination_date + interval '12 months') - interval '1 day')::date::text expect from doctor_reviews where employee_id='emp_testA2'"))[0];
   check("Sign-off fixes exam date + validity (client default 12 months) + valid till", sgn?.e && sgn.m === 12 && sgn.v === sgn.expect, JSON.stringify(sgn));
   const dz = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA2", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+  const q = await call("doctor-actions.getSignOffQueue", ["cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+  const qa2 = (q.value || []).find((e) => e.id === "emp_testA2");
+  check("Sign-off queue shows signed / to-sign, without report contents or signatures", qa2?.isSigned === true && !("doctorSignatureUrl" in (qa2 || {})) && (q.value || []).some((e) => e.isSigned === false), JSON.stringify(qa2));
   check("Office Doctor's preview gets the fixed certificate dates", dz.value?.certificate?.provisional === false && dz.value?.certificate?.validTill === sgn?.v);
 
   await dbq("update clients set hide_client_name_on_reports = true where id='cli_testA'");

@@ -3,7 +3,7 @@
 "use server";
 
 import { db } from "@/db";
-import { employees, diagnosticRecords, doctorReviews, stationChecklist } from "@/db/schema";
+import { employees, agencies, diagnosticRecords, doctorReviews, stationChecklist } from "@/db/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
@@ -14,6 +14,37 @@ import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 import { SIGNED_REPORT_LOCKED_MESSAGE, isSignedReportReopenedSince } from "@/lib/signed-records";
 import { diagnosticListColumns } from "@/lib/diagnostic-files";
 import { pendingReportStations } from "@/lib/diagnostic-files";
+
+/**
+ * Office Doctor sign-off queue (one-screen cockpit, 26-11-2026): checked-in patients with whether
+ * their final report is signed. Light on purpose: no review contents, no signatures.
+ */
+export async function getSignOffQueue(campId: string) {
+  try {
+    const user = await requireUser([...SIGNING_DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES]);
+    await assertCampAccess(user, campId);
+    return await db
+      .select({
+        id: employees.id,
+        uhid: employees.uhid,
+        empCode: employees.empCode,
+        fullName: employees.fullName,
+        age: employees.age,
+        gender: employees.gender,
+        agencyName: agencies.name,
+        isSigned: sql<boolean>`coalesce(${doctorReviews.isSigned}, false)`,
+        fitnessStatus: doctorReviews.fitnessStatus,
+      })
+      .from(employees)
+      .leftJoin(agencies, eq(employees.agencyId, agencies.id))
+      .leftJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
+      .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")))
+      .orderBy(employees.uhid);
+  } catch (err: unknown) {
+    console.error("getSignOffQueue error:", err);
+    return [];
+  }
+}
 
 // 1. Get Doctor Review Queue with diagnostic status
 export async function getDoctorQueue(campId: string) {

@@ -177,3 +177,10 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 - An employee can have their own validity, from the Excel column "Validity (months)" or set by reception at check-in.
 - At sign-off the report fixes three things: the medical examination date (the India date the employee was examined at the camp), the validity in months, and "valid till" (exam date + months − 1 day).
 - The coming A4 summary and health card will use these. Verified on the private test database (e2e 202/202).
+
+# Office Doctor one-screen sign-off + saved signature (26-11-2026)
+
+- Run `0011_saved_signature.sql` after 0010. It only adds 2 columns.
+- Doctors save their signature once ("My signature" on the Office Doctor page), and sign-off then requires it.
+  - Signature files can be opened only by their owner, admins and Vyora staff, never by client logins.
+- The Office Doctor page is a one-screen cockpit on desktop and a card layout with a fixed action bar on phones. It shows only the patient's package tests.

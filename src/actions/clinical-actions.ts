@@ -16,6 +16,7 @@ import {
   correctionRequests,
   stationTypeEnum,
   systemSettings,
+  users,
 } from "@/db/schema";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -1284,6 +1285,11 @@ export async function submitOfficeDoctorReview(params: {
         .where(eq(employees.id, params.employeeId))
         .limit(1)
     )[0];
+    // Saved signature (owner decision 26-11-2026); a signature drawn on the page is still accepted.
+    const savedSignature = (await db.select({ id: users.signatureFileId }).from(users).where(eq(users.id, user.id)).limit(1))[0]?.id ?? null;
+    if (!savedSignature && !params.doctorSignatureUrl) {
+      throw new ValidationError("Save your signature first ('My signature'), then sign.");
+    }
     const examinationDate = indiaDate(cert?.checkedInAt ?? cert?.examinedAt ?? new Date());
     const validityMonths = cert?.ownMonths ?? cert?.clientMonths ?? 12;
 
@@ -1306,7 +1312,8 @@ export async function submitOfficeDoctorReview(params: {
       clinicalNotes: advice,
       recommendations: advice,
       // TODO(Phase 3/4): signature image to object storage + versioned signed report.
-      doctorSignatureUrl: params.doctorSignatureUrl || null,
+      doctorSignatureUrl: savedSignature ? null : params.doctorSignatureUrl || null,
+      signatureFileId: savedSignature,
       isSigned: true,
       // Database clock (not the app server's) so it compares reliably with audit timestamps.
       signedAt: sql`now()`,

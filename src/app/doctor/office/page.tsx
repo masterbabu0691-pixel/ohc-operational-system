@@ -2,27 +2,18 @@
 // src/app/doctor/office/page.tsx
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { getCampsList } from "@/actions/camp-actions";
-import { getCampReceptionList } from "@/actions/reception-actions";
+import { getSignOffQueue } from "@/actions/doctor-actions";
+import { getMySignature } from "@/actions/signature-actions";
+import { MySignatureDialog } from "@/components/doctor/MySignatureDialog";
 import { submitOfficeDoctorReview, requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
   getEmployeeFullDossier,
   officeDoctorUpdateEmployeeData,
   getLabParameterAliases,
 } from "@/actions/diagnostic-actions";
-import {
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  Building2,
-  Search,
-  RotateCcw,
-  Printer,
-  ShieldCheck,
-  Edit3,
-  X,
-} from "lucide-react";
+import { Search, Printer, X } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { fileUrl } from "@/lib/upload-client";
@@ -40,7 +31,7 @@ type FitnessOption = "FIT" | "FIT_WITH_CONDITION" | "TEMPORARILY_UNFIT_FOLLOW_UP
 // Data shapes come straight from the server actions, so the editor catches mismatches.
 type Camp = Awaited<ReturnType<typeof getCampsList>>[number];
 type LabAlias = Awaited<ReturnType<typeof getLabParameterAliases>>[number];
-type ListEmployee = Awaited<ReturnType<typeof getCampReceptionList>>[number];
+type ListEmployee = Awaited<ReturnType<typeof getSignOffQueue>>[number];
 type Dossier = NonNullable<Awaited<ReturnType<typeof getEmployeeFullDossier>>>;
 type DiagnosticRow = Dossier["diagnostics"][number];
 
@@ -68,6 +59,55 @@ function remarkStatuses(d: Dossier | null): Record<RemarkKey, RemarkStatus> {
     pftRemark: st("SPIROMETRY_PFT"),
     audioRemark: st("AUDIOMETRY"),
   };
+}
+
+function FileLinks({ d }: { d: DiagnosticRow }) {
+  return (
+    <span className="inline-flex flex-wrap gap-1">
+      {(d.files || []).map((f: { id: string; originalName: string }) => (
+        <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="px-1.5 py-0.5 rounded border border-teal-200 bg-teal-50 text-[10px] font-semibold text-teal-800">
+          Open ↗
+        </a>
+      ))}
+      {Array.from({ length: d.legacyAttachmentCount || 0 }, (_, i) => (
+        <a key={i} href={`/api/legacy-attachments/${encodeURIComponent(d.id)}/${i}`} target="_blank" rel="noreferrer" className="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 text-[10px] font-semibold text-slate-700">
+          Photo {i + 1} ↗
+        </a>
+      ))}
+    </span>
+  );
+}
+
+/** A result block: always open on desktop; tap-to-expand card on phone / tablet. */
+function Block({ desk, title, summary, alert, children }: { desk: boolean; title: string; summary?: React.ReactNode; alert?: boolean; children: React.ReactNode }) {
+  return desk ? (
+    <div className={`py-1.5 border-b border-slate-100 grid grid-cols-[88px_1fr] gap-2 ${alert ? "bg-rose-50/60" : ""}`}>
+      <div className={`text-[10px] font-black uppercase tracking-wide pt-0.5 ${alert ? "text-rose-700" : "text-slate-400"}`}>{title}</div>
+      <div className="text-xs text-slate-800 min-w-0">{children}</div>
+    </div>
+  ) : (
+    <details className={`rounded-xl border bg-white ${alert ? "border-rose-300" : "border-slate-200"}`}>
+      <summary className="px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer list-none">
+        <span className={`text-xs font-black ${alert ? "text-rose-700" : "text-[#002642]"}`}>{title}</span>
+        <span className="text-xs text-slate-600 truncate">{summary}</span>
+        <span className="text-slate-400">▸</span>
+      </summary>
+      <div className="px-3 pb-3 text-xs text-slate-800">{children}</div>
+    </details>
+  );
+}
+
+/** Desktop / laptop (≥1024 px wide) gets the 3-column cockpit; phones and tablets the card layout. */
+function useIsDesktop() {
+  const [desk, setDesk] = useState(true);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const on = () => setDesk(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return desk;
 }
 
 export default function OfficeDoctorPortal() {
@@ -106,19 +146,25 @@ export default function OfficeDoctorPortal() {
   const tpl = useTemplateTracker();
 
   const [showReportModal, setShowReportModal] = useState(false);
-
-  // Signature Canvas
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [signatureData, setSignatureData] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // One-screen cockpit (26-11-2026)
+  const isDesktop = useIsDesktop();
+  const [queueTab, setQueueTab] = useState<"todo" | "done" | "all">("todo");
+  const [showQueue, setShowQueue] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showSignatureDialog, setShowSignatureDialog] = useState(false);
+  const [mySignatureId, setMySignatureId] = useState<string | null>(null);
 
   useEffect(() => {
     async function load() {
-      const [data, aliasList] = await Promise.all([
+      const [data, aliasList, sig] = await Promise.all([
         getCampsList(),
         getLabParameterAliases(),
+        getMySignature(),
       ]);
+      setMySignatureId(sig.fileId);
       setCamps(data);
       setAliases(aliasList);
       if (data.length > 0) setSelectedCampId(data[0].id);
@@ -128,8 +174,7 @@ export default function OfficeDoctorPortal() {
 
   const loadList = useCallback(async () => {
     if (!selectedCampId) return;
-    const list = await getCampReceptionList(selectedCampId);
-    setEmployees(list.filter((e) => e.checkInStatus === "CHECKED_IN"));
+    setEmployees(await getSignOffQueue(selectedCampId));
   }, [selectedCampId]);
 
   useEffect(() => {
@@ -182,51 +227,14 @@ export default function OfficeDoctorPortal() {
         setFollowUpDate(r?.followUpDate || "");
         setAdviceSummary(r?.recommendations || "");
         setSigner(r?.isSigned ? { name: r.doctorName, regNo: r.doctorRegNo } : null);
+        setShowEdit(false);
+        setShowHistory(false);
       }
     }
+    setDossier(null);
     loadDossier();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedEmp, selectedCampId]);
-
-  const startDrawing = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    setIsDrawing(true);
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#002642";
-    const rect = canvas.getBoundingClientRect();
-    ctx.beginPath();
-    ctx.moveTo(e.clientX - rect.left, e.clientY - rect.top);
-  };
-
-  const draw = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const rect = canvas.getBoundingClientRect();
-    ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
-    ctx.stroke();
-  };
-
-  const stopDrawing = () => {
-    if (isDrawing && canvasRef.current) {
-      setIsDrawing(false);
-      setSignatureData(canvasRef.current.toDataURL("image/png"));
-    }
-  };
-
-  const clearSignature = () => {
-    const canvas = canvasRef.current;
-    if (canvas) {
-      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
-      setSignatureData(null);
-    }
-  };
 
   // Signed reports are locked; the doctor asks a Super Admin to reopen with a reason.
   const handleRequestReopen = async () => {
@@ -261,21 +269,18 @@ export default function OfficeDoctorPortal() {
     }
   };
 
-  const handleSubmitSignOff = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedEmp) return;
-
-    if (!fitnessStatus) {
-      alert("Select a final fitness determination before signing.");
-      return;
-    }
+  const handleSign = async () => {
+    if (!selectedEmp || signer) return;
+    if (!fitnessStatus) return alert("Select the fitness result (FIT / CONDITION / FOLLOW-UP / UNFIT) before signing.");
     if (fitnessStatus !== "FIT" && !adviceSummary.trim()) {
-      alert("Remark / Reason is mandatory when selecting Fit with Condition, Follow-Up, or Unfit.");
+      return alert("Conclusion / advice is required for Fit with Condition, Follow-Up or Unfit.");
+    }
+    if (fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && !followUpDate) return alert("Enter the follow-up date.");
+    if (!mySignatureId) {
+      setShowSignatureDialog(true);
       return;
     }
-
     setIsSubmitting(true);
-
     const res = await submitOfficeDoctorReview({
       employeeId: selectedEmp.id,
       campId: selectedCampId,
@@ -288,19 +293,13 @@ export default function OfficeDoctorPortal() {
       fitnessStatus,
       followUpDate: fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" ? followUpDate : undefined,
       adviceSummary,
-      doctorSignatureUrl: signatureData || undefined,
     });
-
     setIsSubmitting(false);
-
-    if (res.success) {
-      if (res.doctorName) setSigner({ name: res.doctorName, regNo: res.doctorRegNo || "" });
-      alert(`Certified as ${fitnessStatus} for ${selectedEmp.fullName}!`);
-      setShowReportModal(true);
-      loadList();
-    } else {
-      alert("Error: " + res.error);
-    }
+    if (!res.success) return alert("Error: " + res.error);
+    // Sign & Next: mark signed in the queue and move to the next patient still to sign.
+    const signedId = selectedEmp.id;
+    setEmployees((list) => list.map((q) => (q.id === signedId ? { ...q, isSigned: true, fitnessStatus } : q)));
+    goNext(signedId);
   };
 
   const filtered = employees.filter(
@@ -310,6 +309,61 @@ export default function OfficeDoctorPortal() {
       e.uhid.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (e.agencyName && e.agencyName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
+  const todoCount = employees.filter((e) => !e.isSigned).length;
+  const doneCount = employees.length - todoCount;
+  const visibleQueue = filtered.filter((e) => (queueTab === "all" ? true : queueTab === "done" ? e.isSigned : !e.isSigned));
+
+  /** Next patient still to sign after the given one (wraps around); stays put when none left. */
+  function goNext(afterId?: string) {
+    const list = employees;
+    const start = Math.max(0, list.findIndex((q) => q.id === (afterId ?? selectedEmp?.id)));
+    for (let i = 1; i <= list.length; i++) {
+      const q = list[(start + i) % list.length];
+      if (q && !q.isSigned && q.id !== afterId) {
+        setSelectedEmp(q);
+        return;
+      }
+    }
+    alert("All patients in this camp are signed.");
+  }
+  function goStep(delta: number) {
+    if (visibleQueue.length === 0) return;
+    const i = visibleQueue.findIndex((q) => q.id === selectedEmp?.id);
+    const next = visibleQueue[(i + delta + visibleQueue.length) % visibleQueue.length] ?? visibleQueue[0];
+    setSelectedEmp(next);
+  }
+
+  // Keyboard shortcuts (less mouse work): F/C/R/U fitness, A All Normal, Ctrl+Enter sign, ↑/↓ patients.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (showReportModal || showSignatureDialog) return;
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        handleSign();
+        return;
+      }
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toUpperCase();
+      const map: Record<string, FitnessOption> = { F: "FIT", C: "FIT_WITH_CONDITION", R: "TEMPORARILY_UNFIT_FOLLOW_UP", U: "UNFIT" };
+      if (map[k] && !signer && selectedEmp) {
+        e.preventDefault();
+        setFitnessStatus(map[k]);
+      } else if (k === "A" && !signer && dossier) {
+        e.preventDefault();
+        fillAllNormal();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        goStep(1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        goStep(-1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   // Latest lab result (a correction after unlock adds a newer row).
   const labDiag = [...(dossier?.diagnostics || [])]
@@ -361,389 +415,472 @@ export default function OfficeDoctorPortal() {
     );
   };
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 space-y-5">
-      <div className="max-w-7xl mx-auto space-y-5">
-        <div className="flex items-center justify-between gap-2">
-          <BackButton fallbackHref="/admin" label="Back to Dashboard" />
-          <a href="/templates" className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#002642]">
-            Edit normal templates
-          </a>
-        </div>
+  // ---------------------------------------------------------------- one-screen cockpit helpers
+  const contractedStations = new Set((dossier?.contractedServices || []).map((s) => s.station));
+  const latestByStation = new Map<string, DiagnosticRow>();
+  [...(dossier?.diagnostics || [])]
+    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+    .forEach((d) => {
+      if (!latestByStation.has(d.station)) latestByStation.set(d.station, d);
+    });
+  const DIAG_STATIONS: { station: string; label: string }[] = [
+    { station: "CHEST_XRAY", label: "X-Ray" },
+    { station: "ECG", label: "ECG" },
+    { station: "SPIROMETRY_PFT", label: "PFT" },
+    { station: "AUDIOMETRY", label: "Audiometry" },
+  ];
+  // Only tests in this patient's package; a test done anyway is shown marked "not in package".
+  const shownDiag = DIAG_STATIONS.filter((d) => contractedStations.has(d.station) || latestByStation.has(d.station));
+  const showVision =
+    contractedStations.has("VISION_SCREENING") ||
+    Boolean(dossier?.employee?.nurseVisionDistanceRight || dossier?.employee?.nurseVisionDistanceLeft || dossier?.employee?.nurseColorVision);
+  const showLab = contractedStations.has("PATHOLOGY_LAB") || Boolean(labDiag);
+  const remarkStatus = remarkStatuses(dossier);
+  const REMARKS: { key: RemarkKey; label: string; value: string; set: (v: string) => void; show: boolean }[] = [
+    { key: "vitalsRemark", label: "Vitals / Exam", value: vitalsRemark, set: setVitalsRemark, show: true },
+    { key: "labRemark", label: "Lab", value: labRemark, set: setLabRemark, show: showLab },
+    { key: "xrayRemark", label: "X-Ray", value: xrayRemark, set: setXrayRemark, show: shownDiag.some((d) => d.station === "CHEST_XRAY") },
+    { key: "pftRemark", label: "PFT", value: pftRemark, set: setPftRemark, show: shownDiag.some((d) => d.station === "SPIROMETRY_PFT") },
+    { key: "audioRemark", label: "Audiometry", value: audioRemark, set: setAudioRemark, show: shownDiag.some((d) => d.station === "AUDIOMETRY") },
+  ];
+  const FITNESS: { value: FitnessOption; label: string; short: string; key: string; on: string }[] = [
+    { value: "FIT", label: "FIT", short: "FIT", key: "F", on: "bg-emerald-600 text-white border-emerald-600" },
+    { value: "FIT_WITH_CONDITION", label: "FIT WITH CONDITION", short: "COND", key: "C", on: "bg-teal-600 text-white border-teal-600" },
+    { value: "TEMPORARILY_UNFIT_FOLLOW_UP", label: "FOLLOW UP", short: "F-UP", key: "R", on: "bg-amber-500 text-white border-amber-500" },
+    { value: "UNFIT", label: "UNFIT", short: "UNFIT", key: "U", on: "bg-rose-600 text-white border-rose-600" },
+  ];
+  const pendingCount = (dossier?.pendingReports.length ?? 0) > 0;
+  const canSign = Boolean(selectedEmp && dossier && !signer && !pendingCount && !isSubmitting);
+  const fx = dossier?.fieldExam;
+  const emp = dossier?.employee;
+  const bp = emp ? `${emp.doctorBpSystolic || emp.nurseBpSystolic || "–"}/${emp.doctorBpDiastolic || emp.nurseBpDiastolic || "–"}` : "–";
+  const tplFx = new Set<string>((fx?.templateFields as string[] | undefined) || []);
+  const EXAM: [string, string | null | undefined][] = fx
+    ? [
+        ["ENT", fx.entFinding], ["Oral", fx.oralFinding], ["Head & Neck", fx.headNeckFinding], ["CVS", fx.cvsFinding],
+        ["RS", fx.rsFinding], ["Abdomen", fx.abdomenFinding], ["CNS", fx.cnsFinding], ["Musculoskeletal", fx.musculoskeletal],
+        ["Skin", fx.skinInspection], ["Hernia", fx.herniaHydrocele],
+      ]
+    : [];
+  const EXAM_KEYS = ["entFinding", "oralFinding", "headNeckFinding", "cvsFinding", "rsFinding", "abdomenFinding", "cnsFinding", "musculoskeletal", "skinInspection", "herniaHydrocele"];
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
-          <div>
-            <h1 className="text-2xl font-black text-[#002642]">Office Doctor Review & Legal Sign-Off</h1>
-            <p className="text-xs text-slate-500">
-              Review all station reports, attached media, edit clinical details if needed, and issue final fitness.
-            </p>
+  const results = dossier && emp && (
+    <div className={isDesktop ? "" : "space-y-2"}>
+      <Block desk={isDesktop} title="Vitals" summary={`BP ${bp} · BMI ${emp.bmi || "–"}`}>
+        BP <b>{bp}</b> · Pulse <b>{emp.doctorPulseBpm || emp.nursePulseBpm || "–"}</b> · SpO2 <b>{emp.doctorSpo2 || emp.nurseSpo2 || "–"}</b> · Ht{" "}
+        <b>{emp.heightCm || "–"}</b> cm · Wt <b>{emp.weightKg || "–"}</b> kg · BMI <b>{emp.bmi || "–"}</b>
+        {emp.doctorVitalsRewritten ? <span className="ml-1 text-[10px] text-amber-700">(re-measured by doctor)</span> : null}
+        <button type="button" onClick={() => setShowEdit((v) => !v)} className="ml-2 text-[10px] font-bold text-[#008C8C] underline">
+          {showEdit ? "Close edit" : "Edit"}
+        </button>
+        {showEdit && (
+          <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <input placeholder="BP Sys" value={editBpSys} onChange={(e) => setEditBpSys(e.target.value)} className="px-2 py-1 border rounded" />
+            <input placeholder="BP Dia" value={editBpDia} onChange={(e) => setEditBpDia(e.target.value)} className="px-2 py-1 border rounded" />
+            <input placeholder="Pulse" value={editPulse} onChange={(e) => setEditPulse(e.target.value)} className="px-2 py-1 border rounded" />
+            <input placeholder="Blood Group" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} className="px-2 py-1 border rounded" />
+            <input placeholder="Past History" value={pastHistory} onChange={(e) => setPastHistory(e.target.value)} className="col-span-2 px-2 py-1 border rounded" />
+            <input placeholder="Co-Morbidities" value={coMorbidities} onChange={(e) => setCoMorbidities(e.target.value)} className="col-span-2 px-2 py-1 border rounded" />
+            <button type="button" onClick={handleSaveDoctorEdits} className="col-span-2 sm:col-span-4 py-1 rounded bg-[#008C8C] text-white font-bold">
+              Save edits (logged)
+            </button>
           </div>
-
-          <select
-            value={selectedCampId}
-            onChange={(e) => setSelectedCampId(e.target.value)}
-            className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold"
-          >
-            {camps.map((c) => (
-              <option key={c.id} value={c.id}>
-                [{c.clientName}] {c.name}
-              </option>
+        )}
+      </Block>
+      {showVision && (
+        <Block desk={isDesktop} title="Vision" summary={`${emp.nurseVisionDistanceRight || "–"} · ${emp.nurseVisionDistanceLeft || "–"}`}>
+          Distance R <b>{emp.nurseVisionDistanceRight || "–"}</b> L <b>{emp.nurseVisionDistanceLeft || "–"}</b> · Near R <b>{emp.nurseVisionNearRight || "–"}</b> L{" "}
+          <b>{emp.nurseVisionNearLeft || "–"}</b> · Colour <b>{emp.nurseColorVision || "Not tested"}</b>
+        </Block>
+      )}
+      <Block desk={isDesktop} title="History" alert={Boolean(fx?.hasComorbidities)} summary={fx?.hasComorbidities ? "Co-morbidity ⚠" : fx ? "No co-morbidity" : "Not recorded"}>
+        {fx ? (
+          <>
+            <div>
+              <b>Past:</b> {(fx.pastHistory || []).map((p: { item: string; note?: string }) => (p.note ? `${p.item}: ${p.note}` : p.item)).join("; ") || "Not recorded"}
+            </div>
+            <div>
+              <b>Complaints:</b> {fx.presentComplaints || "Not recorded"}
+            </div>
+            <div className={fx.hasComorbidities ? "font-bold text-rose-700" : ""}>
+              <b>Co-morbidities:</b>{" "}
+              {fx.hasComorbidities
+                ? (fx.comorbidities || []).map((c: { name: string; medicine: string; durationValue: number; durationUnit: string }) => `${c.name} (${c.medicine}, ${c.durationValue} ${c.durationUnit})`).join("; ")
+                : fx.hasComorbidities === false
+                ? "None"
+                : "Not recorded"}
+            </div>
+          </>
+        ) : (
+          <span className="text-slate-500">Field doctor has not examined yet.</span>
+        )}
+      </Block>
+      <Block desk={isDesktop} title="Exam" summary={fx ? (tplFx.size ? `${tplFx.size} left as template` : "Recorded") : "Not examined"}>
+        {fx ? (
+          <span className="leading-relaxed">
+            {EXAM.map(([label, val], i) => (
+              <span key={label} className="mr-2">
+                <span className="text-slate-500">{label}:</span>{" "}
+                <span className={tplFx.has(EXAM_KEYS[i]) ? "bg-amber-100 text-amber-900 px-0.5 rounded" : ""} title={tplFx.has(EXAM_KEYS[i]) ? "Saved as the template text (not changed by the doctor)" : undefined}>
+                  {val || "–"}
+                </span>
+              </span>
             ))}
-          </select>
+            {fx.clinicalRemarks && <div className="mt-0.5"><b>Notes:</b> {fx.clinicalRemarks}</div>}
+          </span>
+        ) : (
+          <span className="text-slate-500">Not examined</span>
+        )}
+      </Block>
+      {showLab && (
+        <Block desk={isDesktop}
+          title="Lab"
+          alert={Boolean(labDiag?.isAbnormal)}
+          summary={labDiag ? (labDiag.isAbnormal ? "Abnormal ⚠" : "Normal") : "Not done"}
+        >
+          {labDiag ? (
+            <>
+              <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5">
+                {filledLabEntries.map(([key, val]) => {
+                  const alias = aliases.find((a) => a.canonicalKey === labKey(key));
+                  const abnormal = (labDiag.abnormalKeys ?? []).includes(key) || isParamAbnormal(String(val), alias, gender);
+                  return (
+                    <span key={key} className={abnormal ? "font-black text-rose-700" : ""}>
+                      <span className="text-slate-500 font-normal">{alias?.displayLabel || key}</span> {String(val)}
+                      {alias?.unit ? <span className="text-[10px] text-slate-400"> {alias.unit}</span> : null}
+                      {abnormal ? " *" : ""}
+                    </span>
+                  );
+                })}
+              </span>
+              {urineLine && <div className={urineLine === "Normal" ? "" : "font-bold text-rose-700"}>Urine R/M: {urineLine}</div>}
+              {(dossier.labExtraTests?.length ?? 0) > 0 && <div className="text-[10px] font-bold text-amber-700">Extra (not in package): {dossier.labExtraTests.join(", ")}</div>}
+              {labDiag.identityMismatch && <div className="text-[10px] font-bold text-rose-700">⚠ Report name/UHID mismatch flagged by the lab</div>}
+              <FileLinks d={labDiag} />
+            </>
+          ) : (
+            <span className="text-amber-700 font-semibold">Lab result not entered yet</span>
+          )}
+        </Block>
+      )}
+      {shownDiag.map(({ station, label }) => {
+        const d = latestByStation.get(station);
+        return (
+          <Block desk={isDesktop} key={station} title={label} alert={Boolean(d?.isAbnormal)} summary={!d ? "Not done" : d.reportStatus === "REPORT_PENDING" ? "Report pending" : d.isAbnormal ? "Abnormal ⚠" : d.findingsSummary}>
+            {!d ? (
+              <span className="text-slate-500">Not done</span>
+            ) : d.reportStatus === "REPORT_PENDING" ? (
+              <span className="font-bold text-amber-700">Test done – report not attached yet</span>
+            ) : (
+              <span>
+                <span className={d.isAbnormal ? "font-bold text-rose-700" : ""}>{d.findingsSummary}</span>{" "}
+                {((d.templateFields as string[] | undefined) || []).length > 0 && <span className="text-[10px] text-amber-700">(template text)</span>}{" "}
+                <FileLinks d={d} />
+              </span>
+            )}
+            {!contractedStations.has(station) && <span className="ml-1 text-[10px] font-bold text-amber-700">not in package</span>}
+          </Block>
+        );
+      })}
+      <div className="pt-2">
+        <button type="button" onClick={() => setShowHistory((v) => !v)} className="text-[11px] font-bold text-[#008C8C] underline">
+          {showHistory ? "Hide previous visits" : "Previous visits ▸"}
+        </button>
+        {showHistory && selectedEmp && <PreviousVisitsPanel employeeId={selectedEmp.id} />}
+      </div>
+    </div>
+  );
+
+  const header = selectedEmp && (
+    <div className="p-2.5 rounded-xl bg-[#002642] text-white text-xs">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+        <span className="text-sm font-black">{selectedEmp.fullName}</span>
+        <span className="font-mono text-teal-200">{selectedEmp.uhid}</span>
+      </div>
+      <div className="text-slate-300">
+        {[emp?.gender, emp?.age ? `${emp.age} y` : null, selectedEmp.empCode, selectedEmp.agencyName || "Direct Payroll"].filter(Boolean).join(" · ")}
+      </div>
+      {dossier && (
+        <div className="text-slate-300">
+          Exam {printDate(dossier.certificate.examinationDate)} · Valid till {printDate(dossier.certificate.validTill)} ({dossier.certificate.validityMonths} m)
         </div>
+      )}
+      {fx?.hasComorbidities && <div className="mt-0.5 font-bold text-rose-300">⚠ Co-morbidity – see History</div>}
+    </div>
+  );
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Dossier Queue */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Search patient or agency..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 border border-slate-300 rounded-xl text-xs outline-none"
-              />
+  const remarksPanel = selectedEmp && (
+    <div className="space-y-2 text-xs">
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Remarks</span>
+        <button type="button" onClick={fillAllNormal} disabled={!dossier || Boolean(signer)} className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-bold disabled:opacity-40" title="Shortcut: A">
+          ✓ All Normal <kbd className="ml-1 text-[9px] opacity-80">A</kbd>
+        </button>
+      </div>
+      {allNormalNote && <div className="text-[10px] text-slate-600">{allNormalNote}</div>}
+      <TemplateBanner count={tpl.templated.length} onConfirmAll={tpl.confirmAll} />
+      {REMARKS.filter((r) => r.show).map((r) => (
+        <label key={r.key} className="grid grid-cols-[78px_1fr] items-center gap-1.5">
+          <span className="text-slate-600 font-semibold truncate">
+            {r.label}
+            {remarkStatus[r.key] === "abnormal" && <span className="text-rose-600"> ⚠</span>}
+          </span>
+          <span className="flex items-center gap-1">
+            <input
+              type="text"
+              value={r.value}
+              disabled={Boolean(signer)}
+              placeholder={remarkStatus[r.key] === "not done" ? "not done" : remarkStatus[r.key] === "pending" ? "report pending" : ""}
+              onChange={(e) => {
+                tpl.touch(r.key);
+                r.set(e.target.value);
+              }}
+              className={`w-full px-2 py-1 border border-slate-300 rounded-lg ${templateInputClass(tpl.isTemplated(r.key))}`}
+            />
+            <TemplateNote on={tpl.isTemplated(r.key)} onConfirm={() => tpl.touch(r.key)} />
+          </span>
+        </label>
+      ))}
+      <div className="pt-1">
+        <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">
+          Conclusion / Advice {fitnessStatus && fitnessStatus !== "FIT" && <span className="text-rose-600">* required</span>}
+        </span>
+        <textarea
+          rows={2}
+          value={adviceSummary}
+          disabled={Boolean(signer)}
+          onChange={(e) => setAdviceSummary(e.target.value)}
+          placeholder="Reason for condition / follow-up / unfit, or advice"
+          className="w-full px-2 py-1 border border-slate-300 rounded-lg"
+        />
+      </div>
+      {fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && (
+        <label className="flex items-center gap-2">
+          <span className="font-semibold text-slate-600">Follow-up date *</span>
+          <input type="date" value={followUpDate} onChange={(e) => setFollowUpDate(e.target.value)} className="px-2 py-1 border rounded-lg" />
+        </label>
+      )}
+      {dossier?.hideJudgementOnReports && <div className="text-[10px] text-slate-500">This client&apos;s reports hide the fitness judgement &amp; remarks.</div>}
+    </div>
+  );
+
+  const fitnessButtons = (compact: boolean) => (
+    <div className={`grid grid-cols-4 gap-1.5 ${compact ? "" : "sm:grid-cols-2"}`}>
+      {FITNESS.map((f) => (
+        <button
+          key={f.value}
+          type="button"
+          disabled={Boolean(signer)}
+          onClick={() => setFitnessStatus(f.value)}
+          title={`Shortcut: ${f.key}`}
+          className={`py-2 rounded-lg border-2 text-[11px] font-black ${fitnessStatus === f.value ? f.on : "border-slate-200 bg-white text-slate-700"} disabled:opacity-50`}
+        >
+          {compact ? f.short : f.label}
+          {!compact && <kbd className="ml-1 text-[9px] opacity-70">{f.key}</kbd>}
+        </button>
+      ))}
+    </div>
+  );
+
+  const signBlock = (compact: boolean) =>
+    selectedEmp && (
+      <div className="space-y-1.5 text-xs">
+        {pendingCount && (
+          <div className="px-2 py-1.5 rounded-lg bg-amber-50 border border-amber-300 font-bold text-amber-900">
+            Cannot sign: report pending for {dossier!.pendingReports.map((s: string) => s.replace(/_/g, " ")).join(", ")}.
+          </div>
+        )}
+        {signer ? (
+          <div className="space-y-1">
+            <div className="px-2 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-bold">
+              ✓ Signed {fitnessStatus.replace(/_/g, " ")} by {signer.name}
             </div>
-
-            <div className="space-y-2 max-h-[600px] overflow-y-auto">
-              {filtered.map((emp) => (
-                <div
-                  key={emp.id}
-                  onClick={() => setSelectedEmp(emp)}
-                  className={`p-3 rounded-xl border text-xs cursor-pointer transition space-y-1 ${
-                    selectedEmp?.id === emp.id
-                      ? "border-[#008C8C] bg-teal-50/50"
-                      : "border-slate-200 hover:border-slate-300 bg-white"
-                  }`}
-                >
-                  <div className="font-bold text-[#002642] truncate">{emp.fullName}</div>
-                  <div className="text-[11px] font-mono text-teal-700">{emp.uhid}</div>
-                  <div className="text-[10px] font-bold text-indigo-700 flex items-center space-x-1">
-                    <Building2 className="w-3 h-3" />
-                    <span>{emp.agencyName || "Direct Payroll"}</span>
-                  </div>
-                </div>
-              ))}
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => goNext()} className="flex-1 py-2 rounded-lg bg-[#002642] text-white font-bold">
+                Next patient ▶
+              </button>
+              <button type="button" onClick={handleRequestReopen} className="px-2 py-2 rounded-lg border border-amber-300 text-amber-900 font-bold">
+                Request reopen
+              </button>
             </div>
           </div>
-
-          {/* Full Review + Edit + Sign-Off */}
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-6">
-            {selectedEmp ? (
-              <>
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
-                  <div>
-                    <div className="font-black text-[#002642] text-sm">{selectedEmp.fullName}</div>
-                    <div className="text-slate-500 font-mono">
-                      UHID: {selectedEmp.uhid} | Code: {selectedEmp.empCode}
-                    </div>
-                    <div className="text-indigo-700 font-bold mt-0.5">
-                      Agency: {selectedEmp.agencyName || "Direct Payroll"}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowReportModal(true)}
-                    className="px-3.5 py-1.5 bg-[#002642] hover:bg-[#001e38] text-white rounded-lg font-bold flex items-center space-x-1.5"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Preview Report</span>
-                  </button>
-                </div>
-
-                {/* Phase 2: this person's earlier visits (any client), Vyora doctors only */}
-                <PreviousVisitsPanel employeeId={selectedEmp.id} />
-
-                {/* Reception + Nurse + Field Exam + Media Summary */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl">
-                    <div className="font-bold text-teal-900">Anthropometry & Vision</div>
-                    <div className="mt-1 text-teal-800">
-                      Ht: {dossier?.employee?.heightCm || "-"} cm • Wt: {dossier?.employee?.weightKg || "-"} kg • BMI: {dossier?.employee?.bmi || "-"}
-                    </div>
-                    <div className="text-teal-800">
-                      Vision: R {dossier?.employee?.nurseVisionDistanceRight || "-"} / L {dossier?.employee?.nurseVisionDistanceLeft || "-"} ({dossier?.employee?.nurseColorVision || "Not tested"})
-                    </div>
-                  </div>
-                  <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl">
-                    <div className="font-bold text-indigo-900">Field Doctor Exam</div>
-                    <div className="mt-1 text-indigo-800">
-                      CVS: {dossier?.fieldExam?.cvsFinding || "Not examined"} • RS: {dossier?.fieldExam?.rsFinding || "Not examined"}
-                    </div>
-                    {dossier?.fieldExam && (
-                      <div className="mt-1 space-y-0.5 text-indigo-900">
-                        <div>
-                          <strong>Past history:</strong>{" "}
-                          {(dossier.fieldExam.pastHistory || []).map((p: { item: string; note?: string }) => (p.note ? `${p.item}: ${p.note}` : p.item)).join("; ") || "Not recorded"}
-                        </div>
-                        <div>
-                          <strong>Complaints:</strong> {dossier.fieldExam.presentComplaints || "Not recorded"}
-                        </div>
-                        <div className={dossier.fieldExam.hasComorbidities ? "font-bold text-rose-700" : ""}>
-                          <strong>Co-morbidities:</strong>{" "}
-                          {dossier.fieldExam.hasComorbidities
-                            ? (dossier.fieldExam.comorbidities || [])
-                                .map((c: { name: string; medicine: string; durationValue: number; durationUnit: string }) => `${c.name} (${c.medicine}, ${c.durationValue} ${c.durationUnit})`)
-                                .join("; ")
-                            : dossier.fieldExam.hasComorbidities === false
-                            ? "None"
-                            : "Not recorded"}
-                        </div>
-                      </div>
-                    )}
-                    <div className="text-indigo-800">
-                      Kit Barcode: {dossier?.employee?.labKitBarcode || "Not Scanned"}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Uploaded Diagnostic & Lab Media Viewer */}
-                {dossier && dossier.diagnostics.length > 0 && (
-                  <div className="space-y-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Uploaded Diagnostic Reports & Films ({dossier.diagnostics.length})
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {dossier.diagnostics.map((diag) => (
-                        <div key={diag.id} className="p-3 border border-slate-200 rounded-xl text-xs space-y-2">
-                          <div className="flex justify-between font-bold text-[#002642]">
-                            <span>{diag.station.replace("_", " ")}</span>
-                            {diag.isAbnormal && <span className="text-rose-600">ABNORMAL</span>}
-                          </div>
-                          {diag.reportStatus === "REPORT_PENDING" ? (
-                            <div className="font-bold text-amber-700">Test done – report not attached yet</div>
-                          ) : (
-                            <div className="text-slate-600">{diag.findingsSummary}</div>
-                          )}
-                          {/* Phase 3A: files open on demand as links (not reloaded every time) */}
-                          {Array.isArray(diag.files) && diag.files.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {diag.files.map((f: { id: string; originalName: string }) => (
-                                <a
-                                  key={f.id}
-                                  href={fileUrl(f.id)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="px-2 py-1 rounded-md border border-teal-200 bg-teal-50 font-semibold text-teal-800"
-                                >
-                                  Open {f.originalName}
-                                </a>
-                              ))}
-                            </div>
-                          )}
-                          {diag.legacyAttachmentCount > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {Array.from({ length: diag.legacyAttachmentCount }, (_, idx) => (
-                                <a
-                                  key={idx}
-                                  href={`/api/legacy-attachments/${encodeURIComponent(diag.id)}/${idx}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="px-2 py-1 rounded-md border border-slate-300 bg-slate-50 font-semibold text-slate-700"
-                                >
-                                  Open photo {idx + 1}
-                                </a>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+        ) : (
+          <>
+            {!compact && (
+              <div className="flex items-center justify-between text-[11px]">
+                {mySignatureId ? (
+                  <span className="text-emerald-700 font-semibold">Signature saved ✓</span>
+                ) : (
+                  <span className="text-rose-700 font-bold">No signature saved</span>
                 )}
-
-                {/* Office Doctor Editable Clinical Data */}
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[#002642] flex items-center space-x-1.5">
-                      <Edit3 className="w-3.5 h-3.5 text-[#008C8C]" />
-                      <span>Office Doctor Clinical Edit (Optional Override)</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleSaveDoctorEdits}
-                      className="px-3 py-1 bg-[#008C8C] text-white rounded-lg font-bold"
-                    >
-                      Save Edits
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <input type="text" placeholder="BP Sys" value={editBpSys} onChange={(e) => setEditBpSys(e.target.value)} className="px-2.5 py-1.5 bg-white border rounded-lg" />
-                    <input type="text" placeholder="BP Dia" value={editBpDia} onChange={(e) => setEditBpDia(e.target.value)} className="px-2.5 py-1.5 bg-white border rounded-lg" />
-                    <input type="text" placeholder="Pulse" value={editPulse} onChange={(e) => setEditPulse(e.target.value)} className="px-2.5 py-1.5 bg-white border rounded-lg" />
-                    <input type="text" placeholder="Blood Group" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} className="px-2.5 py-1.5 bg-white border rounded-lg" />
-                    <input type="text" placeholder="Past History" value={pastHistory} onChange={(e) => setPastHistory(e.target.value)} className="col-span-2 px-2.5 py-1.5 bg-white border rounded-lg" />
-                    <input type="text" placeholder="Co-Morbidities" value={coMorbidities} onChange={(e) => setCoMorbidities(e.target.value)} className="col-span-2 px-2.5 py-1.5 bg-white border rounded-lg" />
-                  </div>
-                </div>
-
-                {/* Sign-Off Form */}
-                <form onSubmit={handleSubmitSignOff} className="space-y-5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={fillAllNormal}
-                      disabled={!dossier}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      ✓ All Normal
-                    </button>
-                    {allNormalNote && <span className="text-slate-600">{allNormalNote}</span>}
-                  </div>
-                  <TemplateBanner count={tpl.templated.length} onConfirmAll={tpl.confirmAll} />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block font-medium mb-1">Vitals / Physical Exam Remark</label>
-                      <input type="text" value={vitalsRemark} onChange={(e) => { tpl.touch("vitalsRemark"); setVitalsRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("vitalsRemark"))}`} />
-                      <TemplateNote on={tpl.isTemplated("vitalsRemark")} onConfirm={() => tpl.touch("vitalsRemark")} />
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Pathology Lab / Blood Remark</label>
-                      <input type="text" value={labRemark} onChange={(e) => { tpl.touch("labRemark"); setLabRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("labRemark"))}`} />
-                      <TemplateNote on={tpl.isTemplated("labRemark")} onConfirm={() => tpl.touch("labRemark")} />
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Chest X-Ray Remark</label>
-                      <input type="text" value={xrayRemark} onChange={(e) => { tpl.touch("xrayRemark"); setXrayRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("xrayRemark"))}`} />
-                      <TemplateNote on={tpl.isTemplated("xrayRemark")} onConfirm={() => tpl.touch("xrayRemark")} />
-                    </div>
-                    <div>
-                      <label className="block font-medium mb-1">Spirometry (PFT) Remark</label>
-                      <input type="text" value={pftRemark} onChange={(e) => { tpl.touch("pftRemark"); setPftRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("pftRemark"))}`} />
-                      <TemplateNote on={tpl.isTemplated("pftRemark")} onConfirm={() => tpl.touch("pftRemark")} />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-medium mb-1">Audiometry Hearing Remark</label>
-                      <input type="text" value={audioRemark} onChange={(e) => { tpl.touch("audioRemark"); setAudioRemark(e.target.value); }} className={`w-full px-3 py-1.5 border border-slate-300 rounded-xl ${templateInputClass(tpl.isTemplated("audioRemark"))}`} />
-                      <TemplateNote on={tpl.isTemplated("audioRemark")} onConfirm={() => tpl.touch("audioRemark")} />
-                    </div>
-                  </div>
-
-                  {/* 4 Conclusion Options */}
-                  <div className="space-y-3 pt-3 border-t border-slate-100">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                      Final Conclusion (Form 32 / Medical Examination Report) *
-                    </h4>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <label
-                        onClick={() => setFitnessStatus("FIT")}
-                        className={`cursor-pointer border-2 rounded-xl p-3 text-center transition ${
-                          fitnessStatus === "FIT" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200"
-                        }`}
-                      >
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600 mx-auto mb-1" />
-                        <span className="text-xs font-bold block">FIT</span>
-                      </label>
-
-                      <label
-                        onClick={() => setFitnessStatus("FIT_WITH_CONDITION")}
-                        className={`cursor-pointer border-2 rounded-xl p-3 text-center transition ${
-                          fitnessStatus === "FIT_WITH_CONDITION" ? "border-teal-600 bg-teal-50 text-teal-900" : "border-slate-200"
-                        }`}
-                      >
-                        <ShieldCheck className="w-5 h-5 text-teal-600 mx-auto mb-1" />
-                        <span className="text-xs font-bold block">FIT WITH CONDITION</span>
-                      </label>
-
-                      <label
-                        onClick={() => setFitnessStatus("TEMPORARILY_UNFIT_FOLLOW_UP")}
-                        className={`cursor-pointer border-2 rounded-xl p-3 text-center transition ${
-                          fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" ? "border-amber-600 bg-amber-50 text-amber-900" : "border-slate-200"
-                        }`}
-                      >
-                        <AlertTriangle className="w-5 h-5 text-amber-600 mx-auto mb-1" />
-                        <span className="text-xs font-bold block">FOLLOW UP</span>
-                      </label>
-
-                      <label
-                        onClick={() => setFitnessStatus("UNFIT")}
-                        className={`cursor-pointer border-2 rounded-xl p-3 text-center transition ${
-                          fitnessStatus === "UNFIT" ? "border-rose-600 bg-rose-50 text-rose-900" : "border-slate-200"
-                        }`}
-                      >
-                        <XCircle className="w-5 h-5 text-rose-600 mx-auto mb-1" />
-                        <span className="text-xs font-bold block">UNFIT</span>
-                      </label>
-                    </div>
-
-                    <div className="text-xs">
-                      <label className="block font-bold mb-1">
-                        Conclusion / Remark {fitnessStatus !== "FIT" && <span className="text-rose-600">* (Mandatory for this selection)</span>}
-                      </label>
-                      <textarea
-                        rows={2}
-                        required={fitnessStatus !== "FIT"}
-                        value={adviceSummary}
-                        onChange={(e) => setAdviceSummary(e.target.value)}
-                        placeholder="State reason for Fit with Condition, Follow Up, or Unfit..."
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Signature */}
-                  <div className="space-y-2 pt-2 border-t border-slate-100">
-                    <div className="flex justify-between items-center text-xs">
-                      <span className="font-bold text-slate-700">Office Doctor Digital Signature</span>
-                      <button type="button" onClick={clearSignature} className="text-slate-400 hover:text-slate-600 flex items-center space-x-1">
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Clear</span>
-                      </button>
-                    </div>
-                    <div className="border border-slate-300 rounded-xl overflow-hidden bg-slate-50">
-                      <canvas
-                        ref={canvasRef}
-                        width={500}
-                        height={90}
-                        onMouseDown={startDrawing}
-                        onMouseMove={draw}
-                        onMouseUp={stopDrawing}
-                        onMouseLeave={stopDrawing}
-                        className="w-full h-20 bg-white cursor-crosshair"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-3">
-                    {dossier && dossier.pendingReports.length > 0 && (
-                      <span className="w-full text-xs font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
-                        Cannot sign yet: report(s) pending for{" "}
-                        {dossier.pendingReports.map((s: string) => s.replace(/_/g, " ")).join(", ")}. Ask the desk to attach them.
-                      </span>
-                    )}
-                    {signer && (
-                      <>
-                        <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                          Signed by {signer.name}. Amending requires Super Admin to reopen it.
-                        </span>
-                        <button
-                          type="button"
-                          onClick={handleRequestReopen}
-                          className="px-4 py-2.5 border border-amber-300 text-amber-900 bg-white hover:bg-amber-50 rounded-xl text-xs font-bold"
-                        >
-                          Request reopen for amendment
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={isSubmitting || (dossier?.pendingReports.length ?? 0) > 0}
-                      className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md disabled:opacity-40"
-                    >
-                      {isSubmitting ? "Certifying..." : "Sign & Generate Medical Examination Report"}
-                    </button>
-                  </div>
-                </form>
-              </>
-            ) : (
-              <div className="text-center py-20 text-slate-400 text-xs">
-                Select a patient from the left queue to conduct office doctor review.
+                <button type="button" onClick={() => setShowSignatureDialog(true)} className="underline text-[#008C8C] font-semibold">
+                  My signature
+                </button>
               </div>
             )}
-          </div>
+            <button
+              type="button"
+              onClick={() => handleSign()}
+              disabled={!canSign}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black disabled:opacity-40"
+              title="Shortcut: Ctrl+Enter"
+            >
+              {isSubmitting ? "Signing..." : "SIGN & NEXT ▶"} {!compact && <kbd className="ml-1 text-[9px] opacity-80">Ctrl+Enter</kbd>}
+            </button>
+          </>
+        )}
+        {!compact && (
+          <button type="button" onClick={() => setShowReportModal(true)} disabled={!dossier} className="w-full py-1.5 rounded-lg border border-slate-300 font-semibold text-[#002642] flex items-center justify-center gap-1 disabled:opacity-40">
+            <Printer className="w-3.5 h-3.5" /> Preview report
+          </button>
+        )}
+      </div>
+    );
+
+  const queueList = (
+    <div className="flex flex-col min-h-0 h-full">
+      <select value={selectedCampId} onChange={(e) => setSelectedCampId(e.target.value)} className="mb-1.5 w-full px-2 py-1 border border-slate-300 rounded-lg text-[11px] font-bold bg-white">
+        {camps.map((c) => (
+          <option key={c.id} value={c.id}>
+            [{c.clientName}] {c.name}
+          </option>
+        ))}
+      </select>
+      <div className="relative mb-1.5">
+        <Search className="w-3 h-3 absolute left-2 top-2 text-slate-400" />
+        <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search name / UHID" className="w-full pl-6 pr-2 py-1 border border-slate-300 rounded-lg text-[11px]" />
+      </div>
+      <div className="flex gap-1 mb-1.5 text-[10px] font-bold">
+        {(["todo", "done", "all"] as const).map((t) => (
+          <button key={t} type="button" onClick={() => setQueueTab(t)} className={`flex-1 py-1 rounded ${queueTab === t ? "bg-[#002642] text-white" : "bg-slate-100 text-slate-600"}`}>
+            {t === "todo" ? `To sign ${todoCount}` : t === "done" ? `Signed ${doneCount}` : "All"}
+          </button>
+        ))}
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-1">
+        {visibleQueue.map((q) => (
+          <button
+            key={q.id}
+            type="button"
+            onClick={() => {
+              setSelectedEmp(q);
+              setShowQueue(false);
+            }}
+            className={`w-full text-left px-2 py-1.5 rounded-lg border text-[11px] ${selectedEmp?.id === q.id ? "border-[#008C8C] bg-teal-50" : "border-slate-200 bg-white"}`}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-bold text-[#002642] truncate">{q.fullName}</span>
+              <span className={q.isSigned ? "text-emerald-600" : "text-slate-300"}>{q.isSigned ? "✓" : "○"}</span>
+            </div>
+            <div className="font-mono text-[10px] text-teal-700 truncate">{q.uhid}</div>
+          </button>
+        ))}
+        {visibleQueue.length === 0 && <div className="text-[11px] text-slate-400 text-center py-4">No patients</div>}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className={isDesktop ? "h-screen flex flex-col bg-slate-50 text-slate-900 overflow-hidden" : "min-h-screen bg-slate-50 text-slate-900 pb-36"}>
+      {/* Top bar */}
+      <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1.5 bg-white border-b border-slate-200">
+        <div className="flex items-center gap-2 min-w-0">
+          {isDesktop ? (
+            <BackButton fallbackHref="/admin" label="Back" />
+          ) : (
+            <button type="button" onClick={() => setShowQueue(true)} className="px-2.5 py-1.5 rounded-lg bg-[#002642] text-white text-xs font-bold">
+              ☰ Queue ({todoCount})
+            </button>
+          )}
+          <h1 className="text-sm font-black text-[#002642] truncate">Office Doctor Sign-Off</h1>
+        </div>
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <button type="button" onClick={() => goStep(-1)} className="px-2 py-1 border rounded-lg" title="Previous patient (↑)">◀</button>
+          <button type="button" onClick={() => goStep(1)} className="px-2 py-1 border rounded-lg" title="Next patient (↓)">▶</button>
+          {isDesktop && (
+            <>
+              <button type="button" onClick={() => setShowSignatureDialog(true)} className="px-2 py-1 border rounded-lg font-semibold">My signature</button>
+              <a href="/templates" className="px-2 py-1 border rounded-lg font-semibold">Templates</a>
+              <span className="hidden xl:inline text-slate-400">Keys: F C R U · A · Ctrl+Enter · ↑↓</span>
+            </>
+          )}
         </div>
       </div>
+
+      {isDesktop ? (
+        <div className="flex-1 min-h-0 grid grid-cols-[200px_1fr_320px] xl:grid-cols-[230px_1fr_360px] gap-2 p-2">
+          <aside className="min-h-0 bg-white border border-slate-200 rounded-xl p-2 flex flex-col">{queueList}</aside>
+          <main className="min-h-0 bg-white border border-slate-200 rounded-xl p-2 flex flex-col">
+            {selectedEmp ? (
+              <>
+                {header}
+                <div className="flex-1 min-h-0 overflow-y-auto pt-1">{dossier ? results : <div className="p-6 text-center text-xs text-slate-400">Loading…</div>}</div>
+              </>
+            ) : (
+              <div className="m-auto text-xs text-slate-400">Select a patient from the queue.</div>
+            )}
+          </main>
+          <section className="min-h-0 bg-white border border-slate-200 rounded-xl p-2 flex flex-col gap-2">
+            <div className="flex-1 min-h-0 overflow-y-auto">{remarksPanel}</div>
+            {selectedEmp && (
+              <div className="shrink-0 space-y-2 border-t border-slate-100 pt-2">
+                <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Fitness</span>
+                {fitnessButtons(false)}
+                {signBlock(false)}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+        <div className="p-2 space-y-2">
+          {selectedEmp ? (
+            <>
+              {header}
+              {dossier ? results : <div className="p-6 text-center text-xs text-slate-400">Loading…</div>}
+              <div className="bg-white border border-slate-200 rounded-xl p-2">{remarksPanel}</div>
+              <div className="flex gap-2 text-xs">
+                <button type="button" onClick={() => setShowReportModal(true)} disabled={!dossier} className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold">Preview report</button>
+                <button type="button" onClick={() => setShowSignatureDialog(true)} className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold">
+                  My signature {mySignatureId ? "✓" : "(not saved)"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="p-8 text-center text-xs text-slate-400">Tap ☰ Queue to choose a patient.</div>
+          )}
+          {/* Fixed thumb bar */}
+          {selectedEmp && (
+            <div className="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 p-2 space-y-1.5 shadow-[0_-4px_12px_rgba(0,0,0,0.06)]">
+              {fitnessButtons(true)}
+              {signBlock(true)}
+            </div>
+          )}
+          {/* Slide-in queue */}
+          {showQueue && (
+            <div className="fixed inset-0 z-50 flex">
+              <div className="w-[85%] max-w-sm h-full bg-white p-2 flex flex-col">
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-black text-[#002642]">Patients</span>
+                  <button type="button" onClick={() => setShowQueue(false)} className="px-2 py-1 border rounded-lg text-xs">Close</button>
+                </div>
+                {queueList}
+              </div>
+              <button type="button" aria-label="Close queue" onClick={() => setShowQueue(false)} className="flex-1 bg-black/40" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {showSignatureDialog && (
+        <MySignatureDialog
+          currentFileId={mySignatureId}
+          onClose={() => setShowSignatureDialog(false)}
+          onSaved={(id) => {
+            setMySignatureId(id);
+            setShowSignatureDialog(false);
+          }}
+        />
+      )}
 
       {/* Printable Dynamic Medical Examination Report Modal */}
       {showReportModal && dossier?.employee && (
@@ -925,9 +1062,9 @@ export default function OfficeDoctorPortal() {
                     {signer ? `${signer.name} — Reg. No. ${signer.regNo}` : "Not yet signed"}
                   </div>
                 </div>
-                {/* The doctor's drawn signature is an in-page drawing, not a web image, so a plain img is correct. */}
+                {/* Saved signature of the signing doctor (opened on demand, private). */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {signatureData && <img src={signatureData} alt="Doctor Signature" className="h-10 object-contain" />}
+                {dossier.review?.signatureFileId && <img src={fileUrl(dossier.review.signatureFileId)} alt="Doctor Signature" className="h-10 object-contain" />}
               </div>
             </div>
           </div>

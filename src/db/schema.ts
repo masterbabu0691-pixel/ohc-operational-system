@@ -494,6 +494,8 @@ export const doctorReviews = pgTable("doctor_reviews", {
   systemicExamination: jsonb("systemic_examination"),
   recommendations: text("recommendations"),
   doctorSignatureUrl: text("doctor_signature_url"),
+  // The doctor's saved signature file used for this sign-off (replaces drawing every time).
+  signatureFileId: text("signature_file_id"),
   isSigned: boolean("is_signed").default(false).notNull(),
   signedAt: timestamp("signed_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -573,6 +575,8 @@ export const users = pgTable("users", {
   qualification: text("qualification"),
   registrationNumber: text("registration_number"),
   registrationCouncil: text("registration_council"),
+  // Saved signature (26-11-2026): drawn/uploaded once by the doctor, reused at every sign-off.
+  signatureFileId: text("signature_file_id"),
 });
 
 // 13A. Login attempt log (IP + email throttling)
