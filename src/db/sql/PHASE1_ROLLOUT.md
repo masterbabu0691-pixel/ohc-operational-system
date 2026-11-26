@@ -184,3 +184,11 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 - Doctors save their signature once ("My signature" on the Office Doctor page), and sign-off then requires it.
   - Signature files can be opened only by their owner, admins and Vyora staff, never by client logins.
 - The Office Doctor page is a one-screen cockpit on desktop and a card layout with a fixed action bar on phones. It shows only the patient's package tests.
+
+# A4 summary printing (26-11-2026)
+
+- Run `0012_summary_serial.sql` after 0011. It adds the serial number column and a unique index.
+- Serial No = exam date / client code / running number, fixed at sign-off.
+- The print page is `/print/summary?camp=…[&ids=…]&lh=1|0&signed=1|0`. It follows the client's settings and puts DRAFT on unsigned reports. Client logins only get signed reports, and every print is audited.
+- Buttons: "Print summary" on the Office Doctor page (one patient) and "Print summaries (bulk)" on the MRD page.
+- The health card is NOT built yet: the user will send a reference design.

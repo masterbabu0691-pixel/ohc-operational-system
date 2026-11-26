@@ -665,6 +665,27 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Client setting 'hide client name' reaches the report (agency setting separate)", dz2.value?.reportOptions?.hideClientName === true && dz2.value?.reportOptions?.hideAgencyName === false);
   await dbq("update clients set hide_client_name_on_reports = false where id='cli_testA'");
 
+  // --- A4 summary: serial no + print page follows the client's settings
+  const serials = (await dbq("select employee_id e, serial_no s, examination_date::text d from doctor_reviews where camp_id='cmp_testA' order by serial_no"));
+  const okSerial = serials.length >= 2 && serials.every((r) => r.s === `${r.d.replace(/-/g, "/")}/TEST-A/${r.s.slice(-3)}`) && new Set(serials.map((r) => r.s)).size === serials.length;
+  check("Summary serial no = exam date / client code / running number (unique)", okSerial, JSON.stringify(serials.map((r) => r.s)));
+  const pr = await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } });
+  const prHtml = await pr.text();
+  check("Print page renders the A4 summary (exam date, valid till, serial, lab)", pr.status === 200 && /MEDICAL EXAMINATION REPORT/.test(prHtml) && prHtml.includes(serials.find((r) => r.e === "emp_testA2")?.s || "x") && /Valid Till/.test(prHtml) && /Blood Investigation/.test(prHtml));
+  check("…client name printed when allowed", prHtml.includes("TEST Client A Pvt Ltd"));
+  await dbq("update clients set hide_client_name_on_reports = true, hide_agency_name_on_reports = true, hide_judgement_on_reports = true where id='cli_testA'");
+  const pr2 = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text();
+  check("…client name, agency and judgement left off when the client hides them", !pr2.includes("TEST Client A Pvt Ltd") && !pr2.includes("Direct Payroll") && !/Conclusion \/ Remark/.test(pr2) && /MEDICAL EXAMINATION REPORT/.test(pr2));
+  await dbq("update clients set hide_client_name_on_reports = false, hide_agency_name_on_reports = false, hide_judgement_on_reports = false where id='cli_testA'");
+  const prNoLh = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=0", { headers: { Cookie: S.officedoctor } })).text();
+  check("Letterhead OFF: no letterhead / signature block (pre-printed paper)", !prNoLh.includes("Reg. Office") && !/REG\. NO:/.test(prNoLh));
+  const prB = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA", { headers: { Cookie: S["hr-b"] } })).text();
+  check("Another company's HR cannot print this camp", !/MEDICAL EXAMINATION REPORT/.test(prB));
+  const prA = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&signed=0", { headers: { Cookie: S["hr-a"] } })).text();
+  check("Client HR only ever gets SIGNED reports (no drafts)", !/DRAFT – NOT SIGNED/.test(prA) && /MEDICAL EXAMINATION REPORT/.test(prA));
+  const prAnon = await fetch(baseUrl + "/print/summary?camp=cmp_testA", { redirect: "manual" });
+  check("Printing needs sign-in", prAnon.status === 307 || prAnon.status === 302 || prAnon.status === 401, `${prAnon.status}`);
+
   const campA2 = (await dbq("select id from camps where name='TEST Camp A 2027'"))[0]?.id;
   const imp = await call("camp-actions.bulkUploadEmployees", [campA2, "ignored", [
     { empCode: "TA010", fullName: "TEST Six Month Worker", validityMonths: 6 },

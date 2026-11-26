@@ -224,6 +224,17 @@ export default function MrdPage() {
                 </option>
               ))}
             </select>
+            {/* Bulk print: all signed A4 summaries of this camp (letterhead on/off chosen on the print page). */}
+            {selectedCampId && (
+              <a
+                href={`/print/summary?camp=${encodeURIComponent(selectedCampId)}&signed=1&lh=1`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-2 bg-[#002642] text-white rounded-lg text-xs font-bold"
+              >
+                Print summaries (bulk)
+              </a>
+            )}
           </div>
         </div>
 

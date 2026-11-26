@@ -158,6 +158,9 @@ export function technicianStationAllowed(
   return user.assignedStation === station;
 }
 
+/** Who may print summaries / cards (client logins: signed reports of their own client only). */
+export const PRINT_ROLES: readonly Role[] = Array.from(new Set<Role>([...MRD_READ_ROLES, ...SIGNING_DOCTOR_ROLES]));
+
 /** Phase 3C (owner decision 26-11-2026): who may edit the standard "normal" templates. */
 export const TEMPLATE_EDIT_ROLES: readonly Role[] = ["SUPER_ADMIN", "OFFICE_DOCTOR"];
 
@@ -179,6 +182,7 @@ const ALL_PAGES = [
   "/coordinator",
   "/exit",
   "/templates",
+  "/print",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -196,19 +200,20 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
     "/doctor",
     "/mrd",
     "/exit",
+    "/print",
   ],
   FIELD_DOCTOR: ["/doctor/field", "/diagnostics"],
-  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates"],
-  DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd"],
+  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print"],
+  DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd", "/print"],
   NURSE: ["/nurse"],
   RECEPTIONIST: ["/reception", "/camps", "/exit"],
   PHLEBOTOMIST: ["/phlebotomy"],
   LAB_TECHNICIAN: ["/lab", "/phlebotomy"],
   DIAGNOSTIC_TECHNICIAN: ["/diagnostics"],
-  MRD_OFFICER: ["/mrd"],
-  CLIENT_HR: ["/mrd"],
-  CLIENT_COORDINATOR: ["/mrd"],
-  AUDITOR: ["/admin", "/mrd"],
+  MRD_OFFICER: ["/mrd", "/print"],
+  CLIENT_HR: ["/mrd", "/print"],
+  CLIENT_COORDINATOR: ["/mrd", "/print"],
+  AUDITOR: ["/admin", "/mrd", "/print"],
 };
 
 function matchesPrefix(pathname: string, prefix: string): boolean {

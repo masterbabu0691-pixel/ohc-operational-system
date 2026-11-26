@@ -1212,6 +1212,11 @@ function validateFieldHistory(params: {
 
 const FITNESS_VALUES = ["FIT", "FIT_WITH_CONDITION", "UNFIT", "TEMPORARILY_UNFIT_FOLLOW_UP"] as const;
 
+async function previousSerial(employeeId: string): Promise<string | null> {
+  const r = (await db.select({ s: doctorReviews.serialNo }).from(doctorReviews).where(eq(doctorReviews.employeeId, employeeId)).limit(1))[0];
+  return r?.s ?? null;
+}
+
 export async function submitOfficeDoctorReview(params: {
   employeeId: string;
   campId: string;
@@ -1277,6 +1282,7 @@ export async function submitOfficeDoctorReview(params: {
           checkedInAt: employees.checkedInAt,
           ownMonths: employees.validityMonths,
           clientMonths: clients.defaultValidityMonths,
+          clientCode: clients.code,
           examinedAt: fieldDoctorExams.examinedAt,
         })
         .from(employees)
@@ -1293,7 +1299,22 @@ export async function submitOfficeDoctorReview(params: {
     const examinationDate = indiaDate(cert?.checkedInAt ?? cert?.examinedAt ?? new Date());
     const validityMonths = cert?.ownMonths ?? cert?.clientMonths ?? 12;
 
+    // Summary serial: exam date / client code / running number for that client and day.
+    // Kept unchanged when a reopened report is signed again.
+    let serial = await previousSerial(params.employeeId);
+    if (!serial) {
+      const prefix = `${examinationDate.replace(/-/g, "/")}/${(cert?.clientCode || "VY").toUpperCase()}/`;
+      const n = (
+        await db
+          .select({ n: sql<number>`count(*)::int` })
+          .from(doctorReviews)
+          .where(sql`${doctorReviews.serialNo} like ${prefix + "%"}`)
+      )[0]?.n ?? 0;
+      serial = `${prefix}${String(n + 1).padStart(3, "0")}`;
+    }
+
     const reviewValues = {
+      serialNo: serial,
       examinationDate,
       validityMonths,
       validTill: validTill(examinationDate, validityMonths),

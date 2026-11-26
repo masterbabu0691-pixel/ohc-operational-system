@@ -212,7 +212,7 @@ function LabReadingBadge({ jobs }: { jobs: Record<string, LabReadJob> }) {
   return (
     <Link
       href="/lab"
-      className="fixed bottom-4 left-4 z-50 px-3 py-2 rounded-xl shadow-lg bg-[#002642] text-white text-xs font-bold flex items-center gap-2"
+      className="fixed bottom-4 left-4 z-50 px-3 py-2 rounded-xl shadow-lg bg-[#002642] text-white text-xs font-bold flex items-center gap-2 print:hidden"
     >
       <span>Lab reports:</span>
       {reading > 0 && <span className="px-1.5 py-0.5 rounded bg-blue-500">{reading} reading</span>}

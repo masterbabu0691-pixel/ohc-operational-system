@@ -730,9 +730,19 @@ export default function OfficeDoctorPortal() {
           </>
         )}
         {!compact && (
-          <button type="button" onClick={() => setShowReportModal(true)} disabled={!dossier} className="w-full py-1.5 rounded-lg border border-slate-300 font-semibold text-[#002642] flex items-center justify-center gap-1 disabled:opacity-40">
-            <Printer className="w-3.5 h-3.5" /> Preview report
-          </button>
+          <div className="flex gap-1.5">
+            <button type="button" onClick={() => setShowReportModal(true)} disabled={!dossier} className="flex-1 py-1.5 rounded-lg border border-slate-300 font-semibold text-[#002642] flex items-center justify-center gap-1 disabled:opacity-40">
+              <Printer className="w-3.5 h-3.5" /> Preview
+            </button>
+            <a
+              href={`/print/summary?camp=${encodeURIComponent(selectedCampId)}&ids=${encodeURIComponent(selectedEmp.id)}&lh=1`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex-1 py-1.5 rounded-lg bg-[#002642] text-white font-semibold flex items-center justify-center gap-1"
+            >
+              <Printer className="w-3.5 h-3.5" /> Print summary
+            </a>
+          </div>
         )}
       </div>
     );
@@ -839,7 +849,7 @@ export default function OfficeDoctorPortal() {
               {dossier ? results : <div className="p-6 text-center text-xs text-slate-400">Loading…</div>}
               <div className="bg-white border border-slate-200 rounded-xl p-2">{remarksPanel}</div>
               <div className="flex gap-2 text-xs">
-                <button type="button" onClick={() => setShowReportModal(true)} disabled={!dossier} className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold">Preview report</button>
+                <a href={`/print/summary?camp=${encodeURIComponent(selectedCampId)}&ids=${encodeURIComponent(selectedEmp.id)}&lh=1`} target="_blank" rel="noreferrer" className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold text-center">Print summary</a>
                 <button type="button" onClick={() => setShowSignatureDialog(true)} className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold">
                   My signature {mySignatureId ? "✓" : "(not saved)"}
                 </button>

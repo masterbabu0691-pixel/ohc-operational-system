@@ -486,6 +486,8 @@ export const doctorReviews = pgTable("doctor_reviews", {
   examinationDate: date("examination_date"),
   validityMonths: integer("validity_months"),
   validTill: date("valid_till"),
+  // Summary serial no "YYYY/MM/DD/CLIENTCODE/NNN" (exam date / client / running number), fixed at sign-off.
+  serialNo: text("serial_no").unique(),
 
   // Final Regulatory Determination
   fitnessStatus: fitnessStatusEnum("fitness_status").notNull(),

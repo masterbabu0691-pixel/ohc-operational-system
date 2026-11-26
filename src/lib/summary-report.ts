@@ -1,0 +1,266 @@
+// src/lib/summary-report.ts
+// Builds the A4 Medical Examination Report (summary) for one or many patients of a camp, from
+// stored data only. The CLIENT's settings always apply, because the printout is the client's copy:
+//   hide client name / hide agency name / hide fitness judgement & remarks.
+// Only the patient's package tests are printed (tests done anyway are included and marked).
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { agencies, camps, clients, diagnosticRecords, doctorReviews, employees, fieldDoctorExams, services, users } from "@/db/schema";
+import { getCampServiceConfig } from "@/lib/camp-config";
+import { loadLabLibrary } from "@/lib/lab-library";
+import { LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
+import { indiaDate, validTill as computeValidTill } from "@/lib/validity";
+import { getStorage } from "@/lib/storage";
+import { files } from "@/db/schema";
+
+export interface SummaryRow {
+  label: string;
+  value: string;
+  abnormal?: boolean;
+}
+
+export interface SummaryData {
+  employeeId: string;
+  signed: boolean;
+  serialNo: string | null;
+  uhid: string;
+  examinationDate: string;
+  validTill: string;
+  validityMonths: number;
+  clientName: string | null; // null = hidden by client setting
+  clientCode: string | null;
+  agencyName: string | null; // null = hidden by client setting
+  person: SummaryRow[]; // name, age/sex, emp code, etc. (pairs)
+  history: { past: string; comorbidities: string; complaints: string; hasComorbidity: boolean };
+  vitals: SummaryRow[];
+  vision: SummaryRow[] | null;
+  exam: SummaryRow[];
+  lab: SummaryRow[] | null;
+  urine: string | null;
+  diagnostics: SummaryRow[];
+  conclusion: { fitness: string; advice: string } | null; // null = hidden by client setting / not signed
+  doctor: { name: string; qualification: string; regNo: string; signatureDataUrl: string | null } | null;
+}
+
+const FITNESS_LABEL: Record<string, string> = {
+  FIT: "FIT",
+  FIT_WITH_CONDITION: "FIT WITH CONDITION",
+  TEMPORARILY_UNFIT_FOLLOW_UP: "TEMPORARILY UNFIT – FOLLOW UP",
+  UNFIT: "UNFIT",
+};
+export const fitnessLabel = (f: string | null | undefined) => (f ? FITNESS_LABEL[f] ?? f.replace(/_/g, " ") : "");
+
+const DIAG = [
+  { station: "CHEST_XRAY", label: "Chest X-Ray" },
+  { station: "ECG", label: "ECG" },
+  { station: "SPIROMETRY_PFT", label: "PFT (Spirometry)" },
+  { station: "AUDIOMETRY", label: "Audiometry" },
+];
+
+async function signatureDataUrl(fileId: string | null | undefined): Promise<string | null> {
+  if (!fileId) return null;
+  const f = (await db.select({ key: files.storageKey, mime: files.mimeType }).from(files).where(eq(files.id, fileId)).limit(1))[0];
+  if (!f) return null;
+  try {
+    const bytes = await getStorage().get(f.key);
+    return `data:${f.mime};base64,${bytes.toString("base64")}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Summaries for a camp. `employeeIds` limits to those patients (else all checked-in);
+ * `signedOnly` skips patients whose final report is not signed yet.
+ * The caller must already have checked camp access.
+ */
+export async function buildSummaries(campId: string, opts: { employeeIds?: string[]; signedOnly?: boolean }): Promise<SummaryData[]> {
+  const camp = (
+    await db
+      .select({
+        clientName: clients.name,
+        clientCode: clients.code,
+        hideClientName: clients.hideClientNameOnReports,
+        hideAgencyName: clients.hideAgencyNameOnReports,
+        hideJudgement: clients.hideJudgementOnReports,
+        defaultValidityMonths: clients.defaultValidityMonths,
+      })
+      .from(camps)
+      .innerJoin(clients, eq(camps.clientId, clients.id))
+      .where(eq(camps.id, campId))
+      .limit(1)
+  )[0];
+  if (!camp) return [];
+
+  const where = opts.employeeIds?.length
+    ? and(eq(employees.campId, campId), inArray(employees.id, opts.employeeIds))
+    : and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN"));
+  const emps = await db
+    .select({ e: employees, agencyName: agencies.name })
+    .from(employees)
+    .leftJoin(agencies, eq(employees.agencyId, agencies.id))
+    .where(where)
+    .orderBy(employees.uhid);
+  if (emps.length === 0) return [];
+  const ids = emps.map((x) => x.e.id);
+
+  const [exams, reviews, diags, campConfig, live, library] = await Promise.all([
+    db.select().from(fieldDoctorExams).where(inArray(fieldDoctorExams.employeeId, ids)),
+    db.select().from(doctorReviews).where(inArray(doctorReviews.employeeId, ids)),
+    db
+      .select({
+        employeeId: diagnosticRecords.employeeId,
+        station: diagnosticRecords.station,
+        structuredData: diagnosticRecords.structuredData,
+        findingsSummary: diagnosticRecords.findingsSummary,
+        isAbnormal: diagnosticRecords.isAbnormal,
+        abnormalKeys: diagnosticRecords.abnormalKeys,
+        reportStatus: diagnosticRecords.reportStatus,
+        createdAt: diagnosticRecords.createdAt,
+      })
+      .from(diagnosticRecords)
+      .where(and(eq(diagnosticRecords.campId, campId), inArray(diagnosticRecords.employeeId, ids)))
+      .orderBy(desc(diagnosticRecords.createdAt)),
+    getCampServiceConfig(campId),
+    db.select({ id: services.id, station: services.station }).from(services),
+    loadLabLibrary(),
+  ]);
+  const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
+  const doctors = doctorIds.length
+    ? await db.select({ id: users.id, qualification: users.qualification }).from(users).where(inArray(users.id, doctorIds))
+    : [];
+  const stationOf = new Map<string, string>(live.map((s) => [s.id, s.station as string]));
+  for (const s of campConfig.services) stationOf.set(s.id, s.station);
+  const libByKey = new Map(library.map((p) => [p.canonicalKey, p]));
+
+  const out: SummaryData[] = [];
+  for (const { e, agencyName } of emps) {
+    const review = reviews.find((r) => r.employeeId === e.id) ?? null;
+    const signed = Boolean(review?.isSigned);
+    if (opts.signedOnly && !signed) continue;
+    const fx = exams.find((x) => x.employeeId === e.id) ?? null;
+    const latest = new Map<string, (typeof diags)[number]>();
+    for (const d of diags) if (d.employeeId === e.id && !latest.has(d.station)) latest.set(d.station, d);
+    const pkgIds = Array.isArray(e.assignedServiceIds) && e.assignedServiceIds.length ? e.assignedServiceIds : campConfig.serviceIds;
+    const pkgStations = new Set(pkgIds.map((id) => stationOf.get(id)).filter(Boolean) as string[]);
+
+    // Certificate dates: fixed at sign-off; before that a draft from the same rule.
+    const examinationDate = review?.examinationDate ?? indiaDate(e.checkedInAt ?? fx?.examinedAt ?? new Date());
+    const months = review?.validityMonths ?? e.validityMonths ?? camp.defaultValidityMonths ?? 12;
+    const vt = review?.validTill ?? computeValidTill(examinationDate, months);
+
+    const bp = `${e.doctorBpSystolic || e.nurseBpSystolic || "–"}/${e.doctorBpDiastolic || e.nurseBpDiastolic || "–"}`;
+    const lab = latest.get("PATHOLOGY_LAB");
+    const labValues = Object.fromEntries(
+      Object.entries((lab?.structuredData as Record<string, string>) || {})
+        .filter(([, v]) => String(v ?? "").trim())
+        .map(([k, v]) => [LEGACY_KEY_ALIASES[k] ?? k, String(v)])
+    );
+    const labRows: SummaryRow[] = Object.entries(labValues)
+      .filter(([k]) => !isUrineKey(k))
+      .sort(([a], [b]) => (libByKey.get(a)?.sortOrder ?? 999) - (libByKey.get(b)?.sortOrder ?? 999))
+      .map(([k, v]) => {
+        const p = libByKey.get(k);
+        return {
+          label: p?.displayLabel || k,
+          value: `${v}${p?.unit ? " " + p.unit : ""}`,
+          abnormal: (lab?.abnormalKeys ?? []).includes(k) || isParamAbnormal(v, p, e.gender),
+        };
+      });
+
+    const comorb =
+      fx?.hasComorbidities && fx.comorbidities?.length
+        ? fx.comorbidities.map((c) => `${c.name} — ${c.medicine}, ${c.durationValue} ${c.durationUnit}`).join("; ")
+        : fx?.hasComorbidities === false
+        ? "None"
+        : e.coMorbidities || "Not recorded";
+    const past = fx?.pastHistory?.length
+      ? fx.pastHistory.map((p) => (p.note ? `${p.item}: ${p.note}` : p.item)).join("; ")
+      : e.pastHistory || "Not recorded";
+
+    const showVision = pkgStations.has("VISION_SCREENING") || Boolean(e.nurseVisionDistanceRight || e.nurseColorVision);
+    const doc = review ? doctors.find((d) => d.id === review.doctorId) : null;
+
+    out.push({
+      employeeId: e.id,
+      signed,
+      serialNo: review?.serialNo ?? null,
+      uhid: e.uhid,
+      examinationDate,
+      validTill: vt,
+      validityMonths: months,
+      clientName: camp.hideClientName ? null : camp.clientName,
+      clientCode: camp.hideClientName ? null : camp.clientCode,
+      agencyName: camp.hideAgencyName ? null : agencyName || "Direct Payroll",
+      person: [
+        { label: "Name", value: e.fullName },
+        { label: "Age / Sex", value: `${e.age ? `${e.age} Y` : "–"} / ${e.gender ? e.gender[0] + e.gender.slice(1).toLowerCase() : "–"}` },
+        { label: "Emp Code", value: e.empCode },
+        { label: "Marital Status", value: e.maritalStatus || "–" },
+        { label: "Department", value: e.department || "–" },
+        { label: "Designation", value: e.designation || "–" },
+        { label: "Contact No", value: e.phone || "–" },
+        { label: "Blood Group", value: e.bloodGroup || "–" },
+        { label: "Height / Weight", value: `${e.heightCm || "–"} cm / ${e.weightKg || "–"} kg` },
+        { label: "BMI", value: e.bmi || "–" },
+      ],
+      history: { past, comorbidities: comorb, complaints: fx?.presentComplaints || "Not recorded", hasComorbidity: Boolean(fx?.hasComorbidities) },
+      vitals: [
+        { label: "Blood Pressure", value: `${bp} mmHg` },
+        { label: "Heart Rate", value: `${e.doctorPulseBpm || e.nursePulseBpm || "–"} bpm` },
+        { label: "SpO2", value: `${e.doctorSpo2 || e.nurseSpo2 || "–"} %` },
+      ],
+      vision: showVision
+        ? [
+            { label: "Vision Distance", value: `R ${e.nurseVisionDistanceRight || "–"} · L ${e.nurseVisionDistanceLeft || "–"}` },
+            { label: "Vision Near", value: `R ${e.nurseVisionNearRight || "–"} · L ${e.nurseVisionNearLeft || "–"}` },
+            { label: "Colour Vision", value: e.nurseColorVision || "Not tested" },
+          ]
+        : null,
+      exam: fx
+        ? [
+            { label: "ENT", value: fx.entFinding },
+            { label: "Oral", value: fx.oralFinding },
+            { label: "Head & Neck", value: fx.headNeckFinding },
+            { label: "Lungs & Chest", value: fx.rsFinding },
+            { label: "CardioVascular", value: fx.cvsFinding },
+            { label: "Abdomen", value: fx.abdomenFinding },
+            { label: "CNS", value: fx.cnsFinding },
+            { label: "Musculoskeletal", value: fx.musculoskeletal },
+            { label: "Skin & Varicose", value: fx.skinInspection },
+            { label: "Hernia / Hydrocele", value: fx.herniaHydrocele },
+          ]
+        : [{ label: "Physical examination", value: "Not examined" }],
+      lab: pkgStations.has("PATHOLOGY_LAB") || lab ? (labRows.length ? labRows : [{ label: "Lab", value: lab ? "–" : "Not done" }]) : null,
+      urine: urineSummary(labValues, library, e.gender),
+      diagnostics: DIAG.filter((d) => pkgStations.has(d.station) || latest.has(d.station)).map((d) => {
+        const r = latest.get(d.station);
+        return {
+          label: d.label,
+          value: !r ? "Not done" : r.reportStatus === "REPORT_PENDING" ? "Report pending" : r.findingsSummary || "–",
+          abnormal: Boolean(r?.isAbnormal),
+        };
+      }),
+      conclusion:
+        signed && review && !camp.hideJudgement
+          ? { fitness: fitnessLabel(review.fitnessStatus), advice: review.recommendations || "" }
+          : null,
+      doctor:
+        signed && review
+          ? {
+              name: review.doctorName,
+              qualification: doc?.qualification || "",
+              regNo: review.doctorRegNo,
+              signatureDataUrl: await signatureDataUrl(review.signatureFileId),
+            }
+          : null,
+    });
+  }
+  return out;
+}
+
+/** Whether this client hides the judgement (used for the stamp word). */
+export async function campHidesJudgementFor(campId: string) {
+  const r = (await db.select({ h: clients.hideJudgementOnReports }).from(camps).innerJoin(clients, eq(camps.clientId, clients.id)).where(eq(camps.id, campId)).limit(1))[0];
+  return Boolean(r?.h);
+}
