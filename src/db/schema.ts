@@ -149,6 +149,12 @@ export const camps = pgTable("camps", {
   snapshotAt: timestamp("snapshot_at"),
   // Specialist per test for this camp (overrides the client default): { [station]: specialistUserId }.
   specialistAssignments: jsonb("specialist_assignments").$type<Record<string, string>>().default({}).notNull(),
+  // Coordinator sign-off "camp completed - data verified" (27-11-2026) with the checks at that moment.
+  completedAt: timestamp("completed_at"),
+  completedById: text("completed_by_id"),
+  completedByName: text("completed_by_name"),
+  completionNote: text("completion_note"),
+  completionSnapshot: jsonb("completion_snapshot").$type<Record<string, number>>(),
 });
 
 export interface CampConfigSnapshot {

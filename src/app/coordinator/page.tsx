@@ -13,6 +13,7 @@ import {
 import { ShieldAlert, CheckCircle2, XCircle, Clock, RefreshCw, Unlock, Search, PlusCircle } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { LiveStationBoard } from "@/components/coordinator/LiveStationBoard";
+import { CampCompletionPanel } from "@/components/coordinator/CampCompletionPanel";
 
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
@@ -152,7 +153,10 @@ export default function CampCoordinatorPage() {
 
         {/* Phase 2: real-time escaped / missing employees per station */}
         {selectedCampId ? (
-          <LiveStationBoard campId={selectedCampId} />
+          <>
+            <LiveStationBoard campId={selectedCampId} />
+            <CampCompletionPanel campId={selectedCampId} />
+          </>
         ) : (
           <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-4 text-sm text-slate-500">
             Select a camp above to see live station status (who is done, waiting, not arrived, or ESCAPED).

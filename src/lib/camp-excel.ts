@@ -86,7 +86,7 @@ const FITNESS_ORDER = ["TEMPORARILY_UNFIT_FOLLOW_UP", "UNFIT", "FIT_WITH_CONDITI
 export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; fileName: string; count: number }> {
   const info = (
     await db
-      .select({ campName: camps.name, clientName: clients.name, clientCode: clients.code, hideJudgement: clients.hideJudgementOnReports })
+      .select({ campName: camps.name, clientName: clients.name, clientCode: clients.code, hideJudgement: clients.hideJudgementOnReports, completedAt: camps.completedAt, completedBy: camps.completedByName, completionNote: camps.completionNote })
       .from(camps)
       .innerJoin(clients, eq(camps.clientId, clients.id))
       .where(eq(camps.id, campId))
@@ -183,6 +183,12 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
       ["Final Fitness Sign-Off", data.filter((d) => d.signed).length, 0, true],
     ];
     for (const x of rows.filter((x) => x[3])) dataRow(ws, r++, [c(x[0]), c(x[1]), c(x[2])]);
+    r++;
+    // Coordinator's camp completion sign-off
+    ws.getCell(r, 1).value = info.completedAt
+      ? `Camp completed - data verified by ${info.completedBy} on ${new Date(info.completedAt).toLocaleDateString("en-IN")}${info.completionNote ? ` (Note: ${info.completionNote})` : ""}`
+      : "Camp completion: not signed by the Camp Coordinator yet";
+    ws.getCell(r, 1).font = { bold: true, color: { argb: info.completedAt ? "FF047857" : "FFB45309" } };
     widths(ws, [38, 20, 40]);
   }
 

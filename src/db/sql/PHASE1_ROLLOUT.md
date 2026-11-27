@@ -226,3 +226,10 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
   - Client Manager sets the default specialist per test, and a camp can override it (camps page).
 - The specialist signs on /specialist. The signature block is stamped on a COPY of the report (original kept). Office Doctor sign-off waits until the specialist has signed.
 - Combined PDF: `/api/reports/employee-pdf?camp=&employee=`, and a ZIP via `/api/reports/camp-pdfs?camp=`. Client HR only gets it after the Office Doctor signs, and every download is audited.
+
+# Camp completion sign-off (27-11-2026)
+
+- Run `0016_camp_completion.sql` after 0015. It adds 5 columns to camps.
+- The Camp Coordinator signs "Camp completed – data verified" on the coordinator page.
+- It shows the open items (still inside, escaped, reports pending, specialist pending, final reports not signed). A note is required if any are open.
+- The sign-off is printed on the Excel Summary sheet. Only Super Admin can reopen it (with a reason), and it is audited.

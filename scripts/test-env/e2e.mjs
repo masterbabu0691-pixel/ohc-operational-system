@@ -889,6 +889,34 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Reception can change an employee's validity", okCi.value?.success === true && v10b === 12, okCi.value?.error);
 }
 
+// ---------------------------------------------------------------- Camp completion (coordinator sign-off)
+{
+  const g = await call("camp-completion-actions.getCampCompletion", ["cmp_testA"], { cookie: S.coordinator, path: "/coordinator" });
+  check("Coordinator sees the camp's open items before completing", g.value && typeof g.value.check?.checkedIn === "number" && g.value.completed === null && g.value.canComplete === true, JSON.stringify(g.value?.check));
+  const openN = g.value ? g.value.check.stillInside + g.value.check.escaped + g.value.check.reportsPending + g.value.check.specialistPending + g.value.check.finalNotSigned : 0;
+  const noNote = await call("camp-completion-actions.completeCamp", [{ campId: "cmp_testA" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("With open items, completing needs a note", openN > 0 ? refused(noNote) && /note/i.test(noNote.value.error) : noNote.value?.success === true, noNote.value?.error);
+  const odTry = await call("camp-completion-actions.completeCamp", [{ campId: "cmp_testA", note: "x" }], { cookie: S.officedoctor, path: "/coordinator" });
+  check("Only coordinators / admins can sign camp completion", !odTry.executed || refused(odTry));
+  const done = await call("camp-completion-actions.completeCamp", [{ campId: "cmp_testA", note: "TEST: remaining reports come tomorrow" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("Coordinator signs 'camp completed – data verified' with a note", done.value?.success === true || (openN === 0 && refused(done)), done.value?.error);
+  const row = (await dbq("select completed_by_name n, completion_note t, completion_snapshot s from camps where id='cmp_testA'"))[0];
+  check("…recorded with name, note and the open-item counts at that moment", row?.n === "TEST Camp Coordinator" && Boolean(row?.s) && typeof row.s.checkedIn === "number", JSON.stringify(row)?.slice(0, 160));
+  const twice = await call("camp-completion-actions.completeCamp", [{ campId: "cmp_testA", note: "again" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("A completed camp cannot be completed again", refused(twice));
+  const ExcelJS = require("exceljs");
+  const xr = await fetch(baseUrl + "/api/reports/camp-excel?camp=cmp_testA", { headers: { Cookie: S.coordinator } });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await xr.arrayBuffer()));
+  check("Excel Summary shows the coordinator's completion sign-off", JSON.stringify(wb.getWorksheet("Summary").getSheetValues()).includes("Camp completed - data verified by TEST Camp Coordinator"));
+  const coReopen = await call("camp-completion-actions.reopenCampCompletion", [{ campId: "cmp_testA", reason: "x" }], { cookie: S.coordinator, path: "/coordinator" });
+  check("Only Super Admin can reopen a completed camp", !coReopen.executed || refused(coReopen));
+  const saNoReason = await call("camp-completion-actions.reopenCampCompletion", [{ campId: "cmp_testA", reason: "" }], { cookie: S.superadmin, path: "/coordinator" });
+  check("Reopening needs a reason", refused(saNoReason));
+  const saReopen = await call("camp-completion-actions.reopenCampCompletion", [{ campId: "cmp_testA", reason: "TEST: late reports" }], { cookie: S.superadmin, path: "/coordinator" });
+  check("Super Admin reopens the camp (logged)", saReopen.value?.success === true && (await dbq("select completed_at from camps where id='cmp_testA'"))[0]?.completed_at === null && (await dbq("select count(*)::int n from audit_logs where action='CAMP_COMPLETION_REOPENED'"))[0].n === 1, saReopen.value?.error);
+}
+
 // ---------------------------------------------------------------- SESSION REVOCATION
 {
   const before = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.auditor });
