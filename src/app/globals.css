@@ -1,8 +1,11 @@
 @import "tailwindcss";
 
+/* The app is designed light-only. A phone or laptop in dark mode used to switch the
+   default text to light grey, so typing in white boxes looked faded. */
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  color-scheme: light;
 }
 
 @theme inline {
@@ -12,15 +15,22 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Typed text is black on every desk and station. Boxes styled dark on purpose
+   (e.g. login) set their own text colour with a class, which still wins. */
+@layer base {
+  input,
+  textarea,
+  select {
+    color: #0f172a;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: #94a3b8;
+  }
 }
