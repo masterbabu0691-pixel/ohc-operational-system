@@ -4,6 +4,7 @@
 //   hide client name / hide agency name / hide fitness judgement & remarks.
 // Only the patient's package tests are printed (tests done anyway are included and marked).
 import { loadDesksConfig } from "@/lib/desk-store";
+import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
 import { deskCardText, deskResultText } from "@/lib/desks";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
@@ -72,6 +73,8 @@ export interface SummaryData {
     stations: Record<string, string>;
     bloodCollected: boolean;
     urineCollected: boolean;
+    /** Samples added in settings that this person needs: name -> collected. */
+    extraSamples: Record<string, boolean>;
     diagnosticRemarks: string;
     testsDone: string;
   };
@@ -177,6 +180,8 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       .where(and(eq(stationChecklist.campId, campId), inArray(stationChecklist.employeeId, ids))),
     loadDesksConfig(),
   ]);
+  const samplesCfg = await loadSamplesConfig();
+  const neededByEmp = await neededSamplesFor(campId, ids, samplesCfg);
   const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
   const doctors = doctorIds.length
     ? await db.select({ id: users.id, name: users.name, qualification: users.qualification }).from(users).where(inArray(users.id, doctorIds))
@@ -354,6 +359,9 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         ),
         bloodCollected: Boolean(e.bloodCollected),
         urineCollected: Boolean(e.urineCollected),
+        extraSamples: Object.fromEntries(
+          (neededByEmp.get(e.id) ?? []).map((k) => [samplesCfg.samples.find((x) => x.key === k)?.name ?? k, Boolean((e.extraSamples ?? {})[k])])
+        ),
         diagnosticRemarks: Array.from(latest.values())
           .filter((d) => d.station !== "PATHOLOGY_LAB" && d.isAbnormal && (d.findingsSummary || deskName.has(d.station)))
           .map((d) => {

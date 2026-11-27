@@ -1,6 +1,8 @@
 // src/actions/clinical-actions.ts
 "use server";
 
+import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
+import { phleboComplete } from "@/lib/samples";
 import { assertKnownStation } from "@/lib/desk-store";
 import { db, withTransaction } from "@/db";
 import {
@@ -324,6 +326,7 @@ export async function getStationEmployeesWithStatus(campId: string, station: Sta
         barcodeLocked: employees.barcodeLocked,
         bloodCollected: employees.bloodCollected,
         urineCollected: employees.urineCollected,
+        extraSamples: employees.extraSamples,
         specialContainerRequired: employees.specialContainerRequired,
         specialContainerName: employees.specialContainerName,
         specialContainerCollected: employees.specialContainerCollected,
@@ -361,6 +364,8 @@ export async function getStationEmployeesWithStatus(campId: string, station: Sta
       .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")))
       .orderBy(employees.fullName);
 
+    // Phlebotomy: the samples added in settings that each person's package needs (Stool, ...).
+    const needed = station === "PHLEBOTOMY" ? await neededSamplesFor(campId, Array.from(new Set(rows.map((r) => r.id)))) : new Map<string, string[]>();
     // Deduplicate by employee id (duplicate checklist rows exist in legacy data)
     const seen = new Set<string>();
     const uniqueRows = [];
@@ -372,6 +377,7 @@ export async function getStationEmployeesWithStatus(campId: string, station: Sta
           agencyName: r.agencyName || "Direct Payroll",
           arrivalStatus: r.arrivalStatus || "PENDING",
           isLocked: Boolean(r.isLocked),
+          neededSamples: needed.get(r.id) ?? [],
         });
       }
     }
@@ -664,6 +670,8 @@ export async function submitPhlebotomyCollection(params: {
   bloodCollected: boolean;
   urineCollected: boolean;
   specialContainerCollected?: boolean;
+  /** Samples added in settings (Stool, ...): key -> collected now. */
+  extraSamples?: Record<string, boolean>;
   /** Ignored: the collector is always the signed-in user. */
   phlebotomistName?: string;
 }) {
@@ -700,6 +708,7 @@ export async function submitPhlebotomyCollection(params: {
         bloodCollected: employees.bloodCollected,
         urineCollected: employees.urineCollected,
         specialContainerCollected: employees.specialContainerCollected,
+        extraSamples: employees.extraSamples,
       })
       .from(employees)
       .where(eq(employees.id, params.employeeId))
@@ -733,7 +742,17 @@ export async function submitPhlebotomyCollection(params: {
     }
 
     const specialCollected = Boolean(params.specialContainerCollected);
-    if (!params.bloodCollected && !params.urineCollected && !specialCollected) {
+    // Added samples: only known, active ones; a sample already collected keeps its time.
+    const samplesCfg = await loadSamplesConfig();
+    const known = new Set(samplesCfg.samples.filter((x) => x.active).map((x) => x.key));
+    const extra: Record<string, string> = { ...(emp.extraSamples ?? {}) };
+    for (const [k, on] of Object.entries(params.extraSamples ?? {})) {
+      if (!known.has(k)) continue;
+      if (on && !extra[k]) extra[k] = new Date().toISOString();
+      if (!on && extra[k]) delete extra[k];
+    }
+    const anyExtra = Object.keys(extra).length > 0;
+    if (!params.bloodCollected && !params.urineCollected && !specialCollected && !anyExtra) {
       return { success: false, error: "Mark at least Blood, Urine, or Special Container as collected." };
     }
 
@@ -746,6 +765,7 @@ export async function submitPhlebotomyCollection(params: {
           bloodCollected: params.bloodCollected,
           urineCollected: params.urineCollected,
           specialContainerCollected: specialCollected,
+          extraSamples: extra,
           samplesCollectedAt: new Date(),
         })
         .where(eq(employees.id, params.employeeId));
@@ -761,9 +781,15 @@ export async function submitPhlebotomyCollection(params: {
       throw err;
     }
 
-    // TODO(Phase 5): completion should follow the package's required sample types, not blood+urine.
-    const isAllRequiredDone =
-      params.bloodCollected && params.urineCollected && (!emp.specialContainerRequired || specialCollected);
+    const neededList = (await neededSamplesFor(params.campId, [params.employeeId], samplesCfg)).get(params.employeeId) ?? [];
+    const isAllRequiredDone = phleboComplete({
+      bloodCollected: params.bloodCollected,
+      urineCollected: params.urineCollected,
+      specialContainerRequired: emp.specialContainerRequired,
+      specialContainerCollected: specialCollected,
+      extraSamples: extra,
+      neededSamples: neededList,
+    });
 
     await db
       .update(stationChecklist)
@@ -789,12 +815,14 @@ export async function submitPhlebotomyCollection(params: {
         bloodCollected: emp.bloodCollected,
         urineCollected: emp.urineCollected,
         specialContainerCollected: emp.specialContainerCollected,
+        extraSamples: emp.extraSamples ?? {},
       },
       newState: {
         labKitBarcode: cleanBarcode,
         bloodCollected: params.bloodCollected,
         urineCollected: params.urineCollected,
         specialContainerCollected: specialCollected,
+        extraSamples: extra,
       },
     });
 
@@ -809,6 +837,8 @@ export async function lookupAndVerifySampleByBarcode(params: {
   campId: string;
   scannedBarcode: string;
   markUrineCollected?: boolean;
+  /** A sample added in settings to mark as dropped / received (e.g. "stool"). */
+  markSample?: string;
 }) {
   try {
     const { user } = await requireStationWrite("PHLEBOTOMY", params.campId);
@@ -823,6 +853,7 @@ export async function lookupAndVerifySampleByBarcode(params: {
         labKitBarcode: employees.labKitBarcode,
         bloodCollected: employees.bloodCollected,
         urineCollected: employees.urineCollected,
+        extraSamples: employees.extraSamples,
         specialContainerRequired: employees.specialContainerRequired,
         specialContainerName: employees.specialContainerName,
         specialContainerCollected: employees.specialContainerCollected,
@@ -841,13 +872,45 @@ export async function lookupAndVerifySampleByBarcode(params: {
 
     const emp = rows[0];
 
+    // Samples added in settings (Stool, ...): mark this one as received.
+    if (params.markSample) {
+      const samplesCfg = await loadSamplesConfig();
+      const def = samplesCfg.samples.find((x) => x.key === params.markSample && x.active);
+      if (!def) return { success: false, error: "Unknown sample." };
+      const needed = (await neededSamplesFor(params.campId, [emp.id], samplesCfg)).get(emp.id) ?? [];
+      const extra: Record<string, string> = { ...(emp.extraSamples ?? {}) };
+      const base = { ...emp, extraSamples: extra, agencyName: emp.agencyName || "Direct Payroll", neededSamples: needed };
+      if (!needed.includes(def.key)) {
+        return { success: false, error: `${emp.fullName} does not need a ${def.name} sample (not in the package).` };
+      }
+      if (extra[def.key]) return { success: true, employee: base, sampleUpdated: false, urineUpdated: false };
+      extra[def.key] = new Date().toISOString();
+      await db.update(employees).set({ extraSamples: extra, samplesCollectedAt: new Date() }).where(eq(employees.id, emp.id));
+      if (phleboComplete({ ...emp, extraSamples: extra, neededSamples: needed })) {
+        await db
+          .update(stationChecklist)
+          .set({ arrivalStatus: "COMPLETED", completedAt: new Date(), completedBy: user.name })
+          .where(and(eq(stationChecklist.employeeId, emp.id), eq(stationChecklist.campId, params.campId), eq(stationChecklist.station, "PHLEBOTOMY")));
+      }
+      await writeAudit(user, {
+        action: "PHLEBOTOMY_SAMPLE_RECEIVED",
+        entityType: "EMPLOYEE",
+        entityId: emp.id,
+        previousState: { [def.key]: null },
+        newState: { [def.key]: extra[def.key], barcode: cleanBarcode },
+      });
+      revalidatePath("/phlebotomy");
+      return { success: true, employee: base, sampleUpdated: true, urineUpdated: false };
+    }
+
     if (params.markUrineCollected && !emp.urineCollected) {
       await db
         .update(employees)
         .set({ urineCollected: true, samplesCollectedAt: new Date() })
         .where(eq(employees.id, emp.id));
 
-      const isAllDone = emp.bloodCollected && (!emp.specialContainerRequired || emp.specialContainerCollected);
+      const needed = (await neededSamplesFor(params.campId, [emp.id])).get(emp.id) ?? [];
+      const isAllDone = phleboComplete({ ...emp, urineCollected: true, neededSamples: needed });
 
       if (isAllDone) {
         await db
@@ -873,12 +936,13 @@ export async function lookupAndVerifySampleByBarcode(params: {
       revalidatePath("/phlebotomy");
       return {
         success: true,
-        employee: { ...emp, urineCollected: true, agencyName: emp.agencyName || "Direct Payroll" },
+        employee: { ...emp, urineCollected: true, agencyName: emp.agencyName || "Direct Payroll", neededSamples: needed },
         urineUpdated: true,
       };
     }
 
-    return { success: true, employee: { ...emp, agencyName: emp.agencyName || "Direct Payroll" }, urineUpdated: false };
+    const neededHere = (await neededSamplesFor(params.campId, [emp.id])).get(emp.id) ?? [];
+    return { success: true, employee: { ...emp, agencyName: emp.agencyName || "Direct Payroll", neededSamples: neededHere }, urineUpdated: false };
   } catch (err: unknown) {
     return { success: false, error: toActionError(err) };
   }

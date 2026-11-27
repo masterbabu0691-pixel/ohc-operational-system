@@ -240,3 +240,7 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 - Changes the station columns (services, station_checklist, diagnostic_records, correction_requests, users.assigned_station) from the fixed `station_type` list to plain text. Existing values stay exactly the same.
 - Rollback works only while no added desk (`DESK_…`) has been used; it refuses otherwise.
 - After deploy: Super Admin → Menu → Desks & Samples to add desks. Their tests appear in Client Manager under group 5.
+
+## 0018 – Samples added in settings (27-11-2026)
+- File: `0018_extra_samples.sql` (rollback: `0018_extra_samples.rollback.sql`). Additive, re-runnable: adds `employees.extra_samples` (jsonb, default `{}`).
+- After deploy: Super Admin → Desks & Samples → "Samples at Phlebotomy" to add Stool, Sputum, … and tick the lab tests that need them.

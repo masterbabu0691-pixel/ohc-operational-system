@@ -16,6 +16,8 @@ import {
 } from "@/actions/clinical-actions";
 import * as XLSX from "xlsx";
 import { BrowserMultiFormatReader, IScannerControls } from "@zxing/browser";
+import { listSamples } from "@/actions/sample-actions";
+import { phleboComplete, type SampleDef } from "@/lib/samples";
 import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import {
   Barcode,
@@ -50,6 +52,15 @@ export default function PhlebotomyStationPage() {
   const [bloodCollected, setBloodCollected] = useState(false);
   const [urineCollected, setUrineCollected] = useState(false);
   const [specialCollected, setSpecialCollected] = useState(false);
+  // Samples added in Desks & Samples settings (Stool, ...)
+  const [sampleDefs, setSampleDefs] = useState<SampleDef[]>([]);
+  const [extraChecked, setExtraChecked] = useState<Record<string, boolean>>({});
+  const [verifySample, setVerifySample] = useState("urine");
+  useEffect(() => {
+    listSamples().then((r) => setSampleDefs(r.config.samples));
+  }, []);
+  const sampleName = (k: string) => sampleDefs.find((d) => d.key === k)?.name ?? k;
+  const dropSamples = sampleDefs.filter((d) => d.active && d.mode === "DROP_SCAN");
   const [errorBanner, setErrorBanner] = useState("");
   const [successBanner, setSuccessBanner] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -162,6 +173,7 @@ export default function PhlebotomyStationPage() {
     setBloodCollected(emp.bloodCollected || false);
     setUrineCollected(emp.urineCollected || false);
     setSpecialCollected(emp.specialContainerCollected || false);
+    setExtraChecked(Object.fromEntries((emp.neededSamples ?? []).map((k: string) => [k, Boolean(emp.extraSamples?.[k])])));
     setErrorBanner("");
     setSuccessBanner("");
     setTimeout(() => barcodeRef.current?.focus(), 150);
@@ -451,6 +463,7 @@ export default function PhlebotomyStationPage() {
       bloodCollected,
       urineCollected,
       specialContainerCollected: specialCollected,
+      extraSamples: extraChecked,
     });
     setIsSubmitting(false);
 
@@ -485,11 +498,32 @@ export default function PhlebotomyStationPage() {
     setErrorBanner("");
     setSuccessBanner("");
     setQuickScanInput("");
+    const isUrine = verifySample === "urine";
     const res = await lookupAndVerifySampleByBarcode({
       campId: selectedCampId,
       scannedBarcode: clean,
-      markUrineCollected: markUrine,
+      markUrineCollected: isUrine && markUrine,
+      markSample: isUrine ? undefined : verifySample,
     });
+    if (!isUrine) {
+      const nm = sampleName(verifySample);
+      if (res.success && res.employee) {
+        setVerifiedUrineEmp(res.employee);
+        if (res.sampleUpdated) {
+          setSuccessBanner(`✓ ${nm} received for ${res.employee.fullName} (${res.employee.uhid})`);
+          pushScanLog({ code: clean, status: "ok", text: `${res.employee.fullName} · ${nm.toLowerCase()} verified` });
+          loadList();
+          return { status: "ok" };
+        }
+        setSuccessBanner(`${res.employee.fullName} – ${nm} was already received earlier`);
+        pushScanLog({ code: clean, status: "warn", text: `${res.employee.fullName} · already verified` });
+        return { status: "warn" };
+      }
+      const err = res.error || "Barcode not found in this camp.";
+      setErrorBanner(err);
+      pushScanLog({ code: clean, status: "error", text: err });
+      return { status: "error" };
+    }
     if (res.success && res.employee) {
       setVerifiedUrineEmp(res.employee);
       if (res.urineUpdated) {
@@ -631,8 +665,7 @@ export default function PhlebotomyStationPage() {
     }
   };
 
-  const isEmpComplete = (emp: any) =>
-    emp.bloodCollected && emp.urineCollected && (!emp.specialContainerRequired || emp.specialContainerCollected);
+  const isEmpComplete = (emp: any) => phleboComplete(emp);
 
   const pendingList = employees.filter((e) => !isEmpComplete(e));
   const completedList = employees.filter((e) => isEmpComplete(e));
@@ -778,7 +811,7 @@ export default function PhlebotomyStationPage() {
           </button>
           <button onClick={() => { setMode("VERIFY_URINE"); setErrorBanner(""); setSuccessBanner(""); }} className={`px-4 py-1.5 rounded-lg flex items-center space-x-1 ${mode === "VERIFY_URINE" ? "bg-white text-amber-700 shadow-xs" : "text-slate-600"}`}>
             <FlaskConical className="w-3.5 h-3.5" />
-            <span>2. Scan-to-Verify Urine</span>
+            <span>{dropSamples.length ? "2. Scan-to-Verify Samples" : "2. Scan-to-Verify Urine"}</span>
           </button>
           <button onClick={() => { setMode("HANDOVER"); setErrorBanner(""); setSuccessBanner(""); }} className={`px-4 py-1.5 rounded-lg flex items-center space-x-1 ${mode === "HANDOVER" ? "bg-white text-indigo-700 shadow-xs" : "text-slate-600"}`}>
             <Truck className="w-3.5 h-3.5" />
@@ -924,6 +957,21 @@ export default function PhlebotomyStationPage() {
                         <div className="text-[10px] text-slate-500">Leave unchecked if pending</div>
                       </div>
                     </label>
+                    {(selectedEmp.neededSamples ?? []).map((k: string) => (
+                      <label
+                        key={k}
+                        onClick={() => setExtraChecked((x) => ({ ...x, [k]: !x[k] }))}
+                        className={`cursor-pointer border-2 rounded-xl p-4 flex items-center space-x-3 ${extraChecked[k] ? "border-teal-600 bg-teal-50/70" : "border-slate-200"}`}
+                      >
+                        <input type="checkbox" checked={Boolean(extraChecked[k])} onChange={() => {}} className="w-5 h-5" />
+                        <div>
+                          <div className="font-black text-sm">{sampleName(k)} Sample Collected</div>
+                          <div className="text-[10px] text-slate-500">
+                            {sampleDefs.find((d) => d.key === k)?.mode === "DROP_SCAN" ? "Leave unchecked if it will be dropped later" : "Needed for this package"}
+                          </div>
+                        </div>
+                      </label>
+                    ))}
                     {selectedEmp.specialContainerRequired && (
                       <label onClick={() => setSpecialCollected(!specialCollected)} className={`sm:col-span-2 cursor-pointer border-2 rounded-xl p-4 flex items-center space-x-3 ${specialCollected ? "border-purple-600 bg-purple-50/70" : "border-slate-200"}`}>
                         <input type="checkbox" checked={specialCollected} onChange={() => {}} className="w-5 h-5" />
@@ -952,7 +1000,27 @@ export default function PhlebotomyStationPage() {
         {/* MODE 2: SCAN-TO-VERIFY URINE */}
         {mode === "VERIFY_URINE" && (
           <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs space-y-4 max-w-2xl">
-            <h2 className="text-base sm:text-lg font-black text-[#002642]">Scan-to-Verify Dropped Urine (Selected Camp Only)</h2>
+            <h2 className="text-base sm:text-lg font-black text-[#002642]">
+              Scan-to-Verify Dropped {verifySample === "urine" ? "Urine" : sampleName(verifySample)} (Selected Camp Only)
+            </h2>
+            {dropSamples.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {[{ key: "urine", name: "Urine" }, ...dropSamples].map((d) => (
+                  <button
+                    key={d.key}
+                    type="button"
+                    onClick={() => {
+                      setVerifySample(d.key);
+                      setScanLog([]);
+                      setVerifiedUrineEmp(null);
+                    }}
+                    className={`px-4 py-2.5 sm:py-1.5 rounded-xl border text-sm sm:text-xs font-bold ${verifySample === d.key ? "bg-amber-600 text-white border-amber-600" : "bg-white text-slate-700 border-slate-300"}`}
+                  >
+                    {d.name}
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="text-xs text-slate-500">
               Open the camera once and scan container after container, or use a handheld scanner – the box below stays ready.
             </p>
@@ -980,13 +1048,16 @@ export default function PhlebotomyStationPage() {
                 className="flex-1 min-w-[200px] px-3 py-2.5 border-2 border-amber-500 rounded-xl text-sm font-mono font-bold uppercase"
               />
               <button type="button" onClick={() => handleManualScan(quickScanInput)} className="px-4 py-2.5 bg-amber-600 text-white rounded-xl text-xs font-bold">
-                Verify & Mark Urine
+                Verify & Mark {verifySample === "urine" ? "Urine" : sampleName(verifySample)}
               </button>
             </div>
             {verifiedUrineEmp && (
               <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs">
                 <div className="font-black text-sm">{verifiedUrineEmp.fullName} ({verifiedUrineEmp.uhid})</div>
-                <div>Agency: {verifiedUrineEmp.agencyName} • Blood: {verifiedUrineEmp.bloodCollected ? "DONE" : "PENDING"} • Urine: {verifiedUrineEmp.urineCollected ? "DONE" : "PENDING"}</div>
+                <div>
+                  Agency: {verifiedUrineEmp.agencyName} • Blood: {verifiedUrineEmp.bloodCollected ? "DONE" : "PENDING"} • Urine: {verifiedUrineEmp.urineCollected ? "DONE" : "PENDING"}
+                  {(verifiedUrineEmp.neededSamples ?? []).map((k: string) => ` • ${sampleName(k)}: ${verifiedUrineEmp.extraSamples?.[k] ? "DONE" : "PENDING"}`).join("")}
+                </div>
               </div>
             )}
             {scanLog.length > 0 && (
@@ -1094,6 +1165,11 @@ export default function PhlebotomyStationPage() {
                     <span className={`px-2 py-0.5 rounded ${emp.urineCollected ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
                       Urine: {emp.urineCollected ? "OK" : "MISSING"}
                     </span>
+                    {(emp.neededSamples ?? []).map((k: string) => (
+                      <span key={k} className={`px-2 py-0.5 rounded ${emp.extraSamples?.[k] ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                        {sampleName(k)}: {emp.extraSamples?.[k] ? "OK" : "MISSING"}
+                      </span>
+                    ))}
                     {emp.specialContainerRequired && (
                       <span className={`px-2 py-0.5 rounded ${emp.specialContainerCollected ? "bg-purple-100 text-purple-800" : "bg-rose-100 text-rose-700"}`}>
                         {emp.specialContainerName || "Special"}: {emp.specialContainerCollected ? "OK" : "MISSING"}

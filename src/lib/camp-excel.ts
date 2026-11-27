@@ -185,6 +185,10 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
       ["Doctor Examination", done("FIELD_DOCTOR_EXAM"), arrived("FIELD_DOCTOR_EXAM"), true],
       ["Blood Sample Collection", data.filter((d) => d.xl.bloodCollected).length, 0, pkgStations.has("PATHOLOGY_LAB") || pkgStations.has("PHLEBOTOMY")],
       ["Urine Sample Collection", data.filter((d) => d.xl.urineCollected).length, 0, hasUrine],
+      // Samples added in settings (Stool, ...): collected / still to come
+      ...Array.from(new Set(data.flatMap((d) => Object.keys(d.xl.extraSamples)))).map(
+        (name) => [`${name} Sample Collection`, data.filter((d) => d.xl.extraSamples[name] === true).length, data.filter((d) => d.xl.extraSamples[name] === false).length, true] as [string, number, number, boolean]
+      ),
       ["Lab Reports Entered", done("PATHOLOGY_LAB"), arrived("PATHOLOGY_LAB"), pkgStations.has("PATHOLOGY_LAB")],
       ...diagStations.map((x) => [x.label === "X-Ray" ? "Chest X-Ray" : x.label === "PFT" ? "PFT (Spirometry)" : x.label, done(x.st), arrived(x.st), true] as [string, number, number, boolean]),
       ["Final Fitness Sign-Off", data.filter((d) => d.signed).length, 0, true],

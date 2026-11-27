@@ -281,6 +281,8 @@ export const employees = pgTable(
     barcodeLocked: boolean("barcode_locked").default(false).notNull(),
     bloodCollected: boolean("blood_collected").default(false).notNull(),
     urineCollected: boolean("urine_collected").default(false).notNull(),
+    // 0018: samples added in settings (Stool, Sputum, …): { key: ISO time collected }.
+    extraSamples: jsonb("extra_samples").$type<Record<string, string>>().default({}).notNull(),
     specialContainerRequired: boolean("special_container_required").default(false).notNull(),
     specialContainerName: text("special_container_name"),
     specialContainerCollected: boolean("special_container_collected").default(false).notNull(),

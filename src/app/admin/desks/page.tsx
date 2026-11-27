@@ -4,6 +4,7 @@
 
 import React, { useEffect, useState } from "react";
 import { listDesks, saveDesk, setDeskActive } from "@/actions/desk-actions";
+import { SamplesPanel } from "@/components/admin/SamplesPanel";
 import {
   DESK_FIELD_TYPES,
   DESK_FIELD_TYPE_LABELS,
@@ -258,6 +259,7 @@ export default function DesksSettingsPage() {
               </div>
             ))}
           </div>
+          <SamplesPanel />
         </>
       )}
 

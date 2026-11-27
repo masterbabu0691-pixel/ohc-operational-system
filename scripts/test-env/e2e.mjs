@@ -23,7 +23,17 @@ if (hostOf(testEnv.DATABASE_URL) === hostOf(liveEnv.DIRECT_URL || liveEnv.DATABA
   process.exit(2);
 }
 const testSql = neon(testEnv.DATABASE_URL);
-const dbq = (text, params = []) => testSql.query(text, params);
+// Retries a brief internet drop (DNS / connection reset) instead of crashing the whole run.
+const dbq = async (text, params = []) => {
+  for (let i = 0; ; i++) {
+    try {
+      return await testSql.query(text, params);
+    } catch (err) {
+      if (i >= 8 || !/fetch failed|ENOTFOUND|ECONNRESET/.test(String(err?.message ?? err) + String(err?.sourceError ?? ""))) throw err;
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+};
 
 const actions = {};
 for (const [id, v] of Object.entries(manifest.node)) {
@@ -1063,16 +1073,52 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   // Specialist settings now list desks that take reports
   const spec = await call("specialist-actions.getSpecialistConfig", [], { cookie: S.superadmin, path: "/admin/settings" });
   check("Specialist settings list the new desks that take reports", (spec.value?.stations ?? []).some((s) => s.station === D && s.label === "Dental Check-up"));
-  const cfg = spec.value?.config;
+  const cfg = spec.value?.config ?? { specialties: ["-"], rules: [] };
   const saveSpec = await call("specialist-actions.saveSpecialistConfig", [{ ...cfg, rules: [...cfg.rules, { station: D, specialty: cfg.specialties[0], position: "bottom-right" }] }], { cookie: S.superadmin, path: "/admin/settings" });
   const spec2 = await call("specialist-actions.getSpecialistConfig", [], { cookie: S.superadmin, path: "/admin/settings" });
   check("A specialist rule can be set for a new desk", saveSpec.value?.success === true && spec2.value?.config?.rules?.some((r) => r.station === D), saveSpec.value?.error);
   // tidy: remove the rule again so later checks are unaffected
-  await call("specialist-actions.saveSpecialistConfig", [{ ...spec2.value.config, rules: spec2.value.config.rules.filter((r) => r.station !== D) }], { cookie: S.superadmin, path: "/admin/settings" });
+  if (spec2.value?.config) await call("specialist-actions.saveSpecialistConfig", [{ ...spec2.value.config, rules: spec2.value.config.rules.filter((r) => r.station !== D) }], { cookie: S.superadmin, path: "/admin/settings" });
 
   // Desk-staff login shows its own role name
   const me = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.tmt, path: "/desk" });
   check("Desk-staff login shows its role name (TMT Technician)", me.value?.roleLabel === "TMT Technician", JSON.stringify(me.value));
+}
+
+// ---------------------------------------------------------------- SAMPLES ADDED IN SETTINGS (0018)
+{
+  const lab = (await dbq("select id, code from services where station='PATHOLOGY_LAB' and is_active order by code limit 1"))[0];
+  const byNurse = await call("sample-actions.saveSamples", [{ samples: [{ name: "Stool", mode: "DROP_SCAN", serviceCodes: [lab.code] }] }], { cookie: S.nurse, path: "/admin/desks" });
+  check("Only Super Admin can change the samples list", refused(byNurse) || !byNurse.executed, byNurse.value?.error);
+  const dupBlood = await call("sample-actions.saveSamples", [{ samples: [{ name: "Blood", mode: "AT_DESK", serviceCodes: [] }] }], { cookie: S.superadmin, path: "/admin/desks" });
+  check("Blood / Urine cannot be added again (built in)", refused(dupBlood), dupBlood.value?.error);
+  const saved = await call("sample-actions.saveSamples", [{ samples: [{ name: "Stool", mode: "DROP_SCAN", serviceCodes: [lab.code] }] }], { cookie: S.superadmin, path: "/admin/desks" });
+  check("Super Admin adds a Stool sample for a lab test", saved.value?.success === true && saved.value.config.samples[0]?.key === "stool", saved.value?.error);
+
+  const w = await call("reception-actions.registerWalkInEmployeeAndCheckIn", [{ campId: "cmp_testA", fullName: "Stool Flow Person", age: 35, gender: "FEMALE", heightCm: "160", weightKg: "60", assignedServiceIds: [lab.id] }], { cookie: S.reception, path: "/reception" });
+  const E = w.value?.employeeId;
+  const list = await call("clinical-actions.getStationEmployeesWithStatus", ["cmp_testA", "PHLEBOTOMY"], { cookie: S.phlebo, path: "/phlebotomy" });
+  const row = (list.value ?? []).find((x) => x.id === E);
+  check("Phlebotomy asks for Stool only for patients whose package needs it", JSON.stringify(row?.neededSamples) === JSON.stringify(["stool"]) && JSON.stringify((list.value ?? []).find((x) => x.id === "emp_testA2")?.neededSamples ?? []) === "[]", JSON.stringify(row?.neededSamples));
+
+  await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: E, campId: "cmp_testA", station: "PHLEBOTOMY" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  const col = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: E, campId: "cmp_testA", scannedBarcode: "TESTKIT-STOOL1", bloodCollected: true, urineCollected: true, extraSamples: { stool: false, unknownSample: true } }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Blood + urine without the needed Stool is not complete yet", col.value?.success === true && col.value?.fullySecured === false, JSON.stringify(col.value));
+  const notNeeded = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "TESTKIT-0001", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Scanning Stool for someone who does not need it is refused", refused(notNeeded) && /does not need/.test(notNeeded.value.error), notNeeded.value?.error);
+  const drop = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "TESTKIT-STOOL1", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  const chk = (await dbq("select arrival_status s from station_checklist where employee_id=$1 and station='PHLEBOTOMY'", [E]))[0]?.s;
+  check("Scan-to-verify the dropped Stool completes Phlebotomy", drop.value?.sampleUpdated === true && chk === "COMPLETED", `${JSON.stringify(drop.value?.error ?? drop.value?.sampleUpdated)} ${chk}`);
+  const again = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "TESTKIT-STOOL1", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Scanning the same Stool again is reported, not counted twice", again.value?.success === true && again.value?.sampleUpdated === false);
+  const stored = (await dbq("select extra_samples x from employees where id=$1", [E]))[0]?.x ?? {};
+  check("Only known samples are stored (unknown keys dropped)", Boolean(stored.stool) && !("unknownSample" in stored), JSON.stringify(stored));
+
+  const ExcelJS = require("exceljs");
+  const xr = await fetch(baseUrl + "/api/reports/camp-excel?camp=cmp_testA", { headers: { Cookie: S.coordinator } });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await xr.arrayBuffer()));
+  check("Client Excel headcount counts the Stool samples", JSON.stringify(wb.getWorksheet("Summary").getSheetValues()).includes("Stool Sample Collection"));
 }
 
 // ---------------------------------------------------------------- AUDIT TRAIL
