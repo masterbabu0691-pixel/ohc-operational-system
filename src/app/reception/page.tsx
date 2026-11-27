@@ -1,6 +1,7 @@
 // src/app/reception/page.tsx
 "use client";
 
+import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
@@ -305,6 +306,7 @@ export default function ReceptionPage() {
           </div>
         </div>
 
+<AddedDeskTabs parent="VITALS_ANTHROPOMETRY" campId={selectedCampId} mainLabel="Check-in">
         {/* Search & Tabs */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="relative w-full sm:w-80">
@@ -422,6 +424,7 @@ export default function ReceptionPage() {
             );
           })}
         </div>
+</AddedDeskTabs>
 
         {filteredEmployees.length === 0 && (
           <div className="text-center py-12 bg-white rounded-2xl border border-slate-200 text-slate-400 text-xs">

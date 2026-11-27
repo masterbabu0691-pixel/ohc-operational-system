@@ -39,7 +39,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }, [pathname]);
 
   // Desks added in Desks & Samples settings that this user works at.
-  const [desks, setDesks] = useState<{ code: string; name: string }[]>([]);
+  const [desks, setDesks] = useState<{ code: string; name: string; parent: string | null }[]>([]);
   useEffect(() => {
     getCurrentUserSummary().then(setMe);
     myDesks().then(setDesks);
@@ -73,7 +73,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         ...routineItems.filter(
           (item) => canAccessPath(me.role, item.href.split("?")[0]) && (!("superAdminOnly" in item) || me.role === "SUPER_ADMIN")
         ),
-        ...desks.map((d) => ({ title: d.name, href: `/desk?code=${d.code}`, icon: ClipboardList, color: "text-lime-300" })),
+        // Own desks only; a "tab inside" desk opens from its parent desk.
+        ...desks.filter((d) => !d.parent).map((d) => ({ title: d.name, href: `/desk?code=${d.code}`, icon: ClipboardList, color: "text-lime-300" })),
       ]
     : [];
 

@@ -269,3 +269,36 @@ export function deskFieldRange(f: DeskField): string {
   if (f.normalMin != null && f.normalMax != null) return `${f.normalMin} – ${f.normalMax}${unit}`;
   return f.normalMin != null ? `≥ ${f.normalMin}${unit}` : `≤ ${f.normalMax}${unit}`;
 }
+
+type DeskRecordLike = {
+  structuredData?: unknown;
+  abnormalKeys?: string[] | null;
+  findingsSummary?: string | null;
+  isAbnormal?: boolean | null;
+  reportStatus?: string | null;
+};
+
+/** Full result text for reports: "Caries present: No · Missing teeth: 4 teeth (abnormal) — findings". */
+export function deskResultText(desk: CustomDesk, r: DeskRecordLike | undefined | null): string {
+  if (!r) return "Not done";
+  const values = (r.structuredData ?? {}) as Record<string, string>;
+  const abn = new Set(r.abnormalKeys ?? []);
+  const parts = desk.fields
+    .filter((f) => String(values[f.key] ?? "").trim())
+    .map((f) => `${f.label}: ${values[f.key]}${f.type === "number" && f.unit ? ` ${f.unit}` : ""}${abn.has(f.key) ? " (abnormal)" : ""}`);
+  const findings = String(r.findingsSummary ?? "").trim();
+  const text = [parts.join(" · "), findings].filter(Boolean).join(" — ");
+  if (r.reportStatus === "REPORT_PENDING") return text ? `${text} (report pending)` : "Report pending";
+  return text || (r.isAbnormal ? "Abnormal" : "Done");
+}
+
+/** Short text for the health card: "Normal", or the abnormal answers ("Missing teeth 4*"). */
+export function deskCardText(desk: CustomDesk, r: DeskRecordLike | undefined | null): string {
+  if (!r) return "Not done";
+  if (r.reportStatus === "REPORT_PENDING") return "Pending";
+  if (!r.isAbnormal) return "Normal";
+  const values = (r.structuredData ?? {}) as Record<string, string>;
+  const abn = desk.fields.filter((f) => (r.abnormalKeys ?? []).includes(f.key) && values[f.key]);
+  const t = abn.length ? abn.map((f) => `${f.label} ${values[f.key]}`).join(", ") : String(r.findingsSummary || "Abnormal").trim();
+  return t.length > 22 ? t.slice(0, 21) + "…" : t;
+}

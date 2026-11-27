@@ -3,6 +3,8 @@
 // stored data only. The CLIENT's settings always apply, because the printout is the client's copy:
 //   hide client name / hide agency name / hide fitness judgement & remarks.
 // Only the patient's package tests are printed (tests done anyway are included and marked).
+import { loadDesksConfig } from "@/lib/desk-store";
+import { deskCardText, deskResultText } from "@/lib/desks";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { agencies, camps, clients, diagnosticRecords, doctorReviews, employees, fieldDoctorExams, services, stationChecklist, users } from "@/db/schema";
@@ -38,6 +40,8 @@ export interface SummaryData {
   lab: SummaryRow[] | null;
   urine: string | null;
   diagnostics: SummaryRow[];
+  /** Desks added in settings (in the package or done): name, full result, abnormal. */
+  desks: { code: string; label: string; value: string; abnormal: boolean }[];
   conclusion: { fitness: string; advice: string } | null; // null = hidden by client setting / not signed
   doctor: { name: string; qualification: string; regNo: string; signatureDataUrl: string | null } | null;
   /** Fitness word for the round stamp — only for clients who want it (and not hiding judgement). */
@@ -147,7 +151,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
   if (emps.length === 0) return [];
   const ids = emps.map((x) => x.e.id);
 
-  const [exams, reviews, diags, campConfig, live, library, checklist] = await Promise.all([
+  const [exams, reviews, diags, campConfig, live, library, checklist, desksConfig] = await Promise.all([
     db.select().from(fieldDoctorExams).where(inArray(fieldDoctorExams.employeeId, ids)),
     db.select().from(doctorReviews).where(inArray(doctorReviews.employeeId, ids)),
     db
@@ -171,6 +175,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       .select({ employeeId: stationChecklist.employeeId, station: stationChecklist.station, status: stationChecklist.status, arrival: stationChecklist.arrivalStatus })
       .from(stationChecklist)
       .where(and(eq(stationChecklist.campId, campId), inArray(stationChecklist.employeeId, ids))),
+    loadDesksConfig(),
   ]);
   const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
   const doctors = doctorIds.length
@@ -251,6 +256,15 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       diagCells.push({ label: "PFR", value: pfrVal ? `${pfrVal} L/min` : "Not done" });
     }
     add("AUDIOMETRY", "Audio");
+    // Desks added in settings: in the package, or done anyway.
+    const deskRows = desksConfig.desks
+      .filter((d) => pkgStations.has(d.code) || latest.has(d.code))
+      .map((d) => {
+        const r = latest.get(d.code);
+        return { desk: d, r, value: deskResultText(d, r), abnormal: Boolean(r?.isAbnormal) };
+      });
+    for (const x of deskRows) diagCells.push({ label: x.desk.name, value: deskCardText(x.desk, x.r), abnormal: x.abnormal });
+    const deskName = new Map(desksConfig.desks.map((d) => [d.code as string, d.name]));
     const allCells = [
       ...labCells,
       ...(urineText ? [{ label: "Urine", value: urineText === "Normal" ? "Normal" : urineText, abnormal: urineText !== "Normal" }] : []),
@@ -323,7 +337,8 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
           value: !r ? "Not done" : r.reportStatus === "REPORT_PENDING" ? "Report pending" : r.findingsSummary || "–",
           abnormal: Boolean(r?.isAbnormal),
         };
-      }),
+      }).concat(deskRows.map((x) => ({ label: x.desk.name, value: x.value, abnormal: x.abnormal }))),
+      desks: deskRows.map((x) => ({ code: x.desk.code, label: x.desk.name, value: x.value, abnormal: x.abnormal })),
       xl: {
         age: e.age ? String(e.age) : "",
         sex: e.gender ? e.gender[0] + e.gender.slice(1).toLowerCase() : "",
@@ -340,12 +355,15 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         bloodCollected: Boolean(e.bloodCollected),
         urineCollected: Boolean(e.urineCollected),
         diagnosticRemarks: Array.from(latest.values())
-          .filter((d) => d.station !== "PATHOLOGY_LAB" && d.isAbnormal && d.findingsSummary)
-          .map((d) => `${d.station.replace(/_/g, " ")}: ${d.findingsSummary}`)
+          .filter((d) => d.station !== "PATHOLOGY_LAB" && d.isAbnormal && (d.findingsSummary || deskName.has(d.station)))
+          .map((d) => {
+            const desk = desksConfig.desks.find((x) => x.code === d.station);
+            return desk ? `${desk.name}: ${deskResultText(desk, d)}` : `${d.station.replace(/_/g, " ")}: ${d.findingsSummary}`;
+          })
           .join("; "),
         testsDone: Array.from(latest.values())
           .filter((d) => d.reportStatus !== "REPORT_PENDING")
-          .map((d) => ({ CHEST_XRAY: "X-Ray", SPIROMETRY_PFT: "PFT", AUDIOMETRY: "Audio", ECG: "ECG", PATHOLOGY_LAB: "Lab" } as Record<string, string>)[d.station] || "")
+          .map((d) => ({ CHEST_XRAY: "X-Ray", SPIROMETRY_PFT: "PFT", AUDIOMETRY: "Audio", ECG: "ECG", PATHOLOGY_LAB: "Lab" } as Record<string, string>)[d.station] || deskName.get(d.station) || "")
           .filter(Boolean)
           .join(" / "),
       },

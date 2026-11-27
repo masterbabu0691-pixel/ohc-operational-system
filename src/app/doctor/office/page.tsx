@@ -19,6 +19,8 @@ import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { fileUrl } from "@/lib/upload-client";
 import { LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
 import { printDate } from "@/lib/validity";
+import { listDesks } from "@/actions/desk-actions";
+import { deskResultText, type CustomDesk } from "@/lib/desks";
 import {
   TemplateBanner,
   TemplateNote,
@@ -117,6 +119,10 @@ export default function OfficeDoctorPortal() {
   const [employees, setEmployees] = useState<ListEmployee[]>([]);
   const [selectedEmp, setSelectedEmp] = useState<ListEmployee | null>(null);
   const [dossier, setDossier] = useState<Dossier | null>(null);
+  const [addedDesks, setAddedDesks] = useState<CustomDesk[]>([]);
+  useEffect(() => {
+    listDesks().then((r) => setAddedDesks(r.desks));
+  }, []);
   const [searchQuery, setSearchQuery] = useState("");
 
   // Editable Clinical Fields (Office Doctor Override)
@@ -426,11 +432,13 @@ export default function OfficeDoctorPortal() {
     .forEach((d) => {
       if (!latestByStation.has(d.station)) latestByStation.set(d.station, d);
     });
-  const DIAG_STATIONS: { station: string; label: string }[] = [
+  const DIAG_STATIONS: { station: string; label: string; desk?: CustomDesk }[] = [
     { station: "CHEST_XRAY", label: "X-Ray" },
     { station: "ECG", label: "ECG" },
     { station: "SPIROMETRY_PFT", label: "PFT" },
     { station: "AUDIOMETRY", label: "Audiometry" },
+    // Desks added in Desks & Samples settings.
+    ...addedDesks.map((d) => ({ station: d.code as string, label: d.name, desk: d })),
   ];
   // Only tests in this patient's package; a test done anyway is shown marked "not in package".
   const shownDiag = DIAG_STATIONS.filter((d) => contractedStations.has(d.station) || latestByStation.has(d.station));
@@ -567,17 +575,18 @@ export default function OfficeDoctorPortal() {
           )}
         </Block>
       )}
-      {shownDiag.map(({ station, label }) => {
+      {shownDiag.map(({ station, label, desk }) => {
         const d = latestByStation.get(station);
+        const text = d && desk ? deskResultText(desk, d) : d?.findingsSummary;
         return (
-          <Block desk={isDesktop} key={station} title={label} alert={Boolean(d?.isAbnormal)} summary={!d ? "Not done" : d.reportStatus === "REPORT_PENDING" ? "Report pending" : d.isAbnormal ? "Abnormal ⚠" : d.findingsSummary}>
+          <Block desk={isDesktop} key={station} title={label} alert={Boolean(d?.isAbnormal)} summary={!d ? "Not done" : d.reportStatus === "REPORT_PENDING" ? "Report pending" : d.isAbnormal ? "Abnormal ⚠" : text}>
             {!d ? (
               <span className="text-slate-500">Not done</span>
             ) : d.reportStatus === "REPORT_PENDING" ? (
               <span className="font-bold text-amber-700">Test done – report not attached yet</span>
             ) : (
               <span>
-                <span className={d.isAbnormal ? "font-bold text-rose-700" : ""}>{d.findingsSummary}</span>{" "}
+                <span className={d.isAbnormal ? "font-bold text-rose-700" : ""}>{text}</span>{" "}
                 {((d.templateFields as string[] | undefined) || []).length > 0 && <span className="text-[10px] text-amber-700">(template text)</span>}{" "}
                 <FileLinks d={d} />
               </span>

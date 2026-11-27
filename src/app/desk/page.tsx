@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ClipboardList } from "lucide-react";
 import { getCampsList } from "@/actions/camp-actions";
 import { listDesks, myDesks } from "@/actions/desk-actions";
+import { getCurrentUserSummary } from "@/actions/auth-actions";
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 import { CustomDeskWorkspace } from "@/components/desk/CustomDeskWorkspace";
@@ -21,10 +22,13 @@ function DeskPageInner() {
   const [desk, setDesk] = useState<CustomDesk | null>(null);
   const [mine, setMine] = useState<{ code: string; name: string }[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // Desk-staff logins work only at their desk: no "Back to Dashboard".
+  const [deskStaff, setDeskStaff] = useState(false);
 
   useEffect(() => {
     (async () => {
-      const [c, all, my] = await Promise.all([getCampsList(), listDesks(), myDesks()]);
+      const [c, all, my, me] = await Promise.all([getCampsList(), listDesks(), myDesks(), getCurrentUserSummary()]);
+      setDeskStaff(me?.role === "DESK_STAFF");
       setCamps(c as { id: string; name: string; clientName: string }[]);
       if (c.length) setCampId((c[0] as { id: string }).id);
       setMine(my);
@@ -40,7 +44,7 @@ function DeskPageInner() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 space-y-5">
       <div className="max-w-7xl mx-auto space-y-5">
-        <BackButton fallbackHref="/admin" label="Back to Dashboard" />
+        {!deskStaff && <BackButton fallbackHref="/admin" label="Back to Dashboard" />}
 
         {loaded && (!code || !desk || !allowed) ? (
           <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 max-w-xl">

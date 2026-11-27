@@ -1,6 +1,7 @@
 // src/actions/auth-actions.ts
 "use server";
 
+import { loadDesk } from "@/lib/desk-store";
 import { db } from "@/db";
 import { users, loginAttempts } from "@/db/schema";
 import { and, eq, gte, sql } from "drizzle-orm";
@@ -162,7 +163,9 @@ export async function getCurrentUserSummary() {
   try {
     const user = await getCurrentUser();
     if (!user) return null;
-    return { name: user.name, email: user.email, role: user.role };
+    // Desk staff of a desk added in settings: show that desk's role name (e.g. "TMT Technician").
+    const roleLabel = user.role === "DESK_STAFF" ? (await loadDesk(user.assignedStation ?? ""))?.roleLabel || "Desk staff" : null;
+    return { name: user.name, email: user.email, role: user.role, roleLabel };
   } catch {
     return null;
   }

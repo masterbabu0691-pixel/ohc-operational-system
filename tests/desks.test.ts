@@ -94,3 +94,15 @@ describe("who may work at a desk added in settings", () => {
     expect(stationReadRoles(off.code, off)).not.toContain("DESK_STAFF");
   });
 });
+
+describe("desk results on reports", () => {
+  it("writes the full result and the short card text", async () => {
+    const { deskResultText, deskCardText } = await import("@/lib/desks");
+    const rec = { structuredData: { cariesPresent: "No", missingTeeth: "4", gumCondition: "Good" }, abnormalKeys: ["missingTeeth"], findingsSummary: "Advised dentist", isAbnormal: true, reportStatus: "COMPLETE" };
+    expect(deskResultText(dental, rec)).toBe("Caries present: No · Missing teeth: 4 teeth (abnormal) · Gum condition: Good — Advised dentist");
+    expect(deskCardText(dental, rec)).toBe("Missing teeth 4");
+    expect(deskCardText(dental, { ...rec, isAbnormal: false, abnormalKeys: [] })).toBe("Normal");
+    expect(deskResultText(dental, null)).toBe("Not done");
+    expect(deskResultText(dental, { reportStatus: "REPORT_PENDING" })).toBe("Report pending");
+  });
+});

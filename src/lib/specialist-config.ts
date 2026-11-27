@@ -8,6 +8,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { systemSettings } from "@/db/schema";
+import { loadDesksConfig } from "@/lib/desk-store";
 
 export const SPECIALIST_CONFIG_KEY = "specialist.config.v1";
 
@@ -43,7 +44,8 @@ export const DEFAULT_SPECIALIST_CONFIG: SpecialistConfig = {
   ],
 };
 
-export function mergeSpecialistConfig(stored: unknown): SpecialistConfig {
+/** `extraStations`: desks added in settings that take reports (they can need a specialist too). */
+export function mergeSpecialistConfig(stored: unknown, extraStations: readonly { station: string }[] = []): SpecialistConfig {
   const out: SpecialistConfig = { specialties: [...DEFAULT_SPECIALIST_CONFIG.specialties], rules: DEFAULT_SPECIALIST_CONFIG.rules.map((r) => ({ ...r })) };
   if (!stored || typeof stored !== "object") return out;
   const s = stored as Partial<SpecialistConfig>;
@@ -52,7 +54,7 @@ export function mergeSpecialistConfig(stored: unknown): SpecialistConfig {
     if (list.length) out.specialties = Array.from(new Set(list));
   }
   if (Array.isArray(s.rules)) {
-    const stations = new Set(SIGNABLE_STATIONS.map((x) => x.station));
+    const stations = new Set([...SIGNABLE_STATIONS, ...extraStations].map((x) => x.station));
     const rules = s.rules
       .filter((r): r is SpecialistRule => Boolean(r && typeof r.station === "string" && stations.has(r.station) && typeof r.specialty === "string"))
       .map((r) => ({ station: r.station, specialty: r.specialty.trim(), position: (SIGN_POSITIONS as readonly string[]).includes(r.position) ? r.position : "bottom-right" }));
@@ -63,9 +65,25 @@ export function mergeSpecialistConfig(stored: unknown): SpecialistConfig {
   return out;
 }
 
+/** Built-in signable desks + desks added in settings that take a report (active). */
+export async function signableStations(): Promise<{ station: string; label: string }[]> {
+  const { desks } = await loadDesksConfig();
+  return [...SIGNABLE_STATIONS, ...desks.filter((d) => d.active && d.allowReport).map((d) => ({ station: d.code as string, label: d.name }))];
+}
+
 export async function loadSpecialistConfig(): Promise<SpecialistConfig> {
-  const row = (await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SPECIALIST_CONFIG_KEY)).limit(1))[0];
-  return mergeSpecialistConfig(row?.value);
+  const [row, extra] = await Promise.all([
+    db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SPECIALIST_CONFIG_KEY)).limit(1),
+    signableStations(),
+  ]);
+  return mergeSpecialistConfig(row[0]?.value, extra);
 }
 
 export const stationLabel = (station: string) => SIGNABLE_STATIONS.find((s) => s.station === station)?.label ?? station.replace(/_/g, " ");
+
+/** Labels including desks added in settings (for messages). */
+export async function stationLabeller(): Promise<(station: string) => string> {
+  const all = await signableStations();
+  const { desks } = await loadDesksConfig();
+  return (station) => all.find((s) => s.station === station)?.label ?? desks.find((d) => d.code === station)?.name ?? station.replace(/_/g, " ");
+}

@@ -1,6 +1,7 @@
 // src/app/diagnostics/page.tsx
 "use client";
 
+import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { getCampsList } from "@/actions/camp-actions";
@@ -473,6 +474,7 @@ function DiagnosticsContent() {
           </div>
         )}
 
+<AddedDeskTabs parent={activeStation} campId={selectedCampId} mainLabel={allStations.find((s) => s.key === activeStation)?.name ?? "Desk"}>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Queue (phone: shown until a patient is opened) */}
           <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
@@ -885,6 +887,7 @@ function DiagnosticsContent() {
             </div>
           </div>
         </div>
+</AddedDeskTabs>
       </div>
     </div>
   );

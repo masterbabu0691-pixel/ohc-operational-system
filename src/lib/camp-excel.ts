@@ -123,6 +123,13 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
     { st: "AUDIOMETRY", label: "Audiometry" },
     { st: "ECG", label: "ECG" },
   ].filter((x) => pkgStations.has(x.st) || data.some((d) => d.xl.stations[x.st]));
+  // Desks added in settings (in the package or done by anyone in this camp).
+  const deskCols = Array.from(new Map(data.flatMap((d) => d.desks.map((x) => [x.code, x.label] as [string, string]))).entries()).map(([st, label]) => ({ st, label }));
+  diagStations.push(...deskCols);
+  const deskCell = (d: SummaryData, code: string): Cell => {
+    const x = d.desks.find((y) => y.code === code);
+    return c(x?.value ?? "—", Boolean(x?.abnormal));
+  };
   const st = (d: SummaryData, station: string) => d.xl.stations[station] ?? (pkgStations.has(station) ? "Pending" : "—");
   const fitText = (d: SummaryData) => (d.signed && d.xl.fitness ? fitnessLabel(d.xl.fitness) : "Pending");
   const vit = (d: SummaryData) => d.card.vitals;
@@ -228,7 +235,7 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
     const vitals = ["Height (cm)", "Weight (kg)", "BMI", "Heart Rate", "BP", "SpO2 (%)"];
     const doctor = ["Past History", "Comorbidities", "Eye (R)", "Eye (L)", "Color Blindness", "ENT", "Oral", "Head & Neck", "Lungs / Chest", "Cardiovascular", "Skin / Varicose"];
     const lab = ["Blood Group", ...labHead];
-    const head = [...identity, ...fitness, ...status, ...vitals, ...doctor, ...lab];
+    const head = [...identity, ...fitness, ...status, ...vitals, ...doctor, ...lab, ...deskCols.map((x) => `${x.label} result`)];
     title(ws, `${info.clientName.toUpperCase()} — COMPLETE EMPLOYEE-WISE OCCUPATIONAL HEALTH MASTER DATA (${N} EMPLOYEES)`, head.length);
     bands(ws, [
       { label: "EMPLOYEE IDENTITY", span: identity.length, fill: NAVY },
@@ -237,6 +244,7 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
       { label: "VITALS", span: vitals.length, fill: TEAL },
       { label: "DOCTOR EXAMINATION", span: doctor.length, fill: NAVY },
       { label: "LAB REPORT VALUES", span: lab.length, fill: TEAL },
+      ...(deskCols.length ? [{ label: "OTHER DESKS", span: deskCols.length, fill: NAVY }] : []),
     ]);
     headerRow(ws, 3, head);
     data.forEach((d, i) => {
@@ -253,6 +261,7 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
         c(exam(d, "ENT")), c(exam(d, "Oral")), c(exam(d, "Head & Neck")), c(exam(d, "Lungs & Chest")), c(exam(d, "CardioVascular")), c(exam(d, "Skin & Varicose")),
         c(d.card.bloodGroup === "–" ? "" : d.card.bloodGroup),
         ...labCells(d),
+        ...deskCols.map((x) => deskCell(d, x.st)),
       ]);
     });
     widths(ws, head.map((h) => (["Employee Name", "Doctor Conclusion", "Diagnostic Remarks", "Past History", "Comorbidities"].includes(h) ? 28 : h === "UHID" ? 20 : Math.max(10, Math.min(18, h.length + 3)))));

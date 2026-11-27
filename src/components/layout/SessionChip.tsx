@@ -9,7 +9,7 @@ import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 
 export function SessionChip() {
   const pathname = usePathname();
-  const [me, setMe] = useState<{ name: string; role: string } | null>(null);
+  const [me, setMe] = useState<{ name: string; role: string; roleLabel?: string | null } | null>(null);
   const hidden = pathname === "/login" || pathname.startsWith("/admin");
 
   useEffect(() => {
@@ -29,7 +29,7 @@ export function SessionChip() {
         <span className="font-semibold text-[#002642] max-w-[160px] truncate" title={me.name}>
           {me.name}
         </span>
-        <span className="hidden sm:inline text-slate-400">{me.role.replace(/_/g, " ")}</span>
+        <span className="hidden sm:inline text-slate-400">{me.roleLabel || me.role.replace(/_/g, " ")}</span>
         <button
           type="submit"
           className="inline-flex items-center gap-1 rounded-full bg-[#002642] px-3 py-1.5 font-bold text-white hover:bg-[#003a63]"

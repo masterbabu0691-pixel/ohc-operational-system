@@ -69,7 +69,9 @@ export async function reportFilesInOrder(employeeId: string, campId: string) {
   const latest = new Map<string, string>();
   for (const r of recs) if (!latest.has(r.station)) latest.set(r.station, r.id);
   const out: { station: string; fileId: string }[] = [];
-  for (const station of ORDER) {
+  // Built-in order first, then desks added in settings (their codes start with DESK_).
+  const stations = [...ORDER, ...Array.from(latest.keys()).filter((st) => st.startsWith("DESK_")).sort()];
+  for (const station of stations) {
     const signed = signoffs.find((s) => s.station === station);
     if (signed?.signedFileId) {
       out.push({ station, fileId: signed.signedFileId });

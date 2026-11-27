@@ -40,7 +40,7 @@ import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { pendingReportStations } from "@/lib/diagnostic-files";
 import { pendingSpecialistStations } from "@/lib/specialist-signoff";
-import { stationLabel } from "@/lib/specialist-config";
+import { stationLabeller } from "@/lib/specialist-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
 import {
   PAST_HISTORY_NONE,
@@ -1267,8 +1267,9 @@ export async function submitOfficeDoctorReview(params: {
     // Specialist sign-off (27-11-2026): required specialists must sign before the final sign-off.
     const pendingSpecialist = await pendingSpecialistStations(params.employeeId, params.campId);
     if (pendingSpecialist.length) {
+      const labelOf = await stationLabeller();
       throw new ValidationError(
-        `Waiting for specialist sign-off: ${pendingSpecialist.map((s) => stationLabel(s)).join(", ")}. You can sign once the specialist has signed.`
+        `Waiting for specialist sign-off: ${pendingSpecialist.map((s) => labelOf(s)).join(", ")}. You can sign once the specialist has signed.`
       );
     }
     const pendingReports = await pendingReportStations(params.employeeId, params.campId);

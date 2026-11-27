@@ -13,7 +13,7 @@ import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES } from "@/lib/policy";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 import { ARCHIVED_CAMP_STATUS } from "@/lib/camp-config";
-import { SIGN_POSITIONS, SIGNABLE_STATIONS, SPECIALIST_CONFIG_KEY, loadSpecialistConfig, mergeSpecialistConfig, type SpecialistConfig } from "@/lib/specialist-config";
+import { SIGN_POSITIONS, SPECIALIST_CONFIG_KEY, loadSpecialistConfig, mergeSpecialistConfig, signableStations, type SpecialistConfig } from "@/lib/specialist-config";
 import {
   cleanAssignments,
   campSpecialistAssignments,
@@ -30,16 +30,16 @@ import { indiaDate, printDate } from "@/lib/validity";
 
 // ---------------------------------------------------------------- configuration (Super Admin)
 
-export async function getSpecialistConfig(): Promise<{ config: SpecialistConfig; canEdit: boolean; stations: typeof SIGNABLE_STATIONS }> {
+export async function getSpecialistConfig(): Promise<{ config: SpecialistConfig; canEdit: boolean; stations: { station: string; label: string }[] }> {
   const user = await requireUser([...COORDINATOR_ROLES]);
-  return { config: await loadSpecialistConfig(), canEdit: user.role === "SUPER_ADMIN", stations: SIGNABLE_STATIONS };
+  return { config: await loadSpecialistConfig(), canEdit: user.role === "SUPER_ADMIN", stations: await signableStations() };
 }
 
 export async function saveSpecialistConfig(input: SpecialistConfig) {
   try {
     const user = await requireUser(["SUPER_ADMIN"]);
     const before = await loadSpecialistConfig();
-    const next = mergeSpecialistConfig(input);
+    const next = mergeSpecialistConfig(input, await signableStations());
     for (const r of next.rules) {
       if (!next.specialties.includes(r.specialty)) throw new ValidationError(`"${r.specialty}" is not in the specialty list.`);
       if (!(SIGN_POSITIONS as readonly string[]).includes(r.position)) throw new ValidationError("Invalid signature position.");

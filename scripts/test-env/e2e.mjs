@@ -1011,6 +1011,70 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   await call("desk-actions.setDeskActive", [{ code: D, active: true }], { cookie: S.superadmin, path: "/admin/desks" });
 }
 
+// ---------------------------------------------------------------- ADDED DESK: FULL CAMP FLOW (checkpoint 2)
+{
+  const plain = (h) => h.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  const D = "DESK_DENTAL_CHECK_UP";
+  const srvId = (await dbq("select id from services where code='SRV_DESK_DENTAL_CHECK_UP'"))[0]?.id;
+  const w = await call("reception-actions.registerWalkInEmployeeAndCheckIn", [{ campId: "cmp_testA", fullName: "Dental Flow Person", age: 40, gender: "MALE", heightCm: "170", weightKg: "70", assignedServiceIds: [srvId] }], { cookie: S.reception, path: "/reception" });
+  const E = w.value?.employeeId;
+  check("Check-in with the desk's test in the package", w.value?.success === true && Boolean(E), w.value?.error);
+  const row = (await dbq("select station, arrival_status from station_checklist where employee_id=$1", [E])).map((r) => r.station);
+  check("Check-in creates the new desk's queue entry", row.includes(D), row.join(","));
+  const q = await call("diagnostic-actions.getStationQueue", ["cmp_testA", D], { cookie: S.nurse, path: "/desk" });
+  check("The person appears in the new desk's list", Array.isArray(q.value) && q.value.some((x) => x.employeeId === E));
+
+  const exitBefore = await call("exit-actions.findVisitsForExit", ["cmp_testA", "Dental Flow"], { cookie: S.reception, path: "/exit" });
+  const v = (exitBefore.value ?? [])[0];
+  const deskSt = v?.stations?.find((s) => s.station === D);
+  check("Exit desk shows the desk by name and as pending (during camp)", deskSt?.name === "Dental Check-up" && v.pending.includes(D), JSON.stringify(deskSt ?? v ?? null).slice(0, 160));
+
+  await call("diagnostic-actions.markDiagnosticArrived", [E, "cmp_testA", D], { cookie: S.nurse, path: "/desk" });
+  const saved = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: E, campId: "cmp_testA", station: D, serviceCode: "SRV_DESK_DENTAL_CHECK_UP", structuredData: { cariesPresent: "Yes", missingTeeth: "1", gumCondition: "Good" }, findingsSummary: "Advised dental visit" }], { cookie: S.nurse, path: "/desk" });
+  check("Desk result saved in the flow", saved.value?.success === true, saved.value?.error);
+  const exitAfter = await call("exit-actions.findVisitsForExit", ["cmp_testA", "Dental Flow"], { cookie: S.reception, path: "/exit" });
+  check("After the desk is done it is no longer pending at exit", !(exitAfter.value?.[0]?.pending ?? [D]).includes(D));
+
+  const sum = plain(await (await fetch(baseUrl + `/print/summary?camp=cmp_testA&ids=${E}&lh=1&signed=0`, { headers: { Cookie: S.officedoctor } })).text());
+  check("A4 summary shows the desk result with abnormal answers marked", sum.includes("Dental Check-up") && sum.includes("Caries present: Yes (abnormal)") && sum.includes("Advised dental visit"), sum.slice(sum.indexOf("Dental") - 40, sum.indexOf("Dental") + 160));
+  const card = plain(await (await fetch(baseUrl + `/print/card?camp=cmp_testA&ids=${E}&layout=a4&signed=0`, { headers: { Cookie: S.officedoctor } })).text());
+  check("Health card shows the desk with its abnormal answer", card.includes("Dental Check-up") && card.includes("Caries present Yes"), card.slice(card.indexOf("Dental") - 20, card.indexOf("Dental") + 80));
+
+  const ExcelJS = require("exceljs");
+  const xr = await fetch(baseUrl + "/api/reports/camp-excel?camp=cmp_testA", { headers: { Cookie: S.coordinator } });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await xr.arrayBuffer()));
+  const master = wb.getWorksheet("Master_All_Data");
+  const heads = master.getRow(3).values.map((x) => String(x ?? ""));
+  const statusCol = heads.indexOf("Dental Check-up");
+  const resultCol = heads.indexOf("Dental Check-up result");
+  let found = null;
+  master.eachRow((r, i) => {
+    if (i > 3 && String(r.getCell(4).value) === "Dental Flow Person") found = r;
+  });
+  check("Client Excel: desk status + result columns", statusCol > 0 && resultCol > 0 && String(found?.getCell(statusCol).value) === "Done" && String(found?.getCell(resultCol).value).includes("Caries present: Yes"), `${statusCol} ${resultCol} ${found ? String(found.getCell(resultCol).value) : "row missing"}`);
+  const summarySheet = JSON.stringify(wb.getWorksheet("Summary").getSheetValues());
+  check("Client Excel summary counts the desk", summarySheet.includes("Dental Check-up"));
+
+  const dossier = await call("diagnostic-actions.getEmployeeFullDossier", [E, "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+  const dd = (dossier.value?.diagnostics ?? []).find((x) => x.station === D);
+  check("Office Doctor receives the desk result", dd?.isAbnormal === true && dd?.structuredData?.cariesPresent === "Yes", JSON.stringify(dd ?? null).slice(0, 120));
+
+  // Specialist settings now list desks that take reports
+  const spec = await call("specialist-actions.getSpecialistConfig", [], { cookie: S.superadmin, path: "/admin/settings" });
+  check("Specialist settings list the new desks that take reports", (spec.value?.stations ?? []).some((s) => s.station === D && s.label === "Dental Check-up"));
+  const cfg = spec.value?.config;
+  const saveSpec = await call("specialist-actions.saveSpecialistConfig", [{ ...cfg, rules: [...cfg.rules, { station: D, specialty: cfg.specialties[0], position: "bottom-right" }] }], { cookie: S.superadmin, path: "/admin/settings" });
+  const spec2 = await call("specialist-actions.getSpecialistConfig", [], { cookie: S.superadmin, path: "/admin/settings" });
+  check("A specialist rule can be set for a new desk", saveSpec.value?.success === true && spec2.value?.config?.rules?.some((r) => r.station === D), saveSpec.value?.error);
+  // tidy: remove the rule again so later checks are unaffected
+  await call("specialist-actions.saveSpecialistConfig", [{ ...spec2.value.config, rules: spec2.value.config.rules.filter((r) => r.station !== D) }], { cookie: S.superadmin, path: "/admin/settings" });
+
+  // Desk-staff login shows its own role name
+  const me = await call("auth-actions.getCurrentUserSummary", [], { cookie: S.tmt, path: "/desk" });
+  check("Desk-staff login shows its role name (TMT Technician)", me.value?.roleLabel === "TMT Technician", JSON.stringify(me.value));
+}
+
 // ---------------------------------------------------------------- AUDIT TRAIL
 {
   const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.superadmin });

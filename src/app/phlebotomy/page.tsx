@@ -1,6 +1,7 @@
 // src/app/phlebotomy/page.tsx
 "use client";
 
+import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
@@ -801,6 +802,7 @@ export default function PhlebotomyStationPage() {
 
         {/* MODE 1: COLLECTION */}
         {mode === "COLLECTION" && (
+<AddedDeskTabs parent="PHLEBOTOMY" campId={selectedCampId} mainLabel="Sample collection">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Queue (phone: shown until a patient is opened) */}
             <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
@@ -944,6 +946,7 @@ export default function PhlebotomyStationPage() {
               )}
             </div>
           </div>
+</AddedDeskTabs>
         )}
 
         {/* MODE 2: SCAN-TO-VERIFY URINE */}
