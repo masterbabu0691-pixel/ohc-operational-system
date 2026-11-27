@@ -86,7 +86,8 @@ export function SpecialistConfigPanel() {
           )}
         </div>
       </div>
-      <table className="w-full border-collapse">
+      <div className="overflow-x-auto -mx-1 px-1">
+      <table className="w-full min-w-[520px] border-collapse">
         <thead>
           <tr className="text-left text-slate-500">
             <th className="py-1">Test</th>
@@ -136,6 +137,7 @@ export function SpecialistConfigPanel() {
           })}
         </tbody>
       </table>
+      </div>
       {canEdit && (
         <button type="button" onClick={save} className="px-4 py-1.5 rounded-lg bg-[#008C8C] text-white font-bold">
           Save specialist settings

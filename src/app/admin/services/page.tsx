@@ -214,8 +214,8 @@ export default function AdminServicesPage() {
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
       <div className="border-b border-slate-800 pb-5">
-        <h1 className="text-2xl font-bold text-white tracking-tight">Diagnostic & Lab Tests Catalog (CMS)</h1>
-        <p className="text-xs text-slate-400 mt-1">
+        <h1 className="text-lg sm:text-2xl font-bold text-[#002642] tracking-tight">Diagnostic &amp; Lab Tests Catalog (CMS)</h1>
+        <p className="text-xs text-slate-500 mt-1">
           Organize tests by Main Category & Sub-Station, and configure dynamic Lab OCR Aliases & Normal Reference Ranges.
         </p>
       </div>

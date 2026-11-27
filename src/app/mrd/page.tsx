@@ -194,7 +194,7 @@ export default function MrdPage() {
   ) || [];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-6 md:p-8 space-y-6">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 md:p-8 space-y-6">
       <div className="max-w-7xl mx-auto space-y-6">
         
         {/* Back and Home Shortcut */}
@@ -207,16 +207,16 @@ export default function MrdPage() {
               <FolderArchive className="w-4 h-4" />
               <span>Medical Records Department (MRD)</span>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
+            <h1 className="text-lg sm:text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
               Camp Archival, Master Excel & Hierarchical Dossiers
             </h1>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center md:justify-end">
             <select
               value={selectedCampId}
               onChange={(e) => setSelectedCampId(e.target.value)}
-              className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+              className="col-span-2 md:col-span-1 px-3 py-2.5 md:py-2 bg-white border border-slate-300 rounded-lg text-sm md:text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-none"
             >
               {camps.map((camp) => (
                 <option key={camp.id} value={camp.id}>
@@ -230,7 +230,7 @@ export default function MrdPage() {
                 href={`/print/summary?camp=${encodeURIComponent(selectedCampId)}&signed=1&lh=1`}
                 target="_blank"
                 rel="noreferrer"
-                className="px-3 py-2 bg-[#002642] text-white rounded-lg text-xs font-bold"
+                className="flex items-center justify-center text-center px-3 py-3 md:py-2 bg-[#002642] text-white rounded-lg text-xs font-bold"
               >
                 Print summaries (bulk)
               </a>
@@ -240,7 +240,7 @@ export default function MrdPage() {
                 href={`/print/card?camp=${encodeURIComponent(selectedCampId)}&signed=1&layout=a4`}
                 target="_blank"
                 rel="noreferrer"
-                className="px-3 py-2 bg-[#0e8f8a] text-white rounded-lg text-xs font-bold"
+                className="flex items-center justify-center text-center px-3 py-3 md:py-2 bg-[#0e8f8a] text-white rounded-lg text-xs font-bold"
               >
                 Print health cards (bulk)
               </a>
@@ -248,7 +248,7 @@ export default function MrdPage() {
             {selectedCampId && (
               <a
                 href={`/api/reports/camp-excel?camp=${encodeURIComponent(selectedCampId)}`}
-                className="px-3 py-2 bg-emerald-700 text-white rounded-lg text-xs font-bold"
+                className="flex items-center justify-center text-center px-3 py-3 md:py-2 bg-emerald-700 text-white rounded-lg text-xs font-bold"
               >
                 Client Excel report (5 sheets)
               </a>
@@ -256,7 +256,7 @@ export default function MrdPage() {
             {selectedCampId && (
               <a
                 href={`/api/reports/camp-pdfs?camp=${encodeURIComponent(selectedCampId)}`}
-                className="px-3 py-2 bg-indigo-700 text-white rounded-lg text-xs font-bold"
+                className="flex items-center justify-center text-center px-3 py-3 md:py-2 bg-indigo-700 text-white rounded-lg text-xs font-bold"
                 title="One PDF per signed employee (summary + all reports), in a ZIP"
               >
                 All employee PDFs (ZIP)
@@ -309,14 +309,14 @@ export default function MrdPage() {
               placeholder="Search UHID, Emp Code, Name, Agency..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+              className="w-full pl-9 pr-3 py-2.5 sm:py-2 border border-slate-300 rounded-lg text-sm sm:text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center space-x-3 w-full sm:w-auto">
+          <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 w-full sm:w-auto">
             <button
               onClick={handleExportExcel}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center space-x-1.5"
+              className="justify-center px-4 py-3 sm:py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center space-x-1.5"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>Download Client Master Excel</span>
@@ -325,7 +325,7 @@ export default function MrdPage() {
             <button
               onClick={handleExportHierarchicalZip}
               disabled={isExportingZip}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center space-x-1.5 disabled:opacity-50"
+              className="justify-center px-4 py-3 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center space-x-1.5 disabled:opacity-50"
             >
               <FolderArchive className="w-4 h-4" />
               <span>{isExportingZip ? "Packaging ZIP..." : "Download [Client]/[Agency] ZIP"}</span>
@@ -339,20 +339,22 @@ export default function MrdPage() {
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold uppercase text-[10px]">
                 <tr>
-                  <th className="py-3 px-4">UHID</th>
-                  <th className="py-3 px-4">Employee</th>
-                  <th className="py-3 px-4">Agency</th>
-                  <th className="py-3 px-4">Fitness Status</th>
-                  <th className="py-3 px-4">Physical Shelf Location</th>
+                  <th className="hidden sm:table-cell py-3 px-2 sm:px-4">UHID</th>
+                  <th className="py-3 px-2 sm:px-4">Employee</th>
+                  <th className="hidden sm:table-cell py-3 px-2 sm:px-4">Agency</th>
+                  <th className="py-3 px-2 sm:px-4">Fitness Status</th>
+                  <th className="py-3 px-2 sm:px-4">Shelf</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredEmployees.map((emp: any) => (
                   <tr key={emp.id} className="hover:bg-slate-50/70 transition">
-                    <td className="py-3 px-4 font-mono font-bold text-indigo-600">{emp.uhid}</td>
-                    <td className="py-3 px-4">
+                    <td className="hidden sm:table-cell py-3 px-2 sm:px-4 font-mono font-bold text-indigo-600">{emp.uhid}</td>
+                    <td className="py-3 px-2 sm:px-4">
                       <div className="font-semibold text-slate-900">{emp.fullName}</div>
                       <div className="text-[10px] text-slate-400 font-mono">Code: {emp.empCode}</div>
+                      <div className="sm:hidden text-[10px] font-mono font-bold text-indigo-600">{emp.uhid}</div>
+                      <div className="sm:hidden text-[10px] text-slate-500">{emp.agencyName}</div>
                       {emp.doctorReview?.isSigned && (
                         <a
                           href={`/api/reports/employee-pdf?camp=${encodeURIComponent(selectedCampId)}&employee=${encodeURIComponent(emp.id)}`}
@@ -362,8 +364,8 @@ export default function MrdPage() {
                         </a>
                       )}
                     </td>
-                    <td className="py-3 px-4">{emp.agencyName}</td>
-                    <td className="py-3 px-4">
+                    <td className="hidden sm:table-cell py-3 px-2 sm:px-4">{emp.agencyName}</td>
+                    <td className="py-3 px-2 sm:px-4">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                         emp.doctorReview?.fitnessStatus === "FIT"
                           ? "bg-emerald-100 text-emerald-800"
@@ -374,7 +376,7 @@ export default function MrdPage() {
                         {emp.doctorReview?.fitnessStatus || "PENDING"}
                       </span>
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-2 sm:px-4">
                       {editingLocEmpId === emp.id ? (
                         <div className="flex items-center space-x-1">
                           <input
@@ -382,11 +384,11 @@ export default function MrdPage() {
                             placeholder="e.g. Rack-4/Shelf-B"
                             value={locInput}
                             onChange={(e) => setLocInput(e.target.value)}
-                            className="px-2 py-1 border border-indigo-400 rounded text-xs w-32 focus:outline-none"
+                            className="px-2 py-1.5 border border-indigo-400 rounded text-sm sm:text-xs w-24 sm:w-32 focus:outline-none"
                           />
                           <button
                             onClick={() => handleSaveLocation(emp.id)}
-                            className="p-1 bg-indigo-600 text-white rounded hover:bg-indigo-700"
+                            className="p-2 sm:p-1 bg-indigo-600 text-white rounded hover:bg-indigo-700"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           </button>

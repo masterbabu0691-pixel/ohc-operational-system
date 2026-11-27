@@ -253,7 +253,7 @@ export default function LaboratoryQueuePage() {
   const mismatchCount = queue.filter((e) => e.identityMismatch).length;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 space-y-5">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 space-y-5">
       <div className="max-w-7xl mx-auto space-y-5">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
 
@@ -263,7 +263,7 @@ export default function LaboratoryQueuePage() {
               <Microscope className="w-4 h-4" />
               <span>Pathology & Lab Results Entry (Strict Package Mode)</span>
             </div>
-            <h1 className="text-2xl font-black text-[#002642]">Laboratory Queue & Multi-Page PDF OCR</h1>
+            <h1 className="text-lg sm:text-2xl font-black text-[#002642]">Laboratory Queue & Multi-Page PDF OCR</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -271,7 +271,7 @@ export default function LaboratoryQueuePage() {
             <select
               value={selectedCampId}
               onChange={(e) => setSelectedCampId(e.target.value)}
-              className="px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold"
+              className="w-full sm:w-auto px-3 py-2.5 sm:py-1.5 bg-white border border-slate-300 rounded-xl text-sm sm:text-xs font-bold"
             >
               {camps.map((c) => (
                 <option key={c.id} value={c.id}>[{c.clientName}] {c.name}</option>
@@ -290,7 +290,7 @@ export default function LaboratoryQueuePage() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+          <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
               <input
@@ -298,16 +298,16 @@ export default function LaboratoryQueuePage() {
                 placeholder="Search name, UHID, or barcode..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 border border-slate-300 rounded-xl text-xs outline-none"
+                className="w-full pl-8 pr-3 py-2.5 sm:py-1.5 border border-slate-300 rounded-xl text-sm sm:text-xs outline-none"
               />
             </div>
 
-            <div className="space-y-2 max-h-[540px] overflow-y-auto">
+            <div className="space-y-2 lg:max-h-[540px] lg:overflow-y-auto">
               {filtered.map((emp) => (
                 <div
                   key={emp.employeeId}
                   onClick={() => handleSelectEmp(emp)}
-                  className={`p-3 rounded-xl border text-xs cursor-pointer transition space-y-1 ${
+                  className={`p-3.5 sm:p-3 rounded-xl border text-xs cursor-pointer transition space-y-1 ${
                     selectedEmp?.employeeId === emp.employeeId ? "border-blue-600 bg-blue-50/40" : "border-slate-200 bg-white"
                   }`}
                 >
@@ -343,10 +343,13 @@ export default function LaboratoryQueuePage() {
             </div>
           </div>
 
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
+          <div className={`lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs ${selectedEmp ? "" : "hidden lg:block"}`}>
             {selectedEmp ? (
-              <form onSubmit={handleSave} className="space-y-5">
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
+              <form onSubmit={handleSave} className="space-y-5 pb-28 lg:pb-0">
+                <button type="button" onClick={() => setSelectedEmp(null)} className="lg:hidden -mt-1 text-sm font-bold text-blue-700">
+                  ← Back to list
+                </button>
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                   <div>
                     <div className="font-black text-[#002642] text-sm">{selectedEmp.fullName}</div>
                     <div className="text-slate-500 font-mono">UHID: {selectedEmp.uhid} | Kit: {selectedEmp.labKitBarcode || "Not Scanned"}</div>
@@ -355,7 +358,7 @@ export default function LaboratoryQueuePage() {
                     <button
                       type="button"
                       onClick={handleToggleArrived}
-                      className={`px-3.5 py-1.5 text-white rounded-lg font-bold ${
+                      className={`px-3.5 py-2.5 sm:py-1.5 text-white rounded-lg font-bold ${
                         selectedEmp.arrivalStatus === "ARRIVED" ? "bg-blue-600" : "bg-[#002642]"
                       }`}
                     >
@@ -382,12 +385,12 @@ export default function LaboratoryQueuePage() {
                 )}
 
                 {selectedEmp.isLocked && (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <span className="flex items-center space-x-2 font-bold text-amber-900">
                       <Lock className="w-4 h-4 text-amber-600" />
                       <span>Lab Entry Locked.</span>
                     </span>
-                    <button type="button" onClick={handleRequestUnlock} className="px-3 py-1 bg-amber-600 text-white rounded-lg font-bold">
+                    <button type="button" onClick={handleRequestUnlock} className="px-3 py-2 sm:py-1 bg-amber-600 text-white rounded-lg font-bold">
                       Request Coordinator Unlock
                     </button>
                   </div>
@@ -405,7 +408,7 @@ export default function LaboratoryQueuePage() {
                       const reading = job?.status === "reading";
                       return (
                         <label
-                          className={`px-3.5 py-1.5 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 w-fit ${
+                          className={`px-3.5 py-3 sm:py-1.5 text-white rounded-lg text-sm sm:text-xs font-bold flex items-center justify-center space-x-1.5 w-full sm:w-fit ${
                             done || reading ? "bg-slate-400 cursor-not-allowed" : "bg-blue-600 hover:bg-blue-700 cursor-pointer"
                           }`}
                         >
@@ -448,7 +451,7 @@ export default function LaboratoryQueuePage() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                   <div>
                     <label className="block font-semibold text-slate-600 mb-1">Blood Group</label>
-                    <input type="text" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} placeholder="e.g. O +ve" disabled={selectedEmp.isLocked} className="w-full px-3 py-1.5 border rounded-xl" />
+                    <input type="text" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} placeholder="e.g. O +ve" disabled={selectedEmp.isLocked} className="w-full px-3 py-2.5 sm:py-1.5 border rounded-xl text-sm sm:text-xs" />
                   </div>
                 </div>
 
@@ -492,7 +495,7 @@ export default function LaboratoryQueuePage() {
                                 onChange={(e) => handleValueChange(field.key, e.target.value)}
                                 placeholder={range || "Enter result"}
                                 disabled={selectedEmp.isLocked}
-                                className={`w-full px-3 py-1.5 border rounded-xl ${
+                                className={`w-full px-3 py-2.5 sm:py-1.5 border rounded-xl text-sm sm:text-xs ${
                                   abnormal ? "border-rose-500 bg-rose-50 font-bold text-rose-900" : "border-slate-300"
                                 }`}
                               />
@@ -509,7 +512,7 @@ export default function LaboratoryQueuePage() {
 
                 {!selectedEmp.isLocked && selectedEmp.checklistStatus !== "COMPLETED" && (
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <select value={extraPick} onChange={(e) => setExtraPick(e.target.value)} className="px-2 py-1.5 border border-slate-300 rounded-lg">
+                    <select value={extraPick} onChange={(e) => setExtraPick(e.target.value)} className="flex-1 sm:flex-none px-2 py-2.5 sm:py-1.5 border border-slate-300 rounded-lg">
                       <option value="">Add a test not in the package…</option>
                       {catalogue
                         .filter((t) => !patientTests.some((pt) => pt.id === t.id))
@@ -526,7 +529,7 @@ export default function LaboratoryQueuePage() {
                         setExtraTestIds((ids) => Array.from(new Set([...ids, extraPick])));
                         setExtraPick("");
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-500 text-white font-bold disabled:opacity-40"
+                      className="px-3 py-2.5 sm:py-1.5 rounded-lg bg-amber-500 text-white font-bold disabled:opacity-40"
                     >
                       Add as Extra
                     </button>
@@ -536,10 +539,10 @@ export default function LaboratoryQueuePage() {
 
                 <div className="space-y-1 text-xs">
                   <label className="block font-semibold text-slate-600">Pathology Impression (optional)</label>
-                  <textarea rows={2} value={findingsSummary} onChange={(e) => setFindingsSummary(e.target.value)} disabled={selectedEmp.isLocked} className="w-full px-3 py-2 border rounded-xl" />
+                  <textarea rows={2} value={findingsSummary} onChange={(e) => setFindingsSummary(e.target.value)} disabled={selectedEmp.isLocked} className="w-full px-3 py-2 border rounded-xl text-sm sm:text-xs" />
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <div className="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 p-3 space-y-2 lg:space-y-0 lg:static lg:z-auto lg:bg-transparent lg:p-0 lg:pt-3 lg:border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between">
                   <label className="flex items-center space-x-2 text-xs font-bold text-rose-700 cursor-pointer">
                     <input type="checkbox" checked={isAbnormal} onChange={(e) => setIsAbnormal(e.target.checked)} className="rounded text-rose-600" />
                     <span>Flag Abnormal Lab Result</span>
@@ -547,7 +550,7 @@ export default function LaboratoryQueuePage() {
                   <button
                     type="submit"
                     disabled={isSaving || selectedEmp.isLocked}
-                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md disabled:opacity-40"
+                    className="w-full lg:w-auto px-6 py-3.5 lg:py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-base lg:text-xs font-bold shadow-md disabled:opacity-40"
                   >
                     {isSaving ? "Saving..." : "Save & Lock Lab Report"}
                   </button>

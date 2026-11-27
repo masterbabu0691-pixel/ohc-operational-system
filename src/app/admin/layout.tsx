@@ -22,6 +22,8 @@ import {
   TrendingUp,
   ShieldAlert,
   LogOut,
+  Menu,
+  X,
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { canAccessPath } from "@/lib/policy";
@@ -29,6 +31,11 @@ import { canAccessPath } from "@/lib/policy";
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [me, setMe] = useState<{ name: string; email: string; role: string } | null>(null);
+  // Phones: the menu is a slide-in drawer (it used to fill the whole screen and hide the page).
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     getCurrentUserSummary().then(setMe);
@@ -60,8 +67,37 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className="h-screen w-screen bg-[#F8FAFC] flex flex-col md:flex-row antialiased font-sans overflow-hidden">
-      {/* Dark Navy Routine Sidebar */}
-      <aside className="w-full md:w-56 bg-[#001e38] text-white p-3.5 flex flex-col justify-between shrink-0 select-none shadow-xl h-full">
+      {/* Phone top bar */}
+      <div className="md:hidden flex items-center justify-between bg-[#001e38] text-white px-3 py-2.5 shrink-0 print:hidden">
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-[#002f52] text-sm font-bold"
+        >
+          <Menu className="w-4 h-4" />
+          Menu
+        </button>
+        <div className="text-right leading-tight">
+          <div className="text-base font-black">Vyora</div>
+          <div className="text-[9px] font-bold text-teal-400 uppercase tracking-wider">{me?.role?.replace(/_/g, " ") ?? ""}</div>
+        </div>
+      </div>
+      {menuOpen && <div className="md:hidden fixed inset-0 z-40 bg-slate-950/60" onClick={() => setMenuOpen(false)} />}
+
+      {/* Dark Navy Routine Sidebar (phones: slide-in drawer) */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] transition-transform md:static md:z-auto md:translate-x-0 md:w-56 md:max-w-none bg-[#001e38] text-white p-3.5 flex flex-col justify-between shrink-0 select-none shadow-xl h-full print:hidden ${
+          menuOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setMenuOpen(false)}
+          className="md:hidden absolute top-3 right-3 p-2 rounded-lg bg-[#002f52]"
+          aria-label="Close menu"
+        >
+          <X className="w-4 h-4" />
+        </button>
         <div className="space-y-3 flex-1 flex flex-col min-h-0">
           {/* Brand Header */}
           <div className="px-2 pt-1 pb-1 shrink-0">
@@ -86,14 +122,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <Link
                   key={item.title}
                   href={item.href}
-                  className={`flex items-center space-x-2.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  className={`flex items-center space-x-2.5 px-2.5 py-2.5 md:py-1.5 rounded-lg text-xs font-semibold transition ${
                     isActive
                       ? "bg-[#008C8C] text-white font-bold shadow-xs"
                       : "text-slate-300 hover:text-white hover:bg-[#002f52]"
                   }`}
                 >
                   <Icon className={`w-3.5 h-3.5 shrink-0 ${item.color || "text-slate-300"}`} />
-                  <span className="truncate text-[11px]">{item.title}</span>
+                  <span className="truncate text-sm md:text-[11px]">{item.title}</span>
                 </Link>
               );
             })}
@@ -119,7 +155,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       </aside>
 
       {/* Scrollable Main Content Panel */}
-      <main className="flex-1 p-4 md:p-6 h-full overflow-y-auto bg-white">
+      <main className="flex-1 min-h-0 p-3 md:p-6 md:h-full overflow-y-auto bg-white">
         {children}
       </main>
     </div>

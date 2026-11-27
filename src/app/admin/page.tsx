@@ -82,22 +82,22 @@ export default function CampMonitorDashboardPage() {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:space-x-2 sm:gap-0">
           <button
             type="button"
             onClick={() => setShowCmsModal(true)}
-            className="flex items-center space-x-1.5 px-3 py-1.5 bg-[#001e38] hover:bg-[#002d54] text-white rounded-lg text-xs font-bold shadow-xs transition shrink-0"
+            className="col-span-2 sm:col-span-1 justify-center flex items-center space-x-1.5 px-3 py-2.5 sm:py-1.5 bg-[#001e38] hover:bg-[#002d54] text-white rounded-lg text-xs font-bold shadow-xs transition shrink-0"
           >
             <Settings className="w-3.5 h-3.5 text-teal-300" />
             <span>Settings & CMS</span>
           </button>
 
-          <div className="bg-white border-2 border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
+          <div className="min-w-0 bg-white border-2 border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
             <label className="block text-[8px] font-bold text-slate-400 uppercase tracking-wider">CLIENT</label>
             <select
               value={selectedClientId}
               onChange={(e) => handleClientChange(e.target.value)}
-              className="bg-transparent font-bold text-[11px] text-[#002642] outline-none cursor-pointer max-w-[130px] truncate"
+              className="w-full sm:w-auto bg-transparent font-bold text-sm sm:text-[11px] text-[#002642] outline-none cursor-pointer sm:max-w-[130px] truncate"
             >
               <option value="all">All Clients (Mixed)</option>
               {data?.clients?.map((cl: any) => (
@@ -108,12 +108,12 @@ export default function CampMonitorDashboardPage() {
             </select>
           </div>
 
-          <div className="bg-white border-2 border-teal-600 rounded-lg px-2.5 py-1 shadow-xs">
+          <div className="min-w-0 bg-white border-2 border-teal-600 rounded-lg px-2.5 py-1 shadow-xs">
             <label className="block text-[8px] font-bold text-teal-700 uppercase tracking-wider">CAMP</label>
             <select
               value={selectedCampId}
               onChange={(e) => setSelectedCampId(e.target.value)}
-              className="bg-transparent font-bold text-[11px] text-[#002642] outline-none cursor-pointer max-w-[160px] truncate"
+              className="w-full sm:w-auto bg-transparent font-bold text-sm sm:text-[11px] text-[#002642] outline-none cursor-pointer sm:max-w-[160px] truncate"
             >
               <option value="all">All Camps for Client</option>
               {availableCamps.map((c: any) => (
@@ -248,8 +248,8 @@ export default function CampMonitorDashboardPage() {
 
       {/* 5. CMS MODAL */}
       {showCmsModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-5">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl max-w-xl w-full p-4 sm:p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[94vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center space-x-2.5">
                 <div className="w-8 h-8 rounded-lg bg-teal-50 flex items-center justify-center text-teal-700 font-bold">

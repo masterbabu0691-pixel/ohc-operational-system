@@ -228,7 +228,7 @@ export default function AdminUsersPage() {
       {/* TAB 1: USERS & ONBOARDING DOCS */}
       {activeTab === "USERS" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          <form onSubmit={handleSave} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+          <form onSubmit={handleSave} className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
             <h2 className="text-sm font-bold text-[#002642] uppercase tracking-wider flex items-center space-x-2">
               <UserPlus className="w-4 h-4 text-[#008C8C]" />
               <span>Create / Update Staff</span>

@@ -120,14 +120,14 @@ export function LiveStationBoard({ campId }: { campId: string }) {
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full text-left text-xs sm:text-sm">
               <thead className="text-[11px] uppercase text-slate-500 border-b">
                 <tr>
                   <th className="py-2 pr-2">Station</th>
-                  <th className="py-2 px-2 text-right">Done</th>
-                  <th className="py-2 px-2 text-right">In queue</th>
-                  <th className="py-2 px-2 text-right">Not arrived</th>
-                  <th className="py-2 px-2 text-right">ESCAPED</th>
+                  <th className="py-2 px-1 sm:px-2 text-right">Done</th>
+                  <th className="py-2 px-1 sm:px-2 text-right">In queue</th>
+                  <th className="py-2 px-1 sm:px-2 text-right">Not arrived</th>
+                  <th className="py-2 px-1 sm:px-2 text-right">ESCAPED</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -148,16 +148,16 @@ export function LiveStationBoard({ campId }: { campId: string }) {
                           {label(s.station)}
                           {s.postCamp && <span className="ml-1.5 text-[10px] font-bold text-slate-400">POST-CAMP</span>}
                         </td>
-                        <td className="py-2 px-2 text-right font-bold text-emerald-700">
+                        <td className="py-2 px-1 sm:px-2 text-right font-bold text-emerald-700">
                           {s.done}/{s.total}
                         </td>
-                        <td className="py-2 px-2 text-right">
+                        <td className="py-2 px-1 sm:px-2 text-right">
                           {cell("inQueue", filter(s.inQueue).length, "bg-sky-50 text-sky-800")}
                         </td>
-                        <td className="py-2 px-2 text-right">
+                        <td className="py-2 px-1 sm:px-2 text-right">
                           {cell("notArrived", filter(s.notArrived).length, "bg-amber-50 text-amber-800")}
                         </td>
-                        <td className="py-2 px-2 text-right">
+                        <td className="py-2 px-1 sm:px-2 text-right">
                           {cell("escaped", filter(s.escaped).length, "bg-rose-100 text-rose-800")}
                         </td>
                       </tr>
