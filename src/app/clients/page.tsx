@@ -125,6 +125,7 @@ export default function ClientsPage() {
   const [hideJudgement, setHideJudgement] = useState(false);
   const [hideClientName, setHideClientName] = useState(false);
   const [hideAgencyName, setHideAgencyName] = useState(false);
+  const [fitnessInStamp, setFitnessInStamp] = useState(false);
   const [validityMonths, setValidityMonths] = useState("12");
   const [additionalContacts, setAdditionalContacts] = useState<AdditionalContact[]>([]);
   const [agenciesInput, setAgenciesInput] = useState("Direct Payroll, Apex Labor Services");
@@ -179,6 +180,7 @@ export default function ClientsPage() {
     setHideJudgement(false);
     setHideClientName(false);
     setHideAgencyName(false);
+    setFitnessInStamp(false);
     setValidityMonths("12");
     setAdditionalContacts([]);
     setAgenciesInput("Direct Payroll, Apex Labor Services");
@@ -203,6 +205,7 @@ export default function ClientsPage() {
     setHideJudgement(Boolean(c.hideJudgementOnReports));
     setHideClientName(Boolean(c.hideClientNameOnReports));
     setHideAgencyName(Boolean(c.hideAgencyNameOnReports));
+    setFitnessInStamp(Boolean(c.showFitnessInStamp));
     setValidityMonths(String(c.defaultValidityMonths ?? 12));
     setAdditionalContacts(Array.isArray(c.additionalContacts) ? c.additionalContacts : []);
     setAgenciesInput(
@@ -288,6 +291,7 @@ export default function ClientsPage() {
           hideJudgementOnReports: hideJudgement,
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
+          showFitnessInStamp: fitnessInStamp,
           defaultValidityMonths: validityMonths,
           additionalContacts,
           agenciesList: agencyArray,
@@ -322,6 +326,7 @@ export default function ClientsPage() {
           hideJudgementOnReports: hideJudgement,
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
+          showFitnessInStamp: fitnessInStamp,
           defaultValidityMonths: validityMonths,
           additionalContacts,
           agenciesList: agencyArray,
@@ -537,6 +542,10 @@ export default function ClientsPage() {
               <label className="flex items-start gap-2 cursor-pointer">
                 <input type="checkbox" checked={hideAgencyName} onChange={(e) => setHideAgencyName(e.target.checked)} className="mt-0.5" />
                 <span>Hide the agency / contractor name</span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={fitnessInStamp} onChange={(e) => setFitnessInStamp(e.target.checked)} className="mt-0.5" />
+                <span>Show fitness word in the round stamp (e.g. FIT)</span>
               </label>
               <label className="flex items-center gap-2">
                 <span>Certificate valid for</span>

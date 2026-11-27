@@ -9,7 +9,8 @@ import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES, isClientScoped } from "@/lib/policy";
 import { buildSummaries, type SummaryData } from "@/lib/summary-report";
-import { loadSiteSettings } from "@/lib/site-settings";
+import { loadSiteSettings, stampImageDataUrl } from "@/lib/site-settings";
+import type { StampConfig } from "@/components/print/SignatureBlock";
 import { CARD_CSS, CardBack, CardFront } from "@/components/print/HealthCard";
 import { CardPrintToolbar } from "@/components/print/CardPrintToolbar";
 
@@ -40,6 +41,8 @@ export default async function PrintCardPage({ searchParams }: { searchParams: SP
 
   let data: SummaryData[] = [];
   let qr: string | null = null;
+  let stamp: StampConfig = { mode: "none", text: "", imageDataUrl: null };
+  let companyName = "";
   try {
     const user = await requireUser(PRINT_ROLES);
     if (!campId) throw new AuthError("FORBIDDEN", "Choose a camp to print.");
@@ -47,6 +50,8 @@ export default async function PrintCardPage({ searchParams }: { searchParams: SP
     if (isClientScoped(user.role)) signedOnly = true;
     data = await buildSummaries(campId, { employeeIds: ids.length ? ids : undefined, signedOnly });
     const site = await loadSiteSettings();
+    stamp = { mode: site.stampMode, text: site.stampText, imageDataUrl: await stampImageDataUrl(site) };
+    companyName = site.companyName;
     qr = await QRCode.toDataURL(site.qrUrl, { margin: 0, width: 240, errorCorrectionLevel: "M" });
     await writeAudit(user, {
       action: "CARDS_PRINTED",
@@ -85,7 +90,7 @@ export default async function PrintCardPage({ searchParams }: { searchParams: SP
                 <CardFront d={d} qrDataUrl={qr} />
               </div>
               <div className="pc-cr80">
-                <CardBack d={d} />
+                <CardBack d={d} stamp={stamp} companyName={companyName} />
               </div>
             </div>
           ))
@@ -105,7 +110,7 @@ export default async function PrintCardPage({ searchParams }: { searchParams: SP
                 {sheet.map((d, i) => (
                   <div key={d.employeeId} className="pc-slot" style={slot(i, true)}>
                     {layout === "a4" && <CutMarks />}
-                    <CardBack d={d} />
+                    <CardBack d={d} stamp={stamp} companyName={companyName} />
                   </div>
                 ))}
               </div>

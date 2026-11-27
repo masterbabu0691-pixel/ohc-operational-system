@@ -208,3 +208,11 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 - Download link: `/api/reports/camp-excel?camp=…`. Only Super Admin, MRD officer, Camp Coordinator and the client's own HR can download it, and every download is audited.
 - The workbook has 5 sheets like the owner's sample. Lab columns come from the camp package plus Extra tests, and abnormal values are shown in red.
 - Unsigned employees show "Pending". When a client hides judgement, the Fitness sheet and the fitness/conclusion columns are removed.
+
+# Signatures with approval + Vyora stamp settings (27-11-2026)
+
+- Run `0014_signature_approval_stamp.sql` after 0013. Signatures saved before this change stay active.
+- Doctors only draw or upload their signature, and it waits for Super Admin approval (Card & Report Settings). Only an approved signature can sign.
+- Every summary and card prints the signature plus the doctor's name, degree, registration no. and the company name as text.
+- The round stamp is a Super Admin choice: none, drawn (editable text) or an uploaded image. Doctors never upload stamps.
+- The fitness word inside the stamp is a per-client tick box in Client Manager.

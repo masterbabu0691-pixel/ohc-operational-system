@@ -16,7 +16,13 @@ export interface SiteSettings {
   phone: string;
   email: string;
   website: string;
+  /** Round stamp on summary + card: "none" | "drawn" (text below) | "image" (uploaded by Super Admin). */
+  stampMode: string;
+  stampText: string;
+  stampImageFileId: string;
 }
+
+export const STAMP_MODES = ["none", "drawn", "image"] as const;
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   qrUrl: "https://www.vyorahealthcare.com",
@@ -26,6 +32,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   phone: COMPANY.phone,
   email: COMPANY.email,
   website: COMPANY.website,
+  stampMode: "drawn",
+  stampText: COMPANY.stampName,
+  stampImageFileId: "",
 };
 
 export function mergeSiteSettings(stored: unknown): SiteSettings {
@@ -33,9 +42,11 @@ export function mergeSiteSettings(stored: unknown): SiteSettings {
   if (stored && typeof stored === "object") {
     for (const k of Object.keys(out) as (keyof SiteSettings)[]) {
       const v = (stored as Record<string, unknown>)[k];
-      if (typeof v === "string" && v.trim()) out[k] = v.trim();
+      if (typeof v === "string" && (v.trim() || k === "stampImageFileId")) out[k] = v.trim();
     }
   }
+  if (!(STAMP_MODES as readonly string[]).includes(out.stampMode)) out.stampMode = "drawn";
+  if (out.stampMode === "image" && !out.stampImageFileId) out.stampMode = "drawn";
   return out;
 }
 
@@ -51,4 +62,18 @@ export function cleanQrUrl(raw: string): string {
   const u = new URL(s); // throws on nonsense
   if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("The QR link must be a web address.");
   return u.toString();
+}
+
+/** The uploaded stamp image as a data URL for printing (server-side), or null. */
+export async function stampImageDataUrl(s: SiteSettings): Promise<string | null> {
+  if (s.stampMode !== "image" || !s.stampImageFileId) return null;
+  const { files } = await import("@/db/schema");
+  const { getStorage } = await import("@/lib/storage");
+  const f = (await db.select({ key: files.storageKey, mime: files.mimeType }).from(files).where(eq(files.id, s.stampImageFileId)).limit(1))[0];
+  if (!f) return null;
+  try {
+    return `data:${f.mime};base64,${(await getStorage().get(f.key)).toString("base64")}`;
+  } catch {
+    return null;
+  }
 }

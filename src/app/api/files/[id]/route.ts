@@ -23,7 +23,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     if (file.campId) await assertCampAccess(user, file.campId);
     // A doctor's saved signature: the doctor, admins and Vyora staff only — never client logins.
     const allowed =
-      file.kind === "SIGNATURE"
+      file.kind === "STAMP"
+        ? hasRole(user.role, ADMIN_ROLES)
+        : file.kind === "SIGNATURE"
         ? file.entityId === user.id || hasRole(user.role, ADMIN_ROLES) || (hasRole(user.role, MRD_READ_ROLES) && !isClientScoped(user.role))
         : (file.station && hasRole(user.role, stationReadRoles(file.station as Station))) || hasRole(user.role, MRD_READ_ROLES);
     if (!allowed) return NextResponse.json({ error: "You are not authorized to view this file." }, { status: 403 });

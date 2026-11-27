@@ -87,6 +87,8 @@ export const clients = pgTable("clients", {
   hideClientNameOnReports: boolean("hide_client_name_on_reports").default(false).notNull(),
   hideAgencyNameOnReports: boolean("hide_agency_name_on_reports").default(false).notNull(),
   defaultValidityMonths: integer("default_validity_months").default(12).notNull(),
+  // Print the fitness word inside the round stamp (only for clients who want it).
+  showFitnessInStamp: boolean("show_fitness_in_stamp").default(false).notNull(),
   additionalContacts: jsonb("additional_contacts")
     .$type<Array<{ name: string; designation?: string; department?: string; email?: string; phone?: string }>>()
     .default([]),
@@ -578,7 +580,10 @@ export const users = pgTable("users", {
   registrationNumber: text("registration_number"),
   registrationCouncil: text("registration_council"),
   // Saved signature (26-11-2026): drawn/uploaded once by the doctor, reused at every sign-off.
+  // This is the APPROVED (active) one.
   signatureFileId: text("signature_file_id"),
+  // A new / changed signature waits here until a Super Admin approves it (27-11-2026).
+  pendingSignatureFileId: text("pending_signature_file_id"),
 });
 
 // 13A. Login attempt log (IP + email throttling)

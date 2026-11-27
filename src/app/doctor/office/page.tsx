@@ -156,6 +156,7 @@ export default function OfficeDoctorPortal() {
   const [showHistory, setShowHistory] = useState(false);
   const [showSignatureDialog, setShowSignatureDialog] = useState(false);
   const [mySignatureId, setMySignatureId] = useState<string | null>(null);
+  const [myPendingSignatureId, setMyPendingSignatureId] = useState<string | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -165,6 +166,7 @@ export default function OfficeDoctorPortal() {
         getMySignature(),
       ]);
       setMySignatureId(sig.fileId);
+      setMyPendingSignatureId(sig.pendingFileId);
       setCamps(data);
       setAliases(aliasList);
       if (data.length > 0) setSelectedCampId(data[0].id);
@@ -277,6 +279,7 @@ export default function OfficeDoctorPortal() {
     }
     if (fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && !followUpDate) return alert("Enter the follow-up date.");
     if (!mySignatureId) {
+      if (myPendingSignatureId) return alert("Your signature is waiting for Super Admin approval. You can sign once it is approved.");
       setShowSignatureDialog(true);
       return;
     }
@@ -709,7 +712,9 @@ export default function OfficeDoctorPortal() {
             {!compact && (
               <div className="flex items-center justify-between text-[11px]">
                 {mySignatureId ? (
-                  <span className="text-emerald-700 font-semibold">Signature saved ✓</span>
+                  <span className="text-emerald-700 font-semibold">Signature approved ✓{myPendingSignatureId ? " (new one pending)" : ""}</span>
+                ) : myPendingSignatureId ? (
+                  <span className="text-amber-700 font-bold">Signature waiting for approval</span>
                 ) : (
                   <span className="text-rose-700 font-bold">No signature saved</span>
                 )}
@@ -860,7 +865,7 @@ export default function OfficeDoctorPortal() {
                 <a href={`/print/summary?camp=${encodeURIComponent(selectedCampId)}&ids=${encodeURIComponent(selectedEmp.id)}&lh=1`} target="_blank" rel="noreferrer" className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold text-center">Print summary</a>
                 <a href={`/print/card?camp=${encodeURIComponent(selectedCampId)}&ids=${encodeURIComponent(selectedEmp.id)}&layout=a4`} target="_blank" rel="noreferrer" className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold text-center">Print card</a>
                 <button type="button" onClick={() => setShowSignatureDialog(true)} className="flex-1 py-2 rounded-lg border border-slate-300 font-semibold">
-                  My signature {mySignatureId ? "✓" : "(not saved)"}
+                  My signature {mySignatureId ? "✓" : myPendingSignatureId ? "(pending approval)" : "(not saved)"}
                 </button>
               </div>
             </>
@@ -893,10 +898,12 @@ export default function OfficeDoctorPortal() {
       {showSignatureDialog && (
         <MySignatureDialog
           currentFileId={mySignatureId}
+          pendingFileId={myPendingSignatureId}
           onClose={() => setShowSignatureDialog(false)}
           onSaved={(id) => {
-            setMySignatureId(id);
+            setMyPendingSignatureId(id);
             setShowSignatureDialog(false);
+            alert("Signature sent to Super Admin for approval.");
           }}
         />
       )}

@@ -80,6 +80,8 @@ export async function createClientWithPackage(formData: {
   /** Client demands 26-11-2026: leave these names off the summary + health card. */
   hideClientNameOnReports?: boolean;
   hideAgencyNameOnReports?: boolean;
+  /** Print the fitness word inside the round stamp. */
+  showFitnessInStamp?: boolean;
   /** Default certificate validity in months (employees may have their own). */
   defaultValidityMonths?: number | string;
   additionalContacts?: AdditionalContact[];
@@ -141,6 +143,7 @@ export async function createClientWithPackage(formData: {
       hideJudgementOnReports: Boolean(formData.hideJudgementOnReports),
       hideClientNameOnReports: Boolean(formData.hideClientNameOnReports),
       hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports),
+      showFitnessInStamp: Boolean(formData.showFitnessInStamp),
       defaultValidityMonths: clientValidity(formData.defaultValidityMonths) ?? 12,
       additionalContacts: cleanContacts,
       isActive: true,
@@ -207,6 +210,8 @@ export async function updateClientWithPackage(formData: {
   /** Client demands 26-11-2026: leave these names off the summary + health card. */
   hideClientNameOnReports?: boolean;
   hideAgencyNameOnReports?: boolean;
+  /** Print the fitness word inside the round stamp. */
+  showFitnessInStamp?: boolean;
   /** Default certificate validity in months (employees may have their own). */
   defaultValidityMonths?: number | string;
   additionalContacts?: AdditionalContact[];
@@ -255,6 +260,7 @@ export async function updateClientWithPackage(formData: {
         ...(formData.hideJudgementOnReports !== undefined ? { hideJudgementOnReports: Boolean(formData.hideJudgementOnReports) } : {}),
         ...(formData.hideClientNameOnReports !== undefined ? { hideClientNameOnReports: Boolean(formData.hideClientNameOnReports) } : {}),
         ...(formData.hideAgencyNameOnReports !== undefined ? { hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports) } : {}),
+        ...(formData.showFitnessInStamp !== undefined ? { showFitnessInStamp: Boolean(formData.showFitnessInStamp) } : {}),
         ...(clientValidity(formData.defaultValidityMonths) !== null ? { defaultValidityMonths: clientValidity(formData.defaultValidityMonths)! } : {}),
         additionalContacts: cleanContacts,
         ...(formData.isActive !== undefined ? { isActive: formData.isActive } : {}),

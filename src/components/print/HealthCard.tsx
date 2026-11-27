@@ -4,6 +4,7 @@
 // result, abnormal first; text shrinks when the package is big. Band 3 always sits at the bottom.
 import type { SummaryData } from "@/lib/summary-report";
 import { COMPANY } from "@/lib/company";
+import { DoctorBlock, RoundStamp, SIGNATURE_BLOCK_CSS, type StampConfig } from "@/components/print/SignatureBlock";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const cardDate = (iso: string) => {
@@ -103,7 +104,7 @@ export function CardFront({ d, qrDataUrl }: { d: SummaryData; qrDataUrl: string 
   );
 }
 
-export function CardBack({ d }: { d: SummaryData }) {
+export function CardBack({ d, stamp, companyName }: { d: SummaryData; stamp: StampConfig; companyName: string }) {
   const c = d.card;
   const cells = c.cells.length ? c.cells : [{ label: "Tests", value: "None in package" }];
   // Fill the last row so every cell has its border.
@@ -161,26 +162,8 @@ export function CardBack({ d }: { d: SummaryData }) {
                 </span>
               </div>
             )}
-            <div className="hc-stamp">
-              <span>{COMPANY.stampName}</span>
-            </div>
-            <div className="hc-doc">
-              {d.doctor?.signatureDataUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={d.doctor.signatureDataUrl} alt="" className="sig" />
-              ) : (
-                <div className="sig-space" />
-              )}
-              {d.doctor ? (
-                <>
-                  <b>{d.doctor.name}</b>
-                  {d.doctor.qualification ? <div>({d.doctor.qualification})</div> : null}
-                  <div>Reg: {d.doctor.regNo}</div>
-                </>
-              ) : (
-                <i>Not signed yet</i>
-              )}
-            </div>
+            <RoundStamp stamp={stamp} word={d.stampWord} size="card" />
+            <DoctorBlock doctor={d.doctor} company={companyName} size="card" />
           </div>
         </div>
       </div>
@@ -190,7 +173,7 @@ export function CardBack({ d }: { d: SummaryData }) {
 }
 
 /** Card styles in real units (mm / pt) so the printed card is exactly CR80. */
-export const CARD_CSS = `
+export const CARD_CSS = SIGNATURE_BLOCK_CSS + `
   .hc-card { width: 85.6mm; height: 53.98mm; background: #fff; border-radius: 3.2mm; overflow: hidden; display: flex; flex-direction: column;
              position: relative; font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; box-sizing: border-box; }
   .hc-card * { box-sizing: border-box; }

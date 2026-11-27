@@ -1292,9 +1292,17 @@ export async function submitOfficeDoctorReview(params: {
         .limit(1)
     )[0];
     // Saved signature (owner decision 26-11-2026); a signature drawn on the page is still accepted.
-    const savedSignature = (await db.select({ id: users.signatureFileId }).from(users).where(eq(users.id, user.id)).limit(1))[0]?.id ?? null;
-    if (!savedSignature && !params.doctorSignatureUrl) {
-      throw new ValidationError("Save your signature first ('My signature'), then sign.");
+    // Only a Super-Admin-APPROVED saved signature can sign (27-11-2026); no per-report drawings.
+    const sig = (
+      await db.select({ id: users.signatureFileId, pending: users.pendingSignatureFileId }).from(users).where(eq(users.id, user.id)).limit(1)
+    )[0];
+    const savedSignature = sig?.id ?? null;
+    if (!savedSignature) {
+      throw new ValidationError(
+        sig?.pending
+          ? "Your signature is waiting for Super Admin approval. You can sign once it is approved."
+          : "Save your signature first ('My signature'); it needs Super Admin approval before you can sign."
+      );
     }
     const examinationDate = indiaDate(cert?.checkedInAt ?? cert?.examinedAt ?? new Date());
     const validityMonths = cert?.ownMonths ?? cert?.clientMonths ?? 12;
@@ -1333,7 +1341,7 @@ export async function submitOfficeDoctorReview(params: {
       clinicalNotes: advice,
       recommendations: advice,
       // TODO(Phase 3/4): signature image to object storage + versioned signed report.
-      doctorSignatureUrl: savedSignature ? null : params.doctorSignatureUrl || null,
+      doctorSignatureUrl: null,
       signatureFileId: savedSignature,
       isSigned: true,
       // Database clock (not the app server's) so it compares reliably with audit timestamps.

@@ -5,9 +5,10 @@
 import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES, isClientScoped } from "@/lib/policy";
-import { buildSummaries, campHidesJudgementFor, type SummaryData, type SummaryRow } from "@/lib/summary-report";
+import { buildSummaries, type SummaryData, type SummaryRow } from "@/lib/summary-report";
 import { COMPANY } from "@/lib/company";
-import { loadSiteSettings, type SiteSettings } from "@/lib/site-settings";
+import { loadSiteSettings, stampImageDataUrl, type SiteSettings } from "@/lib/site-settings";
+import { DoctorBlock, RoundStamp, SIGNATURE_BLOCK_CSS, type StampConfig } from "@/components/print/SignatureBlock";
 import { printDate } from "@/lib/validity";
 import { PrintToolbar } from "@/components/print/PrintToolbar";
 
@@ -24,16 +25,16 @@ export default async function PrintSummaryPage({ searchParams }: { searchParams:
   let signedOnly = one(sp.signed) === "1";
 
   let data: SummaryData[] = [];
-  let hideJudgement = false;
   let site: SiteSettings | null = null;
+  let stamp: StampConfig = { mode: "none", text: "", imageDataUrl: null };
   try {
     const user = await requireUser(PRINT_ROLES);
     if (!campId) throw new AuthError("FORBIDDEN", "Choose a camp to print.");
     await assertCampAccess(user, campId);
     if (isClientScoped(user.role)) signedOnly = true; // clients only ever get signed reports
     data = await buildSummaries(campId, { employeeIds: ids.length ? ids : undefined, signedOnly });
-    hideJudgement = await campHidesJudgementFor(campId);
     site = await loadSiteSettings();
+    stamp = { mode: site.stampMode, text: site.stampText, imageDataUrl: await stampImageDataUrl(site) };
     await writeAudit(user, {
       action: "SUMMARY_PRINTED",
       entityType: "CAMP",
@@ -48,11 +49,11 @@ export default async function PrintSummaryPage({ searchParams }: { searchParams:
 
   return (
     <div className="print-root">
-      <style>{CSS}</style>
+      <style>{CSS + SIGNATURE_BLOCK_CSS}</style>
       <PrintToolbar count={data.length} letterhead={letterhead} signedOnly={signedOnly} unsigned={data.filter((d) => !d.signed).length} />
       {data.length === 0 && <div className="empty">No reports to print{signedOnly ? " (no signed reports yet)" : ""}.</div>}
       {data.map((d) => (
-        <SummaryPage key={d.employeeId} d={d} letterhead={letterhead} hideJudgement={hideJudgement} site={site!} />
+        <SummaryPage key={d.employeeId} d={d} letterhead={letterhead} site={site!} stamp={stamp} />
       ))}
     </div>
   );
@@ -103,7 +104,7 @@ function Col({ title, rows }: { title: string; rows: SummaryRow[] }) {
   );
 }
 
-function SummaryPage({ d, letterhead, hideJudgement, site }: { d: SummaryData; letterhead: boolean; hideJudgement: boolean; site: SiteSettings }) {
+function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhead: boolean; site: SiteSettings; stamp: StampConfig }) {
   const names: SummaryRow[] = [
     ...(d.clientName !== null ? [{ label: "Client Name", value: d.clientName }] : []),
     ...(d.agencyName !== null ? [{ label: "Agency / Contractor", value: d.agencyName }] : []),
@@ -204,33 +205,8 @@ function SummaryPage({ d, letterhead, hideJudgement, site }: { d: SummaryData; l
 
       {letterhead ? (
         <div className="sign">
-          {d.signed ? (
-            <div className="stamp">
-              <span className="ring">{COMPANY.stampName}</span>
-              <span className="word">{!hideJudgement && d.conclusion ? d.conclusion.fitness.split(" – ")[0] : "OHC"}</span>
-            </div>
-          ) : (
-            <span />
-          )}
-          {d.doctor ? (
-            <div className="doc">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {d.doctor.signatureDataUrl && <img src={d.doctor.signatureDataUrl} alt="Signature" className="sigimg" />}
-              <b>{d.doctor.name.toUpperCase()}</b>
-              {d.doctor.qualification && (
-                <>
-                  <br />
-                  {d.doctor.qualification}
-                </>
-              )}
-              <br />
-              REG. NO: {d.doctor.regNo}
-              <br />
-              {site.companyName.toUpperCase()}
-            </div>
-          ) : (
-            <div className="doc muted">Not yet signed by the Office Doctor</div>
-          )}
+          {d.signed ? <RoundStamp stamp={stamp} word={d.stampWord} size="a4" /> : <span />}
+          <DoctorBlock doctor={d.doctor} company={site.companyName} size="a4" />
         </div>
       ) : (
         <div className="sign" />

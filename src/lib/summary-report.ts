@@ -40,6 +40,8 @@ export interface SummaryData {
   diagnostics: SummaryRow[];
   conclusion: { fitness: string; advice: string } | null; // null = hidden by client setting / not signed
   doctor: { name: string; qualification: string; regNo: string; signatureDataUrl: string | null } | null;
+  /** Fitness word for the round stamp — only for clients who want it (and not hiding judgement). */
+  stampWord: string | null;
   /** Health card (I-card) content. */
   card: {
     empCode: string;
@@ -124,6 +126,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         hideAgencyName: clients.hideAgencyNameOnReports,
         hideJudgement: clients.hideJudgementOnReports,
         defaultValidityMonths: clients.defaultValidityMonths,
+        showFitnessInStamp: clients.showFitnessInStamp,
       })
       .from(camps)
       .innerJoin(clients, eq(camps.clientId, clients.id))
@@ -171,7 +174,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
   ]);
   const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
   const doctors = doctorIds.length
-    ? await db.select({ id: users.id, qualification: users.qualification }).from(users).where(inArray(users.id, doctorIds))
+    ? await db.select({ id: users.id, name: users.name, qualification: users.qualification }).from(users).where(inArray(users.id, doctorIds))
     : [];
   const stationOf = new Map<string, string>(live.map((s) => [s.id, s.station as string]));
   const codeOf = new Map<string, string>(live.map((s) => [s.id, s.code]));
@@ -373,13 +376,15 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       doctor:
         signed && review
           ? {
-              name: review.doctorName,
-              // The signing name may already carry the qualification ("Dr X, MBBS"); never print it twice.
-              qualification: doc?.qualification && !review.doctorName.includes(doc.qualification) ? doc.qualification : "",
+              // Signature block (27-11-2026): name, degree, reg no and company as separate text lines.
+              name: doc?.name || review.doctorName,
+              qualification: doc?.qualification || "",
               regNo: review.doctorRegNo,
               signatureDataUrl: await signatureDataUrl(review.signatureFileId),
             }
           : null,
+      stampWord:
+        signed && review && camp.showFitnessInStamp && !camp.hideJudgement ? fitnessLabel(review.fitnessStatus).split(" – ")[0] : null,
     });
   }
   return out;

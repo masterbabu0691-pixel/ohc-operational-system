@@ -8,10 +8,12 @@ import { fileUrl } from "@/lib/upload-client";
 
 export function MySignatureDialog({
   currentFileId,
+  pendingFileId,
   onClose,
   onSaved,
 }: {
   currentFileId: string | null;
+  pendingFileId?: string | null;
   onClose: () => void;
   onSaved: (fileId: string) => void;
 }) {
@@ -101,12 +103,22 @@ export function MySignatureDialog({
         </div>
         {currentFileId && (
           <div className="flex items-center gap-2">
-            <span className="text-slate-500">Current:</span>
+            <span className="font-semibold text-emerald-700">Approved:</span>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={fileUrl(currentFileId)} alt="Current signature" className="h-10 border rounded bg-white" />
+            <img src={fileUrl(currentFileId)} alt="Approved signature" className="h-10 border rounded bg-white" />
           </div>
         )}
-        <p className="text-slate-500">Sign once below (mouse, finger or pen), or upload a photo. It is used for every report you sign.</p>
+        {pendingFileId && (
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-amber-700">Waiting for Super Admin approval:</span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={fileUrl(pendingFileId)} alt="Pending signature" className="h-10 border rounded bg-white" />
+          </div>
+        )}
+        <p className="text-slate-500">
+          Sign once below (mouse, finger or pen), or upload a photo. A Super Admin approves it, then it is used for every report you
+          sign, with your name, degree, registration no. and the company name printed under it. You never need to add a stamp.
+        </p>
         {upload ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={upload} alt="Uploaded signature" className="w-full h-32 object-contain border rounded-xl bg-white" />
@@ -133,7 +145,7 @@ export function MySignatureDialog({
             </label>
           </div>
           <button type="button" onClick={save} disabled={saving} className="px-4 py-2 rounded-lg bg-[#008C8C] text-white font-bold disabled:opacity-50">
-            {saving ? "Saving..." : "Save signature"}
+            {saving ? "Sending..." : "Send for approval"}
           </button>
         </div>
       </div>
