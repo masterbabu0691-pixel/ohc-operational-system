@@ -8,6 +8,7 @@ import {
   rangeLabel,
   resolveFieldKey,
   urineSummary,
+  withTypedParameterNames,
 } from "@/lib/lab-params";
 import { parseLabTextWithAliases } from "@/lib/lab-reader";
 
@@ -124,5 +125,17 @@ describe("reading values from report text", () => {
 
   it("leaves a parameter empty when the report does not contain it", () => {
     expect(parseLabTextWithAliases("Haemoglobin  13.2", lib).sgpt).toBeUndefined();
+  });
+});
+
+describe("new lab test parameters keep the typed name", () => {
+  it("adds unknown parameters with the name as typed and leaves known ones alone", () => {
+    const lib = mergeLibrary([]);
+    const out = withTypedParameterNames(lib, [{ fields: ["Vitamin D", "Hb", "Blood Group", "  "] }, null, { fields: "x" }]);
+    const vit = out.find((p) => p.canonicalKey === "vitaminD");
+    expect(vit?.displayLabel).toBe("Vitamin D");
+    expect(vit?.aliases).toEqual(["Vitamin D"]);
+    expect(out.length).toBe(lib.length + 1);
+    expect(isParamAbnormal("10", vit, "MALE")).toBe(false);
   });
 });

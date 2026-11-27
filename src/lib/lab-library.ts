@@ -5,11 +5,14 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { employees, labParameterAliases, services } from "@/db/schema";
 import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
-import { mergeLibrary, resolveFieldKey, type LabParameter } from "@/lib/lab-params";
+import { mergeLibrary, resolveFieldKey, withTypedParameterNames, type LabParameter } from "@/lib/lab-params";
 
 export async function loadLabLibrary(): Promise<LabParameter[]> {
-  const rows = await db.select().from(labParameterAliases);
-  return mergeLibrary(
+  const [rows, labServices] = await Promise.all([
+    db.select().from(labParameterAliases),
+    db.select({ schemaDefinition: services.schemaDefinition }).from(services).where(eq(services.station, "PATHOLOGY_LAB")),
+  ]);
+  const merged = mergeLibrary(
     rows.map((r) => ({
       canonicalKey: r.canonicalKey,
       displayLabel: r.displayLabel,
@@ -26,6 +29,7 @@ export async function loadLabLibrary(): Promise<LabParameter[]> {
       reviewedAt: r.reviewedAt,
     }))
   );
+  return withTypedParameterNames(merged, labServices.map((s) => s.schemaDefinition));
 }
 
 export interface LabTest {

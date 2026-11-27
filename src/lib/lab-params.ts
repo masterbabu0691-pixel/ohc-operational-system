@@ -250,3 +250,26 @@ export const CARD_LABELS: Record<string, string> = {
   totalCholesterol: "T.Chol", triglycerides: "TG", hdl: "HDL", ldl: "LDL", vldl: "VLDL", tcHdlRatio: "TC/HDL",
   widal: "Widal",
 };
+
+/**
+ * A parameter typed on a new lab test (e.g. "Vitamin D") that has no library entry yet is
+ * shown with the name as typed, not the internal key ("vitaminD"). Its unit and normal range
+ * can be added later in the test catalogue; until then it has no range.
+ */
+export function withTypedParameterNames(library: LabParameter[], schemaDefinitions: unknown[]): LabParameter[] {
+  const known = new Set(library.map((p) => p.canonicalKey));
+  const extra: LabParameter[] = [];
+  for (const def of schemaDefinitions) {
+    const fields = (def as { fields?: unknown })?.fields;
+    if (!Array.isArray(fields)) continue;
+    for (const raw of fields) {
+      const typed = String(raw ?? "").trim();
+      if (!typed) continue;
+      const key = resolveFieldKey(typed, known);
+      if (!key || key === "bloodGroup" || known.has(key)) continue;
+      known.add(key);
+      extra.push({ canonicalKey: key, displayLabel: typed, aliases: [typed] } as LabParameter);
+    }
+  }
+  return extra.length ? [...library, ...extra] : library;
+}
