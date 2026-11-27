@@ -255,7 +255,7 @@ export default function ReceptionPage() {
   });
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 md:p-8 space-y-6">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 md:p-8 space-y-6">
       <div className="max-w-6xl mx-auto space-y-6">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
 
@@ -266,10 +266,10 @@ export default function ReceptionPage() {
               <UserCheck className="w-4 h-4" />
               <span>Camp Gateway Desk</span>
             </div>
-            <h1 className="text-2xl font-black text-[#002642] tracking-tight mt-0.5">
+            <h1 className="text-lg sm:text-2xl font-black text-[#002642] tracking-tight mt-0.5">
               Reception Check-In & Anthropometry
             </h1>
-            <p className="text-xs text-slate-500">
+            <p className="hidden sm:block text-xs text-slate-500">
               Pre-registered check-in, on-site walk-in registration, Height/Weight/BMI, and special desk assignment.
             </p>
           </div>
@@ -278,7 +278,7 @@ export default function ReceptionPage() {
             <select
               value={selectedCampId}
               onChange={(e) => setSelectedCampId(e.target.value)}
-              className="px-3 py-2 bg-white border-2 border-slate-300 rounded-xl text-xs font-bold text-[#002642] outline-none"
+              className="w-full sm:w-auto px-3 py-2.5 sm:py-2 bg-white border-2 border-slate-300 rounded-xl text-sm sm:text-xs font-bold text-[#002642] outline-none"
             >
               {camps.map((camp) => (
                 <option key={camp.id} value={camp.id}>
@@ -289,7 +289,7 @@ export default function ReceptionPage() {
 
             <button
               onClick={handleOpenWalkIn}
-              className="px-3.5 py-2 bg-[#002642] hover:bg-[#001e38] text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition"
+              className="flex-1 sm:flex-none justify-center px-3.5 py-3 sm:py-2 bg-[#002642] hover:bg-[#001e38] text-white rounded-xl text-sm sm:text-xs font-bold shadow-xs flex items-center space-x-1.5 transition"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>+ On-Site Walk-In</span>
@@ -297,7 +297,7 @@ export default function ReceptionPage() {
 
             <button
               onClick={loadEmployees}
-              className="p-2 border border-slate-300 bg-white rounded-xl hover:bg-slate-50 text-slate-600 shadow-xs"
+              className="p-3 sm:p-2 border border-slate-300 bg-white rounded-xl hover:bg-slate-50 text-slate-600 shadow-xs"
               title="Refresh Queue"
             >
               <RefreshCw className="w-4 h-4" />
@@ -314,14 +314,14 @@ export default function ReceptionPage() {
               placeholder="Search Name, Emp Code, Agency..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 bg-white border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#008C8C] outline-none"
+              className="w-full pl-9 pr-3 py-2.5 sm:py-2 bg-white border border-slate-300 rounded-xl text-sm sm:text-xs focus:ring-2 focus:ring-[#008C8C] outline-none"
             />
           </div>
 
-          <div className="flex items-center bg-slate-200/70 p-1 rounded-xl text-xs font-bold">
+          <div className="w-full sm:w-auto flex items-center bg-slate-200/70 p-1 rounded-xl text-xs font-bold">
             <button
               onClick={() => setActiveTab("pending")}
-              className={`px-4 py-1.5 rounded-lg transition ${
+              className={`flex-1 sm:flex-none px-4 py-2 sm:py-1.5 rounded-lg transition ${
                 activeTab === "pending"
                   ? "bg-white text-[#002642] shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -336,7 +336,7 @@ export default function ReceptionPage() {
             </button>
             <button
               onClick={() => setActiveTab("checked_in")}
-              className={`px-4 py-1.5 rounded-lg transition ${
+              className={`flex-1 sm:flex-none px-4 py-2 sm:py-1.5 rounded-lg transition ${
                 activeTab === "checked_in"
                   ? "bg-white text-emerald-700 shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -432,8 +432,8 @@ export default function ReceptionPage() {
 
       {/* Check-In Modal: Height / Weight / BMI & Special Desk Assignment */}
       {selectedEmp && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl space-y-5 max-h-[94vh] sm:max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-black text-[#002642]">Reception Check-In</h3>
@@ -564,11 +564,11 @@ export default function ReceptionPage() {
               </div>
             </div>
 
-            <div className="flex space-x-3 pt-3">
+            <div className="sticky bottom-0 -mx-4 sm:mx-0 px-4 sm:px-0 py-3 bg-white border-t border-slate-100 sm:border-0 flex space-x-3">
               <button
                 type="button"
                 onClick={() => setSelectedEmp(null)}
-                className="flex-1 py-2.5 border border-slate-300 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50"
+                className="flex-1 py-3.5 sm:py-2.5 border border-slate-300 text-slate-700 rounded-xl text-sm sm:text-xs font-semibold hover:bg-slate-50"
               >
                 Cancel
               </button>
@@ -576,7 +576,7 @@ export default function ReceptionPage() {
                 type="button"
                 onClick={handleConfirmCheckIn}
                 disabled={isSubmitting}
-                className="flex-1 py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-md transition disabled:opacity-50"
+                className="flex-[2] sm:flex-1 py-3.5 sm:py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-sm sm:text-xs font-bold shadow-md transition disabled:opacity-50"
               >
                 {isSubmitting ? "Allocating UHID..." : "Check In & Push to Queues"}
               </button>
@@ -587,10 +587,10 @@ export default function ReceptionPage() {
 
       {/* On-Site Walk-In Registration Modal */}
       {showWalkInModal && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleConfirmWalkIn}
-            className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto"
+            className="bg-white rounded-t-2xl sm:rounded-2xl max-w-lg w-full p-4 sm:p-6 shadow-2xl space-y-4 max-h-[94vh] sm:max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -759,18 +759,18 @@ export default function ReceptionPage() {
               </div>
             </div>
 
-            <div className="flex space-x-3 pt-2">
+            <div className="sticky bottom-0 -mx-4 sm:mx-0 px-4 sm:px-0 py-3 bg-white border-t border-slate-100 sm:border-0 flex space-x-3">
               <button
                 type="button"
                 onClick={() => setShowWalkInModal(false)}
-                className="flex-1 py-2.5 border border-slate-300 text-slate-700 rounded-xl text-xs font-semibold"
+                className="flex-1 py-3.5 sm:py-2.5 border border-slate-300 text-slate-700 rounded-xl text-sm sm:text-xs font-semibold"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex-1 py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-md disabled:opacity-50"
+                className="flex-[2] sm:flex-1 py-3.5 sm:py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-sm sm:text-xs font-bold shadow-md disabled:opacity-50"
               >
                 {isSubmitting ? "Registering..." : "Register & Push to Queues"}
               </button>
@@ -781,8 +781,8 @@ export default function ReceptionPage() {
 
       {/* Optional Token Slip Modal */}
       {lastSlip && (
-        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white rounded-t-2xl sm:rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="text-[10px] font-bold text-[#008C8C] uppercase tracking-wider">Camp Token (Optional)</span>
               <button onClick={() => setLastSlip(null)} className="text-slate-400 hover:text-slate-600">

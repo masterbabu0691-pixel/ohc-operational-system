@@ -84,7 +84,7 @@ export default function ExitDeskPage() {
   const pending = selected?.pending ?? [];
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-6">
+    <div className="min-h-screen bg-slate-50 p-3 sm:p-6">
       <div className="max-w-4xl mx-auto space-y-5">
         <BackButton fallbackHref="/reception" label="Back" />
 
@@ -94,7 +94,7 @@ export default function ExitDeskPage() {
               <LogOut className="w-4 h-4" />
               Exit / Check-out Desk
             </div>
-            <h1 className="text-2xl font-black text-[#002642]">Check employees out of the camp</h1>
+            <h1 className="text-lg sm:text-2xl font-black text-[#002642]">Check employees out of the camp</h1>
             <p className="text-xs text-slate-500">Anyone leaving with pending stations is recorded as ESCAPED.</p>
           </div>
           <select
@@ -104,7 +104,7 @@ export default function ExitDeskPage() {
               setResults([]);
               setSelected(null);
             }}
-            className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm font-semibold"
+            className="w-full sm:w-auto px-3 py-2.5 sm:py-2 bg-white border border-slate-300 rounded-xl text-sm font-semibold"
           >
             {camps.map((c) => (
               <option key={c.id} value={c.id}>
@@ -152,7 +152,7 @@ export default function ExitDeskPage() {
               <button
                 key={v.id}
                 onClick={() => setSelected(v)}
-                className="w-full text-left px-4 py-3 hover:bg-slate-50 flex justify-between"
+                className="w-full text-left px-4 py-3.5 sm:py-3 hover:bg-slate-50 flex flex-col sm:flex-row sm:justify-between gap-0.5"
               >
                 <span className="font-semibold text-[#002642]">{v.fullName}</span>
                 <span className="text-xs text-slate-500 font-mono">
@@ -164,7 +164,7 @@ export default function ExitDeskPage() {
         )}
 
         {selected && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-sm">
             <div className="flex flex-wrap justify-between gap-2">
               <div>
                 <div className="text-lg font-black text-[#002642]">{selected.fullName}</div>
@@ -243,21 +243,21 @@ export default function ExitDeskPage() {
                       placeholder="Reason (e.g. refused X-ray, left for shift)"
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm"
                     />
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex gap-2">
                       <button
                         onClick={() => {
                           setSelected(null);
                           setMessage({ kind: "ok", text: "Employee sent back to pending stations." });
                           inputRef.current?.focus();
                         }}
-                        className="px-5 py-3 bg-[#008C8C] text-white rounded-xl font-bold"
+                        className="flex-1 sm:flex-none px-4 sm:px-5 py-3.5 sm:py-3 bg-[#008C8C] text-white rounded-xl font-bold text-sm"
                       >
                         Send back to stations
                       </button>
                       <button
                         disabled={busy || !reason.trim()}
                         onClick={doExit}
-                        className="px-5 py-3 bg-rose-600 text-white rounded-xl font-bold disabled:opacity-40"
+                        className="flex-1 sm:flex-none px-4 sm:px-5 py-3.5 sm:py-3 bg-rose-600 text-white rounded-xl font-bold text-sm disabled:opacity-40"
                       >
                         Check out as ESCAPED
                       </button>
@@ -267,7 +267,7 @@ export default function ExitDeskPage() {
                   <button
                     disabled={busy}
                     onClick={doExit}
-                    className="w-full sm:w-auto px-6 py-3 bg-emerald-600 text-white rounded-xl font-bold disabled:opacity-40"
+                    className="w-full sm:w-auto px-6 py-4 sm:py-3 bg-emerald-600 text-white rounded-xl font-bold disabled:opacity-40"
                   >
                     All stations done: check out
                   </button>
