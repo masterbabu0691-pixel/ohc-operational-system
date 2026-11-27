@@ -72,6 +72,18 @@ export default function PhlebotomyStationPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const barcodeRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const quickScanRef = useRef<HTMLInputElement | null>(null);
+
+  // Continuous scanning (Urine verify + Handover): the camera stays open and reads container after
+  // container, like a warehouse scanner. Same code again within a few seconds is ignored.
+  type ScanLogItem = { code: string; status: "ok" | "warn" | "error"; text: string; at: number };
+  const [scanLog, setScanLog] = useState<ScanLogItem[]>([]);
+  const lastScanRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+  const scanBusyRef = useRef(false);
+  const detectedHandlerRef = useRef<(raw: string) => Promise<void>>(async () => {});
+  const isContinuous = mode === "VERIFY_URINE" || mode === "HANDOVER";
+  const pushScanLog = (item: Omit<ScanLogItem, "at">) =>
+    setScanLog((prev) => [{ ...item, at: Date.now() }, ...prev].slice(0, 200));
 
   const playScannerBeep = () => {
     try {
@@ -90,6 +102,30 @@ export default function PhlebotomyStationPage() {
       osc.stop(ctx.currentTime + 0.12);
     } catch {}
   };
+
+  // Low buzz = problem (not found / duplicate), so staff notice without looking at the screen.
+  const playErrorBuzz = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "square";
+      osc.frequency.setValueAtTime(220, ctx.currentTime);
+      gain.gain.setValueAtTime(0.25, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.35);
+    } catch {}
+  };
+
+  // Keep the scan box focused on the Urine / Handover tabs so a handheld scanner works hands-free.
+  useEffect(() => {
+    if (isContinuous && !isLiveScanning) setTimeout(() => quickScanRef.current?.focus(), 100);
+  }, [mode, isLiveScanning, isContinuous]);
 
   useEffect(() => {
     async function load() {
@@ -113,6 +149,11 @@ export default function PhlebotomyStationPage() {
   useEffect(() => {
     loadList();
   }, [selectedCampId]);
+
+  useEffect(() => {
+    setScanLog([]);
+    lastScanRef.current = { code: "", at: 0 };
+  }, [mode, selectedCampId]);
 
   const handleSelectEmp = (emp: any) => {
     setSelectedEmp(emp);
@@ -154,22 +195,64 @@ export default function PhlebotomyStationPage() {
 
   const handleBarcodeDetected = async (rawText: string) => {
     const cleanCode = rawText.trim().toUpperCase();
-    playScannerBeep();
-    if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
-    setIsLiveScanning(false);
+    if (!cleanCode) return;
 
     if (mode === "COLLECTION") {
+      playScannerBeep();
+      if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+      setIsLiveScanning(false);
       setBarcodeInput(cleanCode);
       setSuccessBanner(`✓ Scanned & Auto-Filled Barcode: ${cleanCode}`);
       await validateBarcodeInstant(cleanCode);
-    } else if (mode === "VERIFY_URINE") {
-      setQuickScanInput(cleanCode);
-      await handleVerifyUrineLookup(cleanCode, true);
-    } else if (mode === "HANDOVER") {
-      setQuickScanInput(cleanCode);
-      await handleHandoverScanLookup(cleanCode);
+      return;
+    }
+
+    // Continuous modes (camera): ignore the same container while it stays in view; one lookup at a time
+    // (the camera simply reads it again if it was busy).
+    const now = Date.now();
+    if (scanBusyRef.current) return;
+    if (lastScanRef.current.code === cleanCode && now - lastScanRef.current.at < 2500) {
+      lastScanRef.current.at = now;
+      return;
+    }
+    lastScanRef.current = { code: cleanCode, at: now };
+    scanBusyRef.current = true;
+    try {
+      await processContinuousScan(cleanCode);
+    } finally {
+      scanBusyRef.current = false;
     }
   };
+
+  const processContinuousScan = async (cleanCode: string) => {
+    const result =
+      mode === "VERIFY_URINE" ? await handleVerifyUrineLookup(cleanCode, true) : await handleHandoverScanLookup(cleanCode);
+    if (result.status === "error") {
+      playErrorBuzz();
+      if (navigator.vibrate) navigator.vibrate([300]);
+    } else {
+      playScannerBeep();
+      if (navigator.vibrate) navigator.vibrate(result.status === "ok" ? [80] : [80, 60, 80]);
+    }
+  };
+
+  // Handheld scanner / typed code + Enter: the box clears at once so the next scan starts clean, and
+  // codes wait in line (a fast scanner can send the next one before the last lookup has finished).
+  const manualQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastManualRef = useRef<{ code: string; at: number }>({ code: "", at: 0 });
+  const handleManualScan = (raw: string) => {
+    const cleanCode = raw.trim().toUpperCase();
+    setQuickScanInput("");
+    if (!cleanCode) return;
+    const now = Date.now();
+    if (lastManualRef.current.code === cleanCode && now - lastManualRef.current.at < 1500) {
+      pushScanLog({ code: cleanCode, status: "warn", text: "Same code scanned twice – counted once" });
+      return;
+    }
+    lastManualRef.current = { code: cleanCode, at: now };
+    manualQueueRef.current = manualQueueRef.current.then(() => processContinuousScan(cleanCode)).catch(() => {});
+  };
+  detectedHandlerRef.current = handleBarcodeDetected;
 
   // Ultra-Fast Camera Loop: Native Hardware BarcodeDetector first (~20ms), ZXing targeted fallback
   useEffect(() => {
@@ -243,8 +326,9 @@ export default function PhlebotomyStationPage() {
               if (videoRef.current.readyState >= 2) {
                 const results = await detector.detect(videoRef.current);
                 if (results && results.length > 0 && isSubscribed) {
-                  await handleBarcodeDetected(results[0].rawValue);
-                  return;
+                  await detectedHandlerRef.current(results[0].rawValue);
+                  // Collection closes the camera after one scan; Urine/Handover keep scanning.
+                  if (!continuousRef.current) return;
                 }
               }
             } catch {}
@@ -265,7 +349,7 @@ export default function PhlebotomyStationPage() {
         const codeReader = new BrowserMultiFormatReader(hints, { delayBetweenScanAttempts: 100 });
         const controls = await codeReader.decodeFromVideoElement(videoRef.current!, (result) => {
           if (result && isSubscribed) {
-            handleBarcodeDetected(result.getText());
+            detectedHandlerRef.current(result.getText());
           }
         });
         scannerControlsRef.current = controls;
@@ -293,6 +377,9 @@ export default function PhlebotomyStationPage() {
       }
     };
   }, [isLiveScanning]);
+
+  const continuousRef = useRef(false);
+  continuousRef.current = isContinuous;
 
   const toggleTorch = async () => {
     if (streamRef.current) {
@@ -389,51 +476,80 @@ export default function PhlebotomyStationPage() {
     if (res.success) setSuccessBanner("Barcode unlock request sent to Camp Coordinator Desk.");
   };
 
-  const handleVerifyUrineLookup = async (code: string, markUrine: boolean) => {
-    if (!code.trim() || !selectedCampId) return;
+  type ScanResult = { status: "ok" | "warn" | "error" };
+
+  const handleVerifyUrineLookup = async (code: string, markUrine: boolean): Promise<ScanResult> => {
+    const clean = code.trim().toUpperCase();
+    if (!clean || !selectedCampId) return { status: "error" };
     setErrorBanner("");
+    setSuccessBanner("");
+    setQuickScanInput("");
     const res = await lookupAndVerifySampleByBarcode({
       campId: selectedCampId,
-      scannedBarcode: code,
+      scannedBarcode: clean,
       markUrineCollected: markUrine,
     });
     if (res.success && res.employee) {
       setVerifiedUrineEmp(res.employee);
-      setSuccessBanner(
-        res.urineUpdated
-          ? `✓ Urine marked COLLECTED for ${res.employee.fullName} (${res.employee.uhid})!`
-          : `Matched: ${res.employee.fullName} (${res.employee.uhid})`
-      );
-      loadList();
-    } else {
-      setErrorBanner(res.error || "Barcode not found in this camp.");
+      if (res.urineUpdated) {
+        const text = `✓ Urine marked COLLECTED for ${res.employee.fullName} (${res.employee.uhid})`;
+        setSuccessBanner(text);
+        pushScanLog({ code: clean, status: "ok", text: `${res.employee.fullName} · urine verified` });
+        loadList();
+        return { status: "ok" };
+      }
+      const text = `${res.employee.fullName} (${res.employee.uhid}) – urine was already verified earlier`;
+      setSuccessBanner(text);
+      pushScanLog({ code: clean, status: "warn", text: `${res.employee.fullName} · already verified` });
+      return { status: "warn" };
     }
+    const err = res.error || "Barcode not found in this camp.";
+    setErrorBanner(err);
+    pushScanLog({ code: clean, status: "error", text: err });
+    return { status: "error" };
   };
 
-  const handleHandoverScanLookup = async (code: string) => {
-    if (!code.trim() || !selectedCampId) return;
+  // Ids already in the current batch (a ref, so back-to-back camera scans see the latest list).
+  const handoverIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    handoverIdsRef.current = new Set(handoverScannedEmps.map((e) => e.id));
+  }, [handoverScannedEmps]);
+
+  const handleHandoverScanLookup = async (code: string): Promise<ScanResult> => {
+    const clean = code.trim().toUpperCase();
+    if (!clean || !selectedCampId) return { status: "error" };
     setErrorBanner("");
+    setSuccessBanner("");
+    setQuickScanInput("");
     const res = await lookupAndVerifySampleByBarcode({
       campId: selectedCampId,
-      scannedBarcode: code,
+      scannedBarcode: clean,
       markUrineCollected: false,
     });
     if (res.success && res.employee) {
-      setHandoverScannedEmps((prev) => {
-        if (prev.some((e) => e.id === res.employee.id)) return prev;
-        return [res.employee, ...prev];
-      });
-      setQuickScanInput("");
+      if (handoverIdsRef.current.has(res.employee.id)) {
+        const text = `${res.employee.fullName} (${clean}) is already in this batch.`;
+        setErrorBanner(text);
+        pushScanLog({ code: clean, status: "error", text: `${res.employee.fullName} · already in this batch` });
+        return { status: "error" };
+      }
+      handoverIdsRef.current.add(res.employee.id);
+      setHandoverScannedEmps((prev) => (prev.some((e) => e.id === res.employee.id) ? prev : [res.employee, ...prev]));
       if (res.employee.handoverVerified) {
         setErrorBanner(
-          `⚠️ BATCH DUPLICATION FLAG: ${res.employee.fullName} (${code}) was already handed over in Batch #${res.employee.handoverBatchNumber} (Rider: ${res.employee.handoverRiderName}).`
+          `⚠️ BATCH DUPLICATION FLAG: ${res.employee.fullName} (${clean}) was already handed over in Batch #${res.employee.handoverBatchNumber} (Rider: ${res.employee.handoverRiderName}).`
         );
-      } else {
-        setSuccessBanner(`✓ Added ${res.employee.fullName} (${code}) to Handover Batch.`);
+        pushScanLog({ code: clean, status: "warn", text: `${res.employee.fullName} · added, but already in Batch #${res.employee.handoverBatchNumber}` });
+        return { status: "warn" };
       }
-    } else {
-      setErrorBanner(res.error || "Barcode not found in this camp.");
+      setSuccessBanner(`✓ Added ${res.employee.fullName} (${clean}) to Handover Batch.`);
+      pushScanLog({ code: clean, status: "ok", text: `${res.employee.fullName} · added to batch` });
+      return { status: "ok" };
     }
+    const err = res.error || "Barcode not found in this camp.";
+    setErrorBanner(err);
+    pushScanLog({ code: clean, status: "error", text: err });
+    return { status: "error" };
   };
 
   const handleConfirmHandover = async () => {
@@ -575,7 +691,46 @@ export default function PhlebotomyStationPage() {
             </div>
           </div>
 
-          <div className="text-center text-white/80 text-xs pb-2">Point camera at vial or zip-bag barcode</div>
+          {isContinuous ? (
+            <div className="w-full max-w-sm mx-auto space-y-2 pb-1">
+              {scanLog[0] && (
+                <div
+                  className={`rounded-2xl px-4 py-3 text-sm font-black ${
+                    scanLog[0].status === "ok" ? "bg-emerald-500 text-white" : scanLog[0].status === "warn" ? "bg-amber-400 text-amber-950" : "bg-rose-600 text-white"
+                  }`}
+                >
+                  <div className="font-mono text-[11px] opacity-80">{scanLog[0].code}</div>
+                  <div>{scanLog[0].text}</div>
+                </div>
+              )}
+              <div className="max-h-28 overflow-y-auto space-y-1">
+                {scanLog.slice(1, 6).map((l) => (
+                  <div key={l.at} className="flex items-center gap-2 text-[11px] text-white/80">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${l.status === "ok" ? "bg-emerald-400" : l.status === "warn" ? "bg-amber-300" : "bg-rose-500"}`} />
+                    <span className="font-mono">{l.code}</span>
+                    <span className="truncate">{l.text}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-white text-xs font-bold">
+                  {mode === "VERIFY_URINE"
+                    ? `${scanLog.filter((l) => l.status === "ok").length} verified this session`
+                    : `${handoverScannedEmps.length} in this batch`}
+                  <div className="text-white/60 font-normal">Keep scanning – the camera stays on</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsLiveScanning(false)}
+                  className="px-6 py-3 rounded-xl bg-white text-[#002642] text-sm font-black"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="text-center text-white/80 text-xs pb-2">Point camera at vial or zip-bag barcode</div>
+          )}
         </div>
       )}
 
@@ -793,22 +948,35 @@ export default function PhlebotomyStationPage() {
 
         {/* MODE 2: SCAN-TO-VERIFY URINE */}
         {mode === "VERIFY_URINE" && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4 max-w-2xl">
-            <h2 className="text-lg font-black text-[#002642]">Scan-to-Verify Dropped Urine (Selected Camp Only)</h2>
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs space-y-4 max-w-2xl">
+            <h2 className="text-base sm:text-lg font-black text-[#002642]">Scan-to-Verify Dropped Urine (Selected Camp Only)</h2>
+            <p className="text-xs text-slate-500">
+              Open the camera once and scan container after container, or use a handheld scanner – the box below stays ready.
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsLiveScanning(true)}
+              className="w-full sm:w-auto px-5 py-3.5 bg-rose-600 text-white rounded-xl text-sm font-black flex items-center justify-center space-x-2"
+            >
+              <Smartphone className="w-5 h-5" />
+              <span>Start continuous scanning</span>
+            </button>
             <div className="flex flex-wrap gap-2">
               <input
+                ref={quickScanRef}
                 type="text"
-                placeholder="Scan or type barcode..."
+                placeholder="Handheld scanner / type barcode + Enter"
                 value={quickScanInput}
                 onChange={(e) => setQuickScanInput(e.target.value.toUpperCase())}
-                onKeyDown={(e) => e.key === "Enter" && handleVerifyUrineLookup(quickScanInput, true)}
-                className="flex-1 min-w-[200px] px-3 py-2 border-2 border-amber-500 rounded-xl text-sm font-mono font-bold uppercase"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleManualScan(e.currentTarget.value);
+                  }
+                }}
+                className="flex-1 min-w-[200px] px-3 py-2.5 border-2 border-amber-500 rounded-xl text-sm font-mono font-bold uppercase"
               />
-              <button type="button" onClick={() => setIsLiveScanning(true)} className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5">
-                <Smartphone className="w-4 h-4" />
-                <span>Live Scanner</span>
-              </button>
-              <button type="button" onClick={() => handleVerifyUrineLookup(quickScanInput, true)} className="px-4 py-2 bg-amber-600 text-white rounded-xl text-xs font-bold">
+              <button type="button" onClick={() => handleManualScan(quickScanInput)} className="px-4 py-2.5 bg-amber-600 text-white rounded-xl text-xs font-bold">
                 Verify & Mark Urine
               </button>
             </div>
@@ -818,15 +986,32 @@ export default function PhlebotomyStationPage() {
                 <div>Agency: {verifiedUrineEmp.agencyName} • Blood: {verifiedUrineEmp.bloodCollected ? "DONE" : "PENDING"} • Urine: {verifiedUrineEmp.urineCollected ? "DONE" : "PENDING"}</div>
               </div>
             )}
+            {scanLog.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-slate-600">
+                  This session: {scanLog.filter((l) => l.status === "ok").length} verified
+                  {scanLog.some((l) => l.status === "error") && ` · ${scanLog.filter((l) => l.status === "error").length} problem(s)`}
+                </div>
+                <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                  {scanLog.map((l) => (
+                    <div key={l.at} className="px-3 py-2 flex items-center gap-2 text-xs">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${l.status === "ok" ? "bg-emerald-500" : l.status === "warn" ? "bg-amber-400" : "bg-rose-600"}`} />
+                      <span className="font-mono text-slate-500">{l.code}</span>
+                      <span className={`truncate ${l.status === "error" ? "text-rose-700 font-bold" : "text-slate-700"}`}>{l.text}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
         {/* MODE 3: LAB HANDOVER (MULTI-BATCH + CARRIED SAMPLES EXCEL) */}
         {mode === "HANDOVER" && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-5">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 className="text-lg font-black text-[#002642]">Bulk Lab Handover (Multi-Batch + Dual Ack)</h2>
+                <h2 className="text-base sm:text-lg font-black text-[#002642]">Bulk Lab Handover (Multi-Batch + Dual Ack)</h2>
                 <p className="text-xs text-slate-500">Exports ONLY carried/collected samples in DDMMYYYY, HHMMSS format.</p>
               </div>
               <button
@@ -859,20 +1044,30 @@ export default function PhlebotomyStationPage() {
               </div>
             </div>
 
+            <button
+              type="button"
+              onClick={() => setIsLiveScanning(true)}
+              className="w-full sm:w-auto px-5 py-3.5 bg-rose-600 text-white rounded-xl text-sm font-black flex items-center justify-center space-x-2"
+            >
+              <Smartphone className="w-5 h-5" />
+              <span>Start continuous scanning</span>
+            </button>
             <div className="flex flex-wrap gap-2">
               <input
+                ref={quickScanRef}
                 type="text"
-                placeholder="Scan sample barcode into handover box..."
+                placeholder="Handheld scanner / type barcode + Enter"
                 value={quickScanInput}
                 onChange={(e) => setQuickScanInput(e.target.value.toUpperCase())}
-                onKeyDown={(e) => e.key === "Enter" && handleHandoverScanLookup(quickScanInput)}
-                className="flex-1 min-w-[200px] px-3 py-2 border-2 border-indigo-500 rounded-xl text-sm font-mono font-bold uppercase"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleManualScan(e.currentTarget.value);
+                  }
+                }}
+                className="flex-1 min-w-[200px] px-3 py-2.5 border-2 border-indigo-500 rounded-xl text-sm font-mono font-bold uppercase"
               />
-              <button type="button" onClick={() => setIsLiveScanning(true)} className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5">
-                <Smartphone className="w-4 h-4" />
-                <span>Scan via Camera</span>
-              </button>
-              <button type="button" onClick={() => handleHandoverScanLookup(quickScanInput)} className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold">
+              <button type="button" onClick={() => handleManualScan(quickScanInput)} className="px-4 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-bold">
                 Add to Handover
               </button>
             </div>
