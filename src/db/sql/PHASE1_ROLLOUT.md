@@ -233,3 +233,10 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 - The Camp Coordinator signs "Camp completed – data verified" on the coordinator page.
 - It shows the open items (still inside, escaped, reports pending, specialist pending, final reports not signed). A note is required if any are open.
 - The sign-off is printed on the Excel Summary sheet. Only Super Admin can reopen it (with a reason), and it is audited.
+
+## 0017 – Desks added in settings (27-11-2026)
+- File: `0017_dynamic_desks.sql` (rollback: `0017_dynamic_desks.rollback.sql`).
+- Run the `ALTER TYPE role ADD VALUE IF NOT EXISTS 'DESK_STAFF';` line FIRST and ON ITS OWN (not inside a transaction), then the `BEGIN … COMMIT` block.
+- Changes the station columns (services, station_checklist, diagnostic_records, correction_requests, users.assigned_station) from the fixed `station_type` list to plain text. Existing values stay exactly the same.
+- Rollback works only while no added desk (`DESK_…`) has been used; it refuses otherwise.
+- After deploy: Super Admin → Menu → Desks & Samples to add desks. Their tests appear in Client Manager under group 5.

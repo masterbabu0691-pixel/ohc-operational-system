@@ -33,7 +33,9 @@ import {
   OVERSIGHT_READ_ROLES,
   canManageUser,
   isClientScoped,
+  type Station,
 } from "@/lib/policy";
+import { assertKnownStation, loadDesk } from "@/lib/desk-store";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 import { loadSpecialistConfig } from "@/lib/specialist-config";
 import { getCampServiceConfig } from "@/lib/camp-config";
@@ -59,7 +61,7 @@ export async function createOrUpdateService(data: {
   name: string;
   mainCategory?: string;
   subCategory?: string;
-  station: (typeof stationTypeEnum.enumValues)[number];
+  station: Station;
   fields: string[];
   isActive?: boolean;
 }) {
@@ -68,7 +70,7 @@ export async function createOrUpdateService(data: {
     const code = String(data.code || "").toUpperCase().trim();
     const name = String(data.name || "").trim();
     if (!code || !name) throw new ValidationError("Service code and name are required.");
-    if (!stationTypeEnum.enumValues.includes(data.station)) throw new ValidationError("Invalid station.");
+    await assertKnownStation(String(data.station ?? ""));
     const fields = (data.fields || []).map((f) => String(f).trim()).filter(Boolean);
 
     const serviceId = data.id || `srv_${nanoid(8)}`;
@@ -200,7 +202,7 @@ export async function createOrUpdateUser(data: {
   password?: string;
   role: (typeof roleEnum.enumValues)[number];
   assignedClientId?: string;
-  assignedStation?: (typeof stationTypeEnum.enumValues)[number] | null;
+  assignedStation?: Station | null;
   isActive?: boolean;
   qualification?: string;
   registrationNumber?: string;
@@ -266,7 +268,18 @@ export async function createOrUpdateUser(data: {
       throw new ValidationError(`A password (min ${MIN_PASSWORD_LENGTH} characters) is required for new accounts.`);
     }
 
-    const assignedStation = data.role === "DIAGNOSTIC_TECHNICIAN" ? data.assignedStation || null : null;
+    let assignedStation: Station | null = null;
+    if (data.role === "DIAGNOSTIC_TECHNICIAN" && data.assignedStation) {
+      assignedStation = await assertKnownStation(String(data.assignedStation));
+    }
+    if (data.role === "DESK_STAFF") {
+      // A desk's own new role (e.g. "Dental Technician"): always pinned to that one desk.
+      const desk = data.assignedStation ? await loadDesk(String(data.assignedStation)) : undefined;
+      if (!desk || !desk.active || desk.staffMode !== "NEW_ROLE") {
+        throw new ValidationError("Choose the desk this person works at (a desk set up with its own new role).");
+      }
+      assignedStation = desk.code;
+    }
     const isActive = data.isActive ?? existing?.isActive ?? true;
     let specialty: string | null = null;
     if (data.role === "SPECIALIST_DOCTOR") {

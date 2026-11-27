@@ -2,6 +2,7 @@
 // Server-side authorization boundary. Every server action must call one of these
 // before reading or writing data. Client-side role checks are NOT security.
 import { cache } from "react";
+import { loadDesk } from "@/lib/desk-store";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { camps, employees, users } from "@/db/schema";
@@ -168,8 +169,13 @@ export async function assertEmployeesInCamp(user: AuthUser, employeeIds: string[
   return camp;
 }
 
+/** For a desk added in settings, its settings (who works there); undefined for built-in desks. */
+async function deskFor(station: Station) {
+  return station.startsWith("DESK_") ? loadDesk(station) : undefined;
+}
+
 export async function requireStationWrite(station: Station, campId: string) {
-  const user = await requireUser(stationWriteRoles(station));
+  const user = await requireUser(stationWriteRoles(station, await deskFor(station)));
   if (!technicianStationAllowed(user, station)) {
     throw new AuthError("FORBIDDEN", `Your account is assigned to ${user.assignedStation}, not ${station}.`);
   }
@@ -179,7 +185,7 @@ export async function requireStationWrite(station: Station, campId: string) {
 
 /** "Mark as Arrived" (queue management) — see stationArrivalRoles. */
 export async function requireStationArrival(station: Station, campId: string) {
-  const user = await requireUser(stationArrivalRoles(station));
+  const user = await requireUser(stationArrivalRoles(station, await deskFor(station)));
   if (!technicianStationAllowed(user, station)) {
     throw new AuthError("FORBIDDEN", `Your account is assigned to ${user.assignedStation}, not ${station}.`);
   }
@@ -188,7 +194,7 @@ export async function requireStationArrival(station: Station, campId: string) {
 }
 
 export async function requireStationRead(station: Station, campId: string) {
-  const user = await requireUser(stationReadRoles(station));
+  const user = await requireUser(stationReadRoles(station, await deskFor(station)));
   const camp = await assertCampAccess(user, campId);
   return { user, camp };
 }

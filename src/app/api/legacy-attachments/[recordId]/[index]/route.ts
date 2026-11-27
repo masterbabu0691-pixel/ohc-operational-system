@@ -8,6 +8,7 @@ import { diagnosticRecords } from "@/db/schema";
 import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { MRD_READ_ROLES, hasRole, stationReadRoles, type Station } from "@/lib/policy";
+import { loadDesk } from "@/lib/desk-store";
 
 export const runtime = "nodejs";
 
@@ -24,7 +25,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ recordId: stri
     )[0];
     if (!rec) return NextResponse.json({ error: "Not found." }, { status: 404 });
     await assertCampAccess(user, rec.campId);
-    if (!hasRole(user.role, stationReadRoles(rec.station as Station)) && !hasRole(user.role, MRD_READ_ROLES)) {
+    if (!hasRole(user.role, stationReadRoles(rec.station as Station, await loadDesk(rec.station))) && !hasRole(user.role, MRD_READ_ROLES)) {
       return NextResponse.json({ error: "You are not authorized to view this file." }, { status: 403 });
     }
 

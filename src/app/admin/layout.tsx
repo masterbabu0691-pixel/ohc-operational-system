@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { canAccessPath } from "@/lib/policy";
+import { myDesks } from "@/actions/desk-actions";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -37,8 +38,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     setMenuOpen(false);
   }, [pathname]);
 
+  // Desks added in Desks & Samples settings that this user works at.
+  const [desks, setDesks] = useState<{ code: string; name: string }[]>([]);
   useEffect(() => {
     getCurrentUserSummary().then(setMe);
+    myDesks().then(setDesks);
   }, []);
 
   const routineItems = [
@@ -60,10 +64,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Exit Desk", href: "/exit", icon: LogOut, color: "text-rose-300" },
     { title: "Normal Templates", href: "/templates", icon: FileEdit, color: "text-amber-300" },
     { title: "Card & Report Settings", href: "/admin/settings", icon: ShieldAlert, color: "text-teal-300" },
+    { title: "Desks & Samples", href: "/admin/desks", icon: ClipboardList, color: "text-teal-300", superAdminOnly: true },
   ];
 
   // Navigation is filtered by role for convenience; the server enforces access on every action.
-  const visibleItems = me ? routineItems.filter((item) => canAccessPath(me.role, item.href.split("?")[0])) : [];
+  const visibleItems = me
+    ? [
+        ...routineItems.filter(
+          (item) => canAccessPath(me.role, item.href.split("?")[0]) && (!("superAdminOnly" in item) || me.role === "SUPER_ADMIN")
+        ),
+        ...desks.map((d) => ({ title: d.name, href: `/desk?code=${d.code}`, icon: ClipboardList, color: "text-lime-300" })),
+      ]
+    : [];
 
   return (
     <div className="h-screen w-screen bg-[#F8FAFC] flex flex-col md:flex-row antialiased font-sans overflow-hidden">
@@ -117,7 +129,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               const Icon = item.icon;
               const isActive =
                 pathname === item.href ||
-                (item.href.includes("?") && pathname === item.href.split("?")[0]);
+                (item.href.includes("?") && pathname === item.href.split("?")[0] && !item.href.startsWith("/desk"));
               return (
                 <Link
                   key={item.title}

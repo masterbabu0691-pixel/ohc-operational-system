@@ -145,7 +145,7 @@ export function LiveStationBoard({ campId }: { campId: string }) {
                     <React.Fragment key={s.station}>
                       <tr>
                         <td className="py-2 pr-2 font-semibold text-[#002642]">
-                          {label(s.station)}
+                          {s.name || label(s.station)}
                           {s.postCamp && <span className="ml-1.5 text-[10px] font-bold text-slate-400">POST-CAMP</span>}
                         </td>
                         <td className="py-2 px-1 sm:px-2 text-right font-bold text-emerald-700">
@@ -165,7 +165,7 @@ export function LiveStationBoard({ campId }: { campId: string }) {
                         <tr>
                           <td colSpan={5} className="bg-slate-50 px-3 py-2">
                             <div className="text-[11px] font-bold uppercase text-slate-500 mb-1">
-                              {label(s.station)}:{" "}
+                              {s.name || label(s.station)}:{" "}
                               {open.view === "escaped" ? "escaped" : open.view === "inQueue" ? "in queue" : "not yet arrived"}
                             </div>
                             <ul className="grid sm:grid-cols-2 gap-1 text-xs">

@@ -34,6 +34,9 @@ export const roleEnum = pgEnum("role", [
   "AUDITOR",
   // Specialist sign-off (27-11-2026): Pulmonologist / ENT / Cardiologist / Ophthalmologist / ...
   "SPECIALIST_DOCTOR",
+  // Dynamic desks (0017): staff of a desk added from settings (e.g. "Dental Technician");
+  // the shown role name and the single desk they may open come from the desk settings.
+  "DESK_STAFF",
 ]);
 
 export const fitnessStatusEnum = pgEnum("fitness_status", [
@@ -59,6 +62,10 @@ export const stationTypeEnum = pgEnum("station_type", [
   "FIELD_DOCTOR_EXAM",
   "OFFICE_DOCTOR_REVIEW",
 ]);
+
+/** The built-in desks. Desks added from settings use codes like "DESK_DENTAL" (0017: text columns). */
+export type BuiltInStation = (typeof stationTypeEnum.enumValues)[number];
+export type StationCode = BuiltInStation | `DESK_${string}`;
 
 export const stationArrivalStatusEnum = pgEnum("station_arrival_status", [
   "PENDING",   // Checked in at reception, not yet at this desk
@@ -119,7 +126,7 @@ export const services = pgTable("services", {
   name: text("name").notNull(),
   mainCategory: text("main_category").default("PATHOLOGY").notNull(),
   subCategory: text("sub_category").default("Blood Test").notNull(),
-  station: stationTypeEnum("station").notNull(),
+  station: text("station").$type<StationCode>().notNull(),
   schemaDefinition: jsonb("schema_definition").notNull(),
   isActive: boolean("is_active").default(true).notNull(),
 });
@@ -343,7 +350,7 @@ export const stationChecklist = pgTable(
     id: text("id").primaryKey(),
     employeeId: text("employee_id").references(() => employees.id).notNull(),
     campId: text("camp_id").references(() => camps.id).notNull(),
-    station: stationTypeEnum("station").notNull(),
+    station: text("station").$type<StationCode>().notNull(),
     status: text("status").default("PENDING").notNull(),
     arrivalStatus: stationArrivalStatusEnum("arrival_status").default("PENDING").notNull(),
     isLocked: boolean("is_locked").default(false).notNull(),
@@ -386,7 +393,7 @@ export const diagnosticRecords = pgTable("diagnostic_records", {
   campId: text("camp_id").references(() => camps.id).notNull(),
   serviceId: text("service_id"),
   serviceCode: text("service_code").default("SRV_GENERAL").notNull(),
-  station: stationTypeEnum("station").notNull(),
+  station: text("station").$type<StationCode>().notNull(),
   structuredData: jsonb("structured_data").notNull(),
   findingsSummary: text("findings_summary"),
   isAbnormal: boolean("is_abnormal").default(false).notNull(),
@@ -561,7 +568,7 @@ export const correctionRequests = pgTable("correction_requests", {
   id: text("id").primaryKey(),
   campId: text("camp_id").references(() => camps.id).notNull(),
   employeeId: text("employee_id").references(() => employees.id).notNull(),
-  station: stationTypeEnum("station").notNull(),
+  station: text("station").$type<StationCode>().notNull(),
   requestedBy: text("requested_by").notNull(),
   requestedByRole: text("requested_by_role").notNull(),
   reason: text("reason").notNull(),
@@ -580,7 +587,7 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   role: roleEnum("role").default("RECEPTIONIST").notNull(),
   assignedClientId: text("assigned_client_id").references(() => clients.id),
-  assignedStation: stationTypeEnum("assigned_station"),
+  assignedStation: text("assigned_station").$type<StationCode>(),
   failedAttempts: integer("failed_attempts").default(0).notNull(),
   lockedUntil: timestamp("locked_until"),
   isActive: boolean("is_active").default(true).notNull(),

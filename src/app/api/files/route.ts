@@ -9,6 +9,7 @@ import { AuthError, assertEmployeeInCamp, requireStationWrite } from "@/lib/auth
 import { writeAudit } from "@/lib/audit";
 import { MAX_UPLOAD_BYTES, detectFileType, getStorage, sha256Hex, storageKeyFor } from "@/lib/storage";
 import type { Station } from "@/lib/policy";
+import { loadDesk } from "@/lib/desk-store";
 
 export const runtime = "nodejs";
 
@@ -34,7 +35,10 @@ export async function POST(req: Request) {
     const employeeId = String(form.get("employeeId") || "");
     const file = form.get("file");
 
-    if (!KIND_STATIONS[kind]?.includes(station)) return fail(400, "This file type is not accepted at this desk.");
+    // Desks added in settings take reports when "allow report / photo" is ticked.
+    const desk = kind === "DIAGNOSTIC_REPORT" ? await loadDesk(station) : undefined;
+    const accepted = KIND_STATIONS[kind]?.includes(station) || Boolean(desk?.active && desk.allowReport);
+    if (!accepted) return fail(400, "This file type is not accepted at this desk.");
     if (!(file instanceof File)) return fail(400, "No file received.");
 
     const { user, camp } = await requireStationWrite(station, campId);

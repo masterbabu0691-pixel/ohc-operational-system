@@ -8,6 +8,7 @@ import { files } from "@/db/schema";
 import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { ADMIN_ROLES, MRD_READ_ROLES, hasRole, isClientScoped, stationReadRoles, type Station } from "@/lib/policy";
+import { loadDesk } from "@/lib/desk-store";
 import { getStorage, safeDownloadName } from "@/lib/storage";
 import { isAssignedSpecialist } from "@/lib/specialist-signoff";
 
@@ -28,7 +29,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         ? hasRole(user.role, ADMIN_ROLES)
         : file.kind === "SIGNATURE"
         ? file.entityId === user.id || hasRole(user.role, ADMIN_ROLES) || (hasRole(user.role, MRD_READ_ROLES) && !isClientScoped(user.role))
-        : (file.station && hasRole(user.role, stationReadRoles(file.station as Station))) ||
+        : (file.station && hasRole(user.role, stationReadRoles(file.station as Station, await loadDesk(file.station)))) ||
           hasRole(user.role, MRD_READ_ROLES) ||
           // The assigned specialist opens the reports of that camp's test (to review and sign).
           Boolean(user.role === "SPECIALIST_DOCTOR" && file.campId && file.station && (await isAssignedSpecialist(user.id, file.campId, file.station)));

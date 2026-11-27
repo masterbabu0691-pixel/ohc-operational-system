@@ -40,6 +40,7 @@ const MAIN_CATEGORY_LABELS: Record<string, string> = {
   DIAGNOSTICS: "2. Diagnostics (X-Ray / ECG / PFT / Audiometry)",
   PATHOLOGY: "3. Pathology (Blood / Urine / Stool / Special)",
   DOCTOR_FITNESS: "4. Doctor Systemic Exam & Fitness",
+  CUSTOM_DESKS: "5. Other desks (added in Desks & Samples settings)",
 };
 
 const STRENGTH_OPTIONS = [

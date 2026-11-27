@@ -928,6 +928,89 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   await call("admin-actions.createOrUpdateUser", [{ name: "TEST Auditor", email: "auditor@test.vyora.local", role: "AUDITOR", isActive: true }], { cookie: S.superadmin });
 }
 
+// ---------------------------------------------------------------- DESKS ADDED IN SETTINGS (0017)
+{
+  const dentalInput = {
+    name: "Dental Check-up",
+    timing: "DURING",
+    allowReport: true,
+    staffMode: "EXISTING",
+    operatorRoles: ["NURSE"],
+    fields: [
+      { label: "Caries present", type: "yesno", abnormalValues: ["Yes"] },
+      { label: "Missing teeth", type: "number", unit: "teeth", normalMin: 0, normalMax: 2 },
+      { label: "Gum condition", type: "select", options: ["Good", "Fair", "Poor"], abnormalValues: ["Poor"] },
+    ],
+  };
+  const byNurse = await call("desk-actions.saveDesk", [dentalInput], { cookie: S.nurse, path: "/admin/desks" });
+  check("Only Super Admin can add a desk (nurse refused)", refused(byNurse) || !byNurse.executed, byNurse.value?.error);
+  const byAdmin = await call("desk-actions.saveDesk", [dentalInput], { cookie: S.admin, path: "/admin/desks" });
+  check("ADMIN cannot add a desk (Super Admin only)", refused(byAdmin) || !byAdmin.executed, byAdmin.value?.error);
+
+  const dental = await call("desk-actions.saveDesk", [dentalInput], { cookie: S.superadmin, path: "/admin/desks" });
+  const D = dental.value?.desk?.code;
+  check("Super Admin adds a desk without code (Dental)", dental.value?.success === true && D === "DESK_DENTAL_CHECK_UP", JSON.stringify(dental.value?.error ?? D));
+  const dup = await call("desk-actions.saveDesk", [dentalInput], { cookie: S.superadmin, path: "/admin/desks" });
+  check("A second desk with the same name is refused", refused(dup), dup.value?.error);
+  const tmt = await call("desk-actions.saveDesk", [{ name: "TMT", timing: "POST", allowReport: true, staffMode: "NEW_ROLE", roleLabel: "TMT Technician", fields: [{ label: "METs achieved", type: "number" }] }], { cookie: S.superadmin, path: "/admin/desks" });
+  const T = tmt.value?.desk?.code;
+  check("Desk with its own new role (TMT Technician, post camp)", tmt.value?.success === true && T === "DESK_TMT", JSON.stringify(tmt.value?.error ?? T));
+  const badDesk = await call("desk-actions.saveDesk", [{ name: "Empty", staffMode: "EXISTING", operatorRoles: [], allowReport: false }], { cookie: S.superadmin, path: "/admin/desks" });
+  check("A desk with no staff and no entry is refused with reasons", refused(badDesk) && /staff/i.test(badDesk.value.error), badDesk.value?.error);
+
+  const services = await call("admin-actions.getAdminServices", [], { cookie: S.superadmin, path: "/admin/services" });
+  const srv = (Array.isArray(services.value) ? services.value : []).find((s) => s.code === "SRV_DESK_DENTAL_CHECK_UP");
+  check("The desk gets its own test for client packages", srv?.station === D && srv?.mainCategory === "CUSTOM_DESKS", JSON.stringify(srv ?? null));
+
+  // New-role login, pinned to its desk
+  const mkTmt = await call("admin-actions.createOrUpdateUser", [{ name: "TEST TMT Tech", email: "tmt@test.vyora.local", password: "tmt-password-12345", role: "DESK_STAFF", assignedStation: T }], { cookie: S.superadmin, path: "/admin/users" });
+  check("Super Admin creates a 'TMT Technician' login", mkTmt.value?.success === true, mkTmt.value?.error);
+  const wrongDesk = await call("admin-actions.createOrUpdateUser", [{ name: "x", email: "deskx@test.vyora.local", password: "deskx-password-123", role: "DESK_STAFF", assignedStation: D }], { cookie: S.superadmin, path: "/admin/users" });
+  check("A desk-staff login cannot be put on a desk run by existing staff", refused(wrongDesk), wrongDesk.value?.error);
+  const tmtLogin = await login("tmt@test.vyora.local", "tmt-password-12345");
+  S.tmt = tmtLogin.cookie;
+  const mine = await call("desk-actions.myDesks", [], { cookie: S.tmt, path: "/desk" });
+  check("Desk-staff login sees only its own desk", Array.isArray(mine.value) && mine.value.length === 1 && mine.value[0].code === T, JSON.stringify(mine.value));
+  const tmtPage = await fetch(baseUrl + "/nurse", { redirect: "manual", headers: { Cookie: S.tmt } });
+  check("Desk-staff login cannot open other desks' pages", tmtPage.status >= 300 && tmtPage.status < 400);
+  const tmtOnDental = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA1", "cmp_testA", D], { cookie: S.tmt, path: "/desk" });
+  check("Desk-staff login is refused at another desk", refused(tmtOnDental) || !tmtOnDental.executed, tmtOnDental.value?.error);
+  const tmtArr = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA1", "cmp_testA", T], { cookie: S.tmt, path: "/desk" });
+  check("Desk-staff login works at its own desk", tmtArr.value?.success === true, tmtArr.value?.error);
+
+  // Existing staff (Nurse) at Dental
+  const phleboOnDental = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA1", "cmp_testA", D], { cookie: S.phlebo, path: "/desk" });
+  check("Staff not chosen for the desk are refused (phlebotomist at Dental)", refused(phleboOnDental) || !phleboOnDental.executed, phleboOnDental.value?.error);
+  const arr = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA1", "cmp_testA", D], { cookie: S.nurse, path: "/desk" });
+  check("Chosen staff mark arrival at the new desk", arr.value?.success === true && arr.value?.arrivalStatus === "ARRIVED", arr.value?.error);
+  const badVal = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: D, serviceCode: "SRV_DESK_DENTAL_CHECK_UP", structuredData: { missingTeeth: "two", gumCondition: "Excellent" }, findingsSummary: "" }], { cookie: S.nurse, path: "/desk" });
+  check("Desk fields are checked (number / pick-list)", refused(badVal) && /number/.test(badVal.value.error) && /listed options/.test(badVal.value.error), badVal.value?.error);
+  const ok = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: D, serviceCode: "SRV_DESK_DENTAL_CHECK_UP", structuredData: { cariesPresent: "No", missingTeeth: "4", gumCondition: "Good", injected: "x" }, findingsSummary: "", isAbnormal: false }], { cookie: S.nurse, path: "/desk" });
+  check("Nurse saves the Dental result", ok.value?.success === true, ok.value?.error);
+  const rec = await call("diagnostic-actions.getStationRecord", ["emp_testA1", "cmp_testA", D], { cookie: S.nurse, path: "/desk" });
+  const r = rec.value?.record;
+  check("Out-of-range value flags the result abnormal automatically", r?.isAbnormal === true && JSON.stringify(r?.abnormalKeys) === JSON.stringify(["missingTeeth"]), JSON.stringify(r?.abnormalKeys));
+  check("Only the desk's own fields are stored", Boolean(r) && !("injected" in (r.structuredData ?? {})) && r.structuredData?.cariesPresent === "No", JSON.stringify(r?.structuredData));
+  const again = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: D, serviceCode: "SRV_DESK_DENTAL_CHECK_UP", structuredData: { cariesPresent: "No" }, findingsSummary: "x" }], { cookie: S.nurse, path: "/desk" });
+  check("A saved desk entry is locked", refused(again) && /LOCKED/.test(again.value.error), again.value?.error);
+  const unknownDesk = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA1", "cmp_testA", "DESK_NOPE"], { cookie: S.superadmin, path: "/desk" });
+  check("An unknown desk code is refused", refused(unknownDesk), unknownDesk.value?.error);
+
+  // Post-camp desk never counts as ESCAPED; board shows the desk name
+  const board = await call("exit-actions.getLiveStationBoard", ["cmp_testA"], { cookie: S.coordinator, path: "/coordinator" });
+  const stations = board.value?.board?.stations ?? board.value?.stations ?? [];
+  const tmtRow = stations.find((s) => s.station === T);
+  check("Coordinator board shows the new desk by name; post-camp desk marked POST-CAMP", tmtRow?.name === "TMT" && tmtRow?.postCamp === true, JSON.stringify(tmtRow ?? board.value ?? null).slice(0, 200));
+
+  // Switch off: no new entries, old record still readable
+  const off = await call("desk-actions.setDeskActive", [{ code: D, active: false }], { cookie: S.superadmin, path: "/admin/desks" });
+  const afterOff = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA2", "cmp_testA", D], { cookie: S.nurse, path: "/desk" });
+  check("Switched-off desk takes no new entries", off.value?.success === true && refused(afterOff), afterOff.value?.error);
+  const oldRec = await call("diagnostic-actions.getStationRecord", ["emp_testA1", "cmp_testA", D], { cookie: S.officedoctor, path: "/diagnostics" });
+  check("Old results of a switched-off desk stay readable for the Office Doctor", oldRec.value?.record?.isAbnormal === true, JSON.stringify(oldRec.value ?? null).slice(0, 160));
+  await call("desk-actions.setDeskActive", [{ code: D, active: true }], { cookie: S.superadmin, path: "/admin/desks" });
+}
+
 // ---------------------------------------------------------------- AUDIT TRAIL
 {
   const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.superadmin });

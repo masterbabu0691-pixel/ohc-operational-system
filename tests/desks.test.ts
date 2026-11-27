@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import { cleanDesk, deskCodeFromName, deskProblems, evaluateDeskValues, isCustomStation, normalizeDesksConfig } from "@/lib/desks";
+import { canAccessPath, stationReadRoles, stationWriteRoles, technicianStationAllowed } from "@/lib/policy";
+
+const dental = cleanDesk(
+  {
+    name: "Dental Check-up",
+    timing: "DURING",
+    allowReport: true,
+    staffMode: "EXISTING",
+    operatorRoles: ["NURSE", "NOT_A_ROLE"],
+    fields: [
+      { label: "Caries present", type: "yesno", abnormalValues: ["Yes", "Maybe"] },
+      { label: "Missing teeth", type: "number", unit: "teeth", normalMin: 0, normalMax: 2 },
+      { label: "Gum condition", type: "select", options: ["Good", "Fair", "Poor", "Good"], abnormalValues: ["Poor"] },
+      { label: "Notes", type: "text" },
+      { label: "", type: "text" },
+    ],
+  },
+  []
+);
+
+describe("desks added in settings", () => {
+  it("makes stable, unique codes and a matching test code", () => {
+    expect(dental.code).toBe("DESK_DENTAL_CHECK_UP");
+    expect(dental.serviceCode).toBe("SRV_DESK_DENTAL_CHECK_UP");
+    expect(deskCodeFromName("Dental Check-up", ["DESK_DENTAL_CHECK_UP"])).toBe("DESK_DENTAL_CHECK_UP_2");
+    expect(isCustomStation("DESK_TMT")).toBe(true);
+    expect(isCustomStation("ECG")).toBe(false);
+    expect(isCustomStation("DESK_bad code")).toBe(false);
+  });
+
+  it("cleans the settings (unknown roles, empty fields, duplicate choices, wrong abnormal answers)", () => {
+    expect(dental.operatorRoles).toEqual(["NURSE"]);
+    expect(dental.fields.map((f) => f.key)).toEqual(["cariesPresent", "missingTeeth", "gumCondition", "notes"]);
+    expect(dental.fields[0].abnormalValues).toEqual(["Yes"]);
+    expect(dental.fields[2].options).toEqual(["Good", "Fair", "Poor"]);
+    expect(deskProblems(dental)).toEqual([]);
+    expect(deskProblems(cleanDesk({ name: "X", staffMode: "NEW_ROLE", allowReport: false }, []))).toEqual([
+      "Enter the name of the new role (e.g. Dental Technician).",
+      "Allow a report upload or add at least one field.",
+    ]);
+  });
+
+  it("keeps a field's key when its label is renamed (old results stay readable)", () => {
+    const renamed = cleanDesk({ ...dental, fields: [{ ...dental.fields[0], label: "Tooth decay" }] }, []);
+    expect(renamed.fields[0].key).toBe("cariesPresent");
+    expect(renamed.code).toBe(dental.code);
+  });
+
+  it("checks entered values and flags abnormal answers", () => {
+    const r = evaluateDeskValues(dental, { cariesPresent: "yes", missingTeeth: "4", gumCondition: "poor", notes: "  ok  ", extra: "dropped" });
+    expect(r.values).toEqual({ cariesPresent: "Yes", missingTeeth: "4", gumCondition: "Poor", notes: "ok" });
+    expect(r.abnormalKeys).toEqual(["cariesPresent", "missingTeeth", "gumCondition"]);
+    expect(r.problems).toEqual([]);
+    const bad = evaluateDeskValues(dental, { missingTeeth: "two", gumCondition: "Excellent", cariesPresent: "perhaps" });
+    expect(bad.problems).toHaveLength(3);
+    const normal = evaluateDeskValues(dental, { cariesPresent: "No", missingTeeth: "1", gumCondition: "Good" });
+    expect(normal.abnormalKeys).toEqual([]);
+  });
+
+  it("never re-codes stored desks and drops invalid ones", () => {
+    const cfg = normalizeDesksConfig({ desks: [dental, { ...dental }, { code: "ECG", name: "x" }, { code: "DESK_TMT", name: "TMT", staffMode: "NEW_ROLE", roleLabel: "TMT Tech" }] });
+    expect(cfg.desks.map((d) => d.code)).toEqual(["DESK_DENTAL_CHECK_UP", "DESK_TMT"]);
+  });
+});
+
+describe("who may work at a desk added in settings", () => {
+  const tmt = cleanDesk({ code: "DESK_TMT", name: "TMT", staffMode: "NEW_ROLE", roleLabel: "TMT Technician", fields: [{ label: "METs", type: "number" }] }, []);
+
+  it("existing staff: the chosen roles plus coordinators", () => {
+    const roles = stationWriteRoles(dental.code, dental);
+    expect(roles).toContain("NURSE");
+    expect(roles).toContain("CAMP_COORDINATOR");
+    expect(roles).not.toContain("DIAGNOSTIC_TECHNICIAN");
+    expect(roles).not.toContain("DESK_STAFF");
+  });
+
+  it("new role: only DESK_STAFF pinned to that desk", () => {
+    expect(stationWriteRoles(tmt.code, tmt)).toContain("DESK_STAFF");
+    expect(technicianStationAllowed({ role: "DESK_STAFF", assignedStation: "DESK_TMT" }, "DESK_TMT")).toBe(true);
+    expect(technicianStationAllowed({ role: "DESK_STAFF", assignedStation: "DESK_TMT" }, "DESK_DENTAL_CHECK_UP")).toBe(false);
+    expect(technicianStationAllowed({ role: "DESK_STAFF", assignedStation: null }, "DESK_TMT")).toBe(false);
+    expect(canAccessPath("DESK_STAFF", "/desk")).toBe(true);
+    expect(canAccessPath("DESK_STAFF", "/nurse")).toBe(false);
+    expect(canAccessPath("DESK_STAFF", "/admin")).toBe(false);
+  });
+
+  it("fails closed without the desk's settings, and a switched-off desk is read-only", () => {
+    expect(stationWriteRoles("DESK_TMT")).toEqual([]);
+    const off = { ...tmt, active: false };
+    expect(stationWriteRoles(off.code, off)).toEqual([]);
+    expect(stationReadRoles(off.code, off)).toContain("OFFICE_DOCTOR");
+    expect(stationReadRoles(off.code, off)).not.toContain("DESK_STAFF");
+  });
+});

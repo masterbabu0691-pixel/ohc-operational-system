@@ -4,6 +4,7 @@
 // the coordinator sees, in real time, how many and who missed each station.
 "use server";
 
+import { loadDesksConfig } from "@/lib/desk-store";
 import { and, eq, ilike, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -35,15 +36,22 @@ const STATION_ORDER = [
 
 // Owner's camp model (25-11-2026): only IN-CAMP stations can make someone ESCAPED.
 // Post-camp work (laboratory, office doctor review & sign-off, MRD) happens after the camp day.
-const NOT_REQUIRED_BEFORE_EXIT = new Set<string>(POST_CAMP_STATIONS);
+// Desks added in settings follow their own timing: PRE camp (paperwork) and POST camp never count.
+async function notRequiredBeforeExit(): Promise<{ codes: Set<string>; names: Map<string, string> }> {
+  const { desks } = await loadDesksConfig();
+  const codes = new Set<string>(POST_CAMP_STATIONS);
+  for (const d of desks) if (d.timing !== "DURING") codes.add(d.code);
+  return { codes, names: new Map(desks.map((d) => [d.code as string, d.name])) };
+}
 
 async function stationsForVisit(employeeId: string, campId: string) {
+  const { codes: NOT_REQUIRED_BEFORE_EXIT, names } = await notRequiredBeforeExit();
   const rows = await db
     .select({ station: stationChecklist.station, arrivalStatus: stationChecklist.arrivalStatus })
     .from(stationChecklist)
     .where(and(eq(stationChecklist.employeeId, employeeId), eq(stationChecklist.campId, campId)));
   const stations = rows
-    .map((r) => ({ station: r.station as string, status: r.arrivalStatus as string }))
+    .map((r) => ({ station: r.station as string, status: r.arrivalStatus as string, name: names.get(r.station) ?? null }))
     .sort((a, b) => STATION_ORDER.indexOf(a.station) - STATION_ORDER.indexOf(b.station));
   const pending = stations
     .filter((s) => !DONE_STATES.has(s.status) && !NOT_REQUIRED_BEFORE_EXIT.has(s.station))
@@ -242,6 +250,7 @@ export async function getLiveStationBoard(campId: string) {
       agencyName: v.agencyName,
     });
 
+    const { codes: NOT_REQUIRED_BEFORE_EXIT, names: deskNames } = await notRequiredBeforeExit();
     const stationMap = new Map<
       string,
       { done: number; inQueue: BoardPerson[]; notArrived: BoardPerson[]; escaped: BoardPerson[]; total: number }
@@ -266,6 +275,7 @@ export async function getLiveStationBoard(campId: string) {
       })
       .map(([station, s]) => ({
         station,
+        name: deskNames.get(station) ?? null,
         postCamp: NOT_REQUIRED_BEFORE_EXIT.has(station),
         total: s.total,
         done: s.done,

@@ -12,6 +12,8 @@ import {
   getFilteredAuditLogs,
 } from "@/actions/admin-actions";
 import { getSpecialistConfig } from "@/actions/specialist-actions";
+import { listDesks } from "@/actions/desk-actions";
+import type { CustomDesk } from "@/lib/desks";
 import { secureUnlockAccount } from "@/actions/auth-actions";
 import { getClientsForCamp, getCampsList } from "@/actions/camp-actions";
 import { UserPlus, Check, Unlock, Upload, Clock, FileText, CheckCircle2, XCircle } from "lucide-react";
@@ -35,6 +37,13 @@ export default function AdminUsersPage() {
   const [role, setRole] = useState<any>("NURSE");
   const [assignedClientId, setAssignedClientId] = useState("");
   const [assignedStation, setAssignedStation] = useState("SPIROMETRY_PFT");
+  // Desks added in Desks & Samples settings (a "new role" desk gets DESK_STAFF logins).
+  const [desks, setDesks] = useState<CustomDesk[]>([]);
+  useEffect(() => {
+    listDesks().then((r) => setDesks(r.desks));
+  }, []);
+  const newRoleDesks = desks.filter((d) => d.active && d.staffMode === "NEW_ROLE");
+  const deskName = (code: string | null | undefined) => desks.find((d) => d.code === code)?.name;
   const [isActive, setIsActive] = useState(true);
   const [qualification, setQualification] = useState("");
   const [registrationNumber, setRegistrationNumber] = useState("");
@@ -107,7 +116,7 @@ export default function AdminUsersPage() {
       password: password || undefined,
       role,
       assignedClientId: isClientRole ? assignedClientId : undefined,
-      assignedStation: role === "DIAGNOSTIC_TECHNICIAN" ? (assignedStation as any) : null,
+      assignedStation: role === "DIAGNOSTIC_TECHNICIAN" || role === "DESK_STAFF" ? (assignedStation as any) : null,
       isActive,
       qualification: isDoctorRole ? qualification : undefined,
       registrationNumber: isDoctorRole ? registrationNumber : undefined,
@@ -259,6 +268,7 @@ export default function AdminUsersPage() {
                 <option value="PHLEBOTOMIST">Phlebotomist</option>
                 <option value="LAB_TECHNICIAN">Lab Technician</option>
                 <option value="DIAGNOSTIC_TECHNICIAN">Diagnostic Technician (X-Ray/ECG/PFT/Audio)</option>
+                {newRoleDesks.length > 0 && <option value="DESK_STAFF">Desk staff (new role of an added desk)</option>}
                 <option value="FIELD_DOCTOR">Field Doctor</option>
                 <option value="OFFICE_DOCTOR">Office Doctor</option>
                 <option value="DOCTOR_EXAMINER">Doctor Examiner</option>
@@ -308,6 +318,27 @@ export default function AdminUsersPage() {
                   <option value="AUDIOMETRY">Audiometry Only</option>
                   <option value="ECG">12-Lead ECG Only</option>
                   <option value="CHEST_XRAY">Chest X-Ray Only</option>
+                  {desks
+                    .filter((d) => d.active && d.staffMode === "EXISTING" && d.operatorRoles.includes("DIAGNOSTIC_TECHNICIAN"))
+                    .map((d) => (
+                      <option key={d.code} value={d.code}>
+                        {d.name} Only
+                      </option>
+                    ))}
+                </select>
+              </div>
+            )}
+
+            {role === "DESK_STAFF" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Desk (this login opens only this desk) *</label>
+                <select value={assignedStation} onChange={(e) => setAssignedStation(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white">
+                  <option value="">-- Choose desk --</option>
+                  {newRoleDesks.map((d) => (
+                    <option key={d.code} value={d.code}>
+                      {d.roleLabel} – {d.name}
+                    </option>
+                  ))}
                 </select>
               </div>
             )}
@@ -354,9 +385,11 @@ export default function AdminUsersPage() {
                           <div className="text-[11px] text-slate-500 font-mono">{u.email}</div>
                         </td>
                         <td className="py-3 px-4">
-                          <div className="font-mono text-indigo-700 font-bold">{u.role}</div>
+                          <div className="font-mono text-indigo-700 font-bold">
+                            {u.role === "DESK_STAFF" ? desks.find((d) => d.code === u.assignedStation)?.roleLabel || "DESK_STAFF" : u.role}
+                          </div>
                           {u.assignedStation && (
-                            <div className="text-[10px] text-slate-500">{u.assignedStation}</div>
+                            <div className="text-[10px] text-slate-500">{deskName(u.assignedStation) ?? u.assignedStation}</div>
                           )}
                           {u.clientName && <div className="text-[10px] text-slate-500">Client: {u.clientName}</div>}
                           {u.registrationNumber && (

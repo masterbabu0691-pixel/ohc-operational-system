@@ -2,10 +2,15 @@
 // Pure (DB-free) authorization policy shared by middleware, server actions and tests.
 // Server actions are the security boundary; middleware routing is a UX convenience only.
 
-import type { roleEnum, stationTypeEnum } from "@/db/schema";
+import type { BuiltInStation, StationCode, roleEnum } from "@/db/schema";
+import type { CustomDesk } from "@/lib/desks";
 
 export type Role = (typeof roleEnum.enumValues)[number];
-export type Station = (typeof stationTypeEnum.enumValues)[number];
+/** A built-in desk or a desk added in settings ("DESK_..."). */
+export type Station = StationCode;
+export type { BuiltInStation };
+
+const isCustomDeskCode = (station: string) => station.startsWith("DESK_");
 
 export const ALL_ROLES: readonly Role[] = [
   "SUPER_ADMIN",
@@ -24,6 +29,7 @@ export const ALL_ROLES: readonly Role[] = [
   "MRD_OFFICER",
   "AUDITOR",
   "SPECIALIST_DOCTOR",
+  "DESK_STAFF",
 ];
 
 export const ADMIN_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN"];
@@ -80,7 +86,7 @@ const DOCTOR_STATIONS: readonly Station[] = [
   "OFFICE_DOCTOR_REVIEW",
 ];
 
-const STATION_OPERATORS: Record<Station, readonly Role[]> = {
+const STATION_OPERATORS: Record<BuiltInStation, readonly Role[]> = {
   REGISTRATION: ["RECEPTIONIST"],
   VITALS_ANTHROPOMETRY: ["RECEPTIONIST", "NURSE"],
   NURSING_STATION: ["NURSE"],
@@ -103,8 +109,15 @@ const uniq = (roles: readonly Role[]): Role[] => Array.from(new Set(roles));
  * (clinical authorship). Other stations also allow coordinators/admins to cover
  * staff shortages; the actor is always recorded from the session.
  */
-export function stationWriteRoles(station: Station): Role[] {
-  const operators = STATION_OPERATORS[station] ?? [];
+export function stationWriteRoles(station: Station, desk?: CustomDesk): Role[] {
+  if (isCustomDeskCode(station)) {
+    // Desks added in settings: the chosen staff, or the desk's own new role (DESK_STAFF, pinned
+    // to this desk by technicianStationAllowed), plus coordinators/admins to cover shortages.
+    if (!desk || desk.code !== station || !desk.active) return [];
+    const own: Role[] = desk.staffMode === "NEW_ROLE" ? ["DESK_STAFF"] : [...desk.operatorRoles];
+    return uniq([...own, ...COORDINATOR_ROLES]);
+  }
+  const operators = STATION_OPERATORS[station as BuiltInStation] ?? [];
   if (DOCTOR_STATIONS.includes(station)) return uniq(operators);
   return uniq([...operators, ...COORDINATOR_ROLES]);
 }
@@ -114,15 +127,19 @@ export function stationWriteRoles(station: Station): Role[] {
  * desks the Camp Coordinator and Super Admin may also manage arrival; findings and signing
  * stay doctors-only (stationWriteRoles).
  */
-export function stationArrivalRoles(station: Station): Role[] {
-  const write = stationWriteRoles(station);
+export function stationArrivalRoles(station: Station, desk?: CustomDesk): Role[] {
+  const write = stationWriteRoles(station, desk);
   if (DOCTOR_STATIONS.includes(station)) return uniq([...write, "CAMP_COORDINATOR", "SUPER_ADMIN"]);
   return write;
 }
 
 /** Who may view a station queue / results. */
-export function stationReadRoles(station: Station): Role[] {
-  return uniq([...stationWriteRoles(station), ...DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES]);
+export function stationReadRoles(station: Station, desk?: CustomDesk): Role[] {
+  if (isCustomDeskCode(station) && desk && desk.code === station && !desk.active) {
+    // A switched-off desk: its old results stay readable for doctors and oversight.
+    return uniq([...DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES]);
+  }
+  return uniq([...stationWriteRoles(station, desk), ...DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES]);
 }
 
 export function hasRole(role: string | null | undefined, allowed: readonly Role[]): boolean {
@@ -151,11 +168,12 @@ export function canManageUser(actorRole: string, targetRole: string | null | und
   return true;
 }
 
-/** Diagnostic technicians may be pinned to a single station. */
+/** Diagnostic technicians may be pinned to a single station; desk-staff logins always are. */
 export function technicianStationAllowed(
   user: { role: string; assignedStation: string | null | undefined },
   station: Station
 ): boolean {
+  if (user.role === "DESK_STAFF") return Boolean(user.assignedStation) && user.assignedStation === station;
   if (user.role !== "DIAGNOSTIC_TECHNICIAN") return true;
   if (!user.assignedStation) return true;
   return user.assignedStation === station;
@@ -190,6 +208,7 @@ const ALL_PAGES = [
   "/templates",
   "/print",
   "/specialist",
+  "/desk",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -208,20 +227,23 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
     "/mrd",
     "/exit",
     "/print",
+    "/desk",
   ],
-  FIELD_DOCTOR: ["/doctor/field", "/diagnostics"],
+  FIELD_DOCTOR: ["/doctor/field", "/diagnostics", "/desk"],
   OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print"],
   DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd", "/print"],
-  NURSE: ["/nurse"],
-  RECEPTIONIST: ["/reception", "/camps", "/exit"],
-  PHLEBOTOMIST: ["/phlebotomy"],
-  LAB_TECHNICIAN: ["/lab", "/phlebotomy"],
-  DIAGNOSTIC_TECHNICIAN: ["/diagnostics"],
+  NURSE: ["/nurse", "/desk"],
+  RECEPTIONIST: ["/reception", "/camps", "/exit", "/desk"],
+  PHLEBOTOMIST: ["/phlebotomy", "/desk"],
+  LAB_TECHNICIAN: ["/lab", "/phlebotomy", "/desk"],
+  DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk"],
   MRD_OFFICER: ["/mrd", "/print"],
   CLIENT_HR: ["/mrd", "/print"],
   CLIENT_COORDINATOR: ["/mrd", "/print"],
   AUDITOR: ["/admin", "/mrd", "/print"],
   SPECIALIST_DOCTOR: ["/specialist"],
+  // A desk added in settings with its own new role: only that desk (server pins the desk).
+  DESK_STAFF: ["/desk"],
 };
 
 function matchesPrefix(pathname: string, prefix: string): boolean {

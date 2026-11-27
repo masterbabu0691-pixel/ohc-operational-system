@@ -5,6 +5,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { getAdminServices, createOrUpdateService } from "@/actions/admin-actions";
 import { getLabParameterAliases, saveLabParameterAlias } from "@/actions/diagnostic-actions";
+import { listDesks } from "@/actions/desk-actions";
 import { Plus, Check, Sparkles, Pencil } from "lucide-react";
 
 const MAIN_CATEGORIES = [
@@ -12,6 +13,7 @@ const MAIN_CATEGORIES = [
   { value: "DIAGNOSTICS", label: "Diagnostics (X-Ray / ECG / PFT / Audio)" },
   { value: "PATHOLOGY", label: "Pathology (Blood / Urine / Stool / Special)" },
   { value: "DOCTOR_FITNESS", label: "Doctor Systemic Exam & Fitness" },
+  { value: "CUSTOM_DESKS", label: "Other desks (added in settings)" },
 ];
 
 const SUB_CATEGORY_OPTIONS: Record<string, string[]> = {
@@ -19,6 +21,7 @@ const SUB_CATEGORY_OPTIONS: Record<string, string[]> = {
   DIAGNOSTICS: ["X-Ray", "ECG", "Spirometry / PFT", "Audiometry", "Other Diagnostic"],
   PATHOLOGY: ["Blood Test", "Urine Test", "Stool Test", "Special Test"],
   DOCTOR_FITNESS: ["Field Doctor Physical Exam", "Office Doctor Fitness Review"],
+  CUSTOM_DESKS: ["Other desk"],
 };
 
 function toCamelKey(label: string) {
@@ -40,6 +43,11 @@ export default function AdminServicesPage() {
   const [fieldsInput, setFieldsInput] = useState("Hb, WBC, Platelets");
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState("");
+  // Desks added in Desks & Samples settings can also have tests.
+  const [desks, setDesks] = useState<{ code: string; name: string; active: boolean }[]>([]);
+  useEffect(() => {
+    listDesks().then((r) => setDesks(r.desks));
+  }, []);
 
   const [aliasKey, setAliasKey] = useState("sgpt");
   const [customAliasKey, setCustomAliasKey] = useState("");
@@ -80,6 +88,12 @@ export default function AdminServicesPage() {
 
   const handleStationChange = (nextStation: string) => {
     setStation(nextStation);
+    const desk = desks.find((d) => d.code === nextStation);
+    if (desk) {
+      setMainCategory("CUSTOM_DESKS");
+      setSubCategory("Other desk");
+      return;
+    }
     if (nextStation === "PATHOLOGY_LAB" || nextStation === "PHLEBOTOMY") {
       setMainCategory("PATHOLOGY");
       setSubCategory("Blood Test");
@@ -255,6 +269,13 @@ export default function AdminServicesPage() {
               <option value="VISION_SCREENING">Ophthalmology (Vision)</option>
               <option value="VITALS_ANTHROPOMETRY">General Vitals</option>
               <option value="DOCTOR_EXAMINATION">Doctor Consultation</option>
+              {desks
+                .filter((d) => d.active)
+                .map((d) => (
+                  <option key={d.code} value={d.code}>
+                    {d.name} (added desk)
+                  </option>
+                ))}
             </select>
           </div>
 

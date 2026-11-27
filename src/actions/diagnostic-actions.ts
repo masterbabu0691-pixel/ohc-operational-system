@@ -1,6 +1,8 @@
 // src/actions/diagnostic-actions.ts
 "use server";
 
+import { assertKnownStation, loadDesk } from "@/lib/desk-store";
+import { evaluateDeskValues } from "@/lib/desks";
 import { db, withTransaction } from "@/db";
 import {
   employees,
@@ -53,9 +55,8 @@ const PFR_CODE = "SRV_PFR";
 // Diagnostic desks whose findings box has a normal template (Phase 3C).
 const TEMPLATE_STATIONS = new Set<string>(["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY"]);
 
-function assertStation(station: string): Station {
-  if (!stationTypeEnum.enumValues.includes(station as Station)) throw new ValidationError("Invalid station.");
-  return station as Station;
+async function assertStation(station: string, opts: { allowInactive?: boolean } = {}): Promise<Station> {
+  return assertKnownStation(String(station ?? ""), opts);
 }
 
 /** Lab parameter library: database edits over the standard defaults (names, units, ranges). */
@@ -162,9 +163,9 @@ export async function getDiagnosticTechnicianScope() {
   }
 }
 
-export async function getStationQueue(campId: string, station: (typeof stationTypeEnum.enumValues)[number]) {
+export async function getStationQueue(campId: string, station: Station) {
   try {
-    await requireStationRead(assertStation(station), campId);
+    await requireStationRead(await assertStation(station), campId);
     const rows = await db
       .select({
         employeeId: employees.id,
@@ -219,10 +220,10 @@ export async function getStationQueue(campId: string, station: (typeof stationTy
 export async function markDiagnosticArrived(
   employeeId: string,
   campId: string,
-  station: (typeof stationTypeEnum.enumValues)[number]
+  station: Station
 ) {
   try {
-    const stn = assertStation(station);
+    const stn = await assertStation(station);
     const { user } = await requireStationArrival(stn, campId);
     await assertEmployeeInCamp(user, employeeId, campId);
 
@@ -312,7 +313,7 @@ export async function lookupEmployeeByBarcode(campId: string, barcodeOrUhid: str
 type DiagnosticSaveParams = {
   employeeId: string;
   campId: string;
-  station: (typeof stationTypeEnum.enumValues)[number];
+  station: Station;
   serviceCode: string;
   structuredData?: Record<string, unknown>;
   findingsSummary: string;
@@ -344,15 +345,33 @@ async function storeDiagnosticResult(
   params: DiagnosticSaveParams & { extraServiceIds?: string[]; abnormalKeys?: string[] }
 ) {
   try {
-    const station = assertStation(params.station);
+    const station = await assertStation(params.station);
     const { user } = await requireStationWrite(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
     const fileIds = params.fileIds ?? [];
     if (params.attachLater && fileIds.length) {
       throw new ValidationError("Choose either 'attach report later' or attach the file now, not both.");
     }
-    // Lab results are the parameter values themselves; a written summary is optional there.
-    if (station !== "PATHOLOGY_LAB" && !params.attachLater && !String(params.findingsSummary || "").trim()) {
+    // Desks added in settings: only their own fields are kept; ranges / abnormal answers flag the result.
+    const desk = await loadDesk(station);
+    if (desk) {
+      if (!desk.allowReport && (fileIds.length || params.attachLater)) {
+        throw new ValidationError("This desk does not take report uploads.");
+      }
+      const checked = evaluateDeskValues(desk, params.structuredData);
+      if (checked.problems.length) throw new ValidationError(checked.problems.join(" "));
+      const hasFindings = Boolean(String(params.findingsSummary || "").trim());
+      if (!params.attachLater && !hasFindings && Object.keys(checked.values).length === 0 && !fileIds.length) {
+        throw new ValidationError("Fill in the desk's fields or the findings (or attach the report).");
+      }
+      params = {
+        ...params,
+        structuredData: checked.values,
+        isAbnormal: Boolean(params.isAbnormal) || checked.abnormalKeys.length > 0,
+        abnormalKeys: checked.abnormalKeys,
+      };
+    } else if (station !== "PATHOLOGY_LAB" && !params.attachLater && !String(params.findingsSummary || "").trim()) {
+      // Lab results are the parameter values themselves; a written summary is optional there.
       throw new ValidationError("Enter the findings, or choose 'Done – attach report later'.");
     }
 
@@ -456,11 +475,13 @@ async function storeDiagnosticResult(
         ...(station === "PATHOLOGY_LAB"
           ? { extraServiceIds: params.extraServiceIds ?? [], abnormalKeys: params.abnormalKeys ?? [] }
           : {}),
+        ...(desk ? { values: params.structuredData, abnormalKeys: params.abnormalKeys ?? [] } : {}),
       },
     });
 
     revalidatePath("/diagnostics");
     revalidatePath("/lab");
+    revalidatePath("/desk");
     revalidatePath("/admin");
     return { success: true };
   } catch (error: unknown) {
@@ -840,15 +861,18 @@ export async function officeDoctorUpdateEmployeeData(params: {
 
 const DIAGNOSTIC_DESKS = ["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY"] as const;
 
-function assertDiagnosticDesk(station: string): Station {
-  if (!(DIAGNOSTIC_DESKS as readonly string[]).includes(station)) throw new ValidationError("Invalid diagnostic desk.");
-  return station as Station;
+async function assertDiagnosticDesk(station: string): Promise<Station> {
+  if ((DIAGNOSTIC_DESKS as readonly string[]).includes(station)) return station as Station;
+  // Desks added in settings that take reports (switched-off desks keep their old records).
+  const desk = await loadDesk(station);
+  if (desk?.allowReport) return station as Station;
+  throw new ValidationError("Invalid diagnostic desk.");
 }
 
 /** Employees at this desk whose test is done but whose report file is still pending. */
-export async function getPendingReports(campId: string, station: (typeof stationTypeEnum.enumValues)[number]) {
+export async function getPendingReports(campId: string, station: Station) {
   try {
-    const stn = assertDiagnosticDesk(station);
+    const stn = await assertDiagnosticDesk(station);
     await requireStationRead(stn, campId);
     const rows = await db
       .select({
@@ -884,10 +908,10 @@ export async function getPendingReports(campId: string, station: (typeof station
 export async function getStationRecord(
   employeeId: string,
   campId: string,
-  station: (typeof stationTypeEnum.enumValues)[number]
+  station: Station
 ) {
   try {
-    const stn = assertStation(station);
+    const stn = await assertStation(station, { allowInactive: true });
     const { user } = await requireStationRead(stn, campId);
     await assertEmployeeInCamp(user, employeeId, campId);
     const record = (
@@ -899,6 +923,8 @@ export async function getStationRecord(
           reportStatus: diagnosticRecords.reportStatus,
           enteredBy: diagnosticRecords.enteredBy,
           createdAt: diagnosticRecords.createdAt,
+          structuredData: diagnosticRecords.structuredData,
+          abnormalKeys: diagnosticRecords.abnormalKeys,
         })
         .from(diagnosticRecords)
         .where(
@@ -922,7 +948,7 @@ export async function getStationRecord(
 async function loadRecordForChange(recordId: string) {
   const rec = (await db.select().from(diagnosticRecords).where(eq(diagnosticRecords.id, recordId)).limit(1))[0];
   if (!rec) throw new ValidationError("Result not found.");
-  const stn = assertDiagnosticDesk(rec.station);
+  const stn = await assertDiagnosticDesk(rec.station);
   // Same desk role or coordinator (owner decision 25-11-2026).
   const { user } = await requireStationWrite(stn, rec.campId);
   await assertEmployeeInCamp(user, rec.employeeId, rec.campId);
@@ -946,7 +972,8 @@ export async function attachDiagnosticReport(params: {
     if (rec.reportStatus !== "REPORT_PENDING") throw new ValidationError("This result already has its report.");
     if (!params.fileIds?.length) throw new ValidationError("Attach at least one report file or photo.");
     const findings = String(params.findingsSummary || "").trim();
-    if (!findings) throw new ValidationError("Enter the findings for this report.");
+    // Desks added in settings carry their result in their own fields; findings are optional there.
+    if (!findings && !stn.startsWith("DESK_")) throw new ValidationError("Enter the findings for this report.");
 
     await withTransaction(async (tx) => {
       await linkFilesToRecord(tx, params.fileIds, { recordId: rec.id, employeeId: rec.employeeId, campId: rec.campId, station: stn });
@@ -955,7 +982,8 @@ export async function attachDiagnosticReport(params: {
         .set({
           reportStatus: "COMPLETE",
           findingsSummary: findings,
-          isAbnormal: Boolean(params.isAbnormal),
+          // A desk's own abnormal answers (saved earlier) stay flagged.
+          isAbnormal: Boolean(params.isAbnormal) || (stn.startsWith("DESK_") && (rec.abnormalKeys ?? []).length > 0),
           capturedAfterCamp: true,
           templateFields: TEMPLATE_STATIONS.has(stn) ? cleanTemplateFields(stn as TemplateDesk, params.templateFields) : [],
           updatedAt: new Date(),

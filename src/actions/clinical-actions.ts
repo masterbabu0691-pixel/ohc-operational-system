@@ -1,6 +1,7 @@
 // src/actions/clinical-actions.ts
 "use server";
 
+import { assertKnownStation } from "@/lib/desk-store";
 import { db, withTransaction } from "@/db";
 import {
   employees,
@@ -79,11 +80,10 @@ import {
   toActionError,
 } from "@/lib/action-errors";
 
-type StationType = (typeof stationTypeEnum.enumValues)[number];
+type StationType = Station;
 
-function assertStation(station: string): Station {
-  if (!stationTypeEnum.enumValues.includes(station as StationType)) throw new ValidationError("Invalid station.");
-  return station as Station;
+async function assertStation(station: string, opts: { allowInactive?: boolean } = {}): Promise<Station> {
+  return assertKnownStation(String(station ?? ""), opts);
 }
 
 function formatDDMMYYYY_HHMMSS(dateInput: Date | string | null | undefined): string {
@@ -303,7 +303,7 @@ export async function receptionCheckIn(params: {
 
 export async function getStationEmployeesWithStatus(campId: string, station: StationType) {
   try {
-    await requireStationRead(assertStation(station), campId);
+    await requireStationRead(await assertStation(station), campId);
     const rows = await db
       .select({
         id: employees.id,
@@ -390,7 +390,7 @@ export async function toggleEmployeeArrivalAtStation(params: {
   station: StationType;
 }) {
   try {
-    const station = assertStation(params.station);
+    const station = await assertStation(params.station);
     // Queue management: on doctor desks the Coordinator / Super Admin may also mark arrival.
     const { user } = await requireStationArrival(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
@@ -1414,7 +1414,7 @@ export async function requestCorrectionUnlock(params: {
   reason: string;
 }) {
   try {
-    const station = assertStation(params.station);
+    const station = await assertStation(params.station);
     const { user } = await requireStationWrite(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
     const reason = requireText(params.reason, "Reason");
@@ -1705,7 +1705,7 @@ export async function coordinatorDirectTestOverride(params: {
 
     let unlockReason: string | null = null;
     if (params.unlockStation) {
-      const station = assertStation(params.unlockStation);
+      const station = await assertStation(params.unlockStation);
       if (!canApproveUnlock(user.role, station)) {
         return { success: false, error: "Only a Super Admin can reopen a signed doctor report." };
       }
@@ -1749,7 +1749,7 @@ export async function coordinatorDirectTestOverride(params: {
     }
 
     if (params.unlockStation) {
-      const station = assertStation(params.unlockStation);
+      const station = await assertStation(params.unlockStation);
       await db
         .update(stationChecklist)
         // Unlocking reopens the entry for correction (a COMPLETED entry could not be re-saved before).

@@ -203,7 +203,7 @@ export default function ExitDeskPage() {
                         }`}
                       >
                         {done ? "✓ " : "• "}
-                        {label(s.station)}
+                        {s.name || label(s.station)}
                         {postCamp ? " (post-camp)" : ""}
                       </span>
                     );
