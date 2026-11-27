@@ -11,6 +11,7 @@ import {
   approveStaffAttendance,
   getFilteredAuditLogs,
 } from "@/actions/admin-actions";
+import { getSpecialistConfig } from "@/actions/specialist-actions";
 import { secureUnlockAccount } from "@/actions/auth-actions";
 import { getClientsForCamp, getCampsList } from "@/actions/camp-actions";
 import { UserPlus, Check, Unlock, Upload, Clock, FileText, CheckCircle2, XCircle } from "lucide-react";
@@ -38,8 +39,15 @@ export default function AdminUsersPage() {
   const [qualification, setQualification] = useState("");
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [registrationCouncil, setRegistrationCouncil] = useState("");
-  const isDoctorRole = ["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"].includes(role);
+  const [specialty, setSpecialty] = useState("");
+  const [specialties, setSpecialties] = useState<string[]>([]);
+  const isDoctorRole = ["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER", "SPECIALIST_DOCTOR"].includes(role);
   const isClientRole = role === "CLIENT_HR" || role === "CLIENT_COORDINATOR";
+  useEffect(() => {
+    getSpecialistConfig()
+      .then((r) => setSpecialties(r.config.specialties))
+      .catch(() => setSpecialties([]));
+  }, []);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -104,6 +112,7 @@ export default function AdminUsersPage() {
       qualification: isDoctorRole ? qualification : undefined,
       registrationNumber: isDoctorRole ? registrationNumber : undefined,
       registrationCouncil: isDoctorRole ? registrationCouncil : undefined,
+      specialty: role === "SPECIALIST_DOCTOR" ? specialty : undefined,
     });
     setIsSaving(false);
 
@@ -134,6 +143,7 @@ export default function AdminUsersPage() {
     setQualification(u.qualification || "");
     setRegistrationNumber(u.registrationNumber || "");
     setRegistrationCouncil(u.registrationCouncil || "");
+    setSpecialty(u.specialty || "");
     setMessage("");
   };
 
@@ -252,6 +262,7 @@ export default function AdminUsersPage() {
                 <option value="FIELD_DOCTOR">Field Doctor</option>
                 <option value="OFFICE_DOCTOR">Office Doctor</option>
                 <option value="DOCTOR_EXAMINER">Doctor Examiner</option>
+                <option value="SPECIALIST_DOCTOR">Specialist Doctor (signs PFT / Audio / ECG / Vision reports)</option>
                 <option value="CAMP_COORDINATOR">Camp Coordinator / Manager</option>
                 <option value="MRD_OFFICER">MRD Archival Officer</option>
                 <option value="CLIENT_HR">Client HR (Restricted)</option>
@@ -268,6 +279,16 @@ export default function AdminUsersPage() {
                   Required for signing fitness certificates. Records are signed with this doctor&apos;s own name and
                   registration number.
                 </p>
+                {role === "SPECIALIST_DOCTOR" && (
+                  <select value={specialty} onChange={(e) => setSpecialty(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white">
+                    <option value="">-- Specialty --</option>
+                    {specialties.map((sp) => (
+                      <option key={sp} value={sp}>
+                        {sp}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <input type="text" placeholder="Qualification (e.g. MBBS, AFIH)" value={qualification} onChange={(e) => setQualification(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" />
                 <input type="text" placeholder="Medical registration number" value={registrationNumber} onChange={(e) => setRegistrationNumber(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" />
                 <input type="text" placeholder="Registration council (e.g. Gujarat Medical Council)" value={registrationCouncil} onChange={(e) => setRegistrationCouncil(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs" />

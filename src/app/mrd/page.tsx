@@ -253,6 +253,15 @@ export default function MrdPage() {
                 Client Excel report (5 sheets)
               </a>
             )}
+            {selectedCampId && (
+              <a
+                href={`/api/reports/camp-pdfs?camp=${encodeURIComponent(selectedCampId)}`}
+                className="px-3 py-2 bg-indigo-700 text-white rounded-lg text-xs font-bold"
+                title="One PDF per signed employee (summary + all reports), in a ZIP"
+              >
+                All employee PDFs (ZIP)
+              </a>
+            )}
           </div>
         </div>
 
@@ -344,6 +353,14 @@ export default function MrdPage() {
                     <td className="py-3 px-4">
                       <div className="font-semibold text-slate-900">{emp.fullName}</div>
                       <div className="text-[10px] text-slate-400 font-mono">Code: {emp.empCode}</div>
+                      {emp.doctorReview?.isSigned && (
+                        <a
+                          href={`/api/reports/employee-pdf?camp=${encodeURIComponent(selectedCampId)}&employee=${encodeURIComponent(emp.id)}`}
+                          className="text-[11px] font-bold text-indigo-700 underline"
+                        >
+                          Download full PDF
+                        </a>
+                      )}
                     </td>
                     <td className="py-3 px-4">{emp.agencyName}</td>
                     <td className="py-3 px-4">

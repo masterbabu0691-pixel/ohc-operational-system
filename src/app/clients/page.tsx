@@ -10,6 +10,7 @@ import {
   updateClientWithPackage,
   type AdditionalContact,
 } from "@/actions/client-actions";
+import { getSpecialistConfig, listSpecialists } from "@/actions/specialist-actions";
 import {
   Building2,
   Plus,
@@ -126,6 +127,20 @@ export default function ClientsPage() {
   const [hideClientName, setHideClientName] = useState(false);
   const [hideAgencyName, setHideAgencyName] = useState(false);
   const [fitnessInStamp, setFitnessInStamp] = useState(false);
+  // Specialist sign-off: tests needing it for this client + default specialist { [station]: userId }
+  const [specialistDefaults, setSpecialistDefaults] = useState<Record<string, string>>({});
+  const [specRules, setSpecRules] = useState<{ station: string; specialty: string }[]>([]);
+  const [specStations, setSpecStations] = useState<{ station: string; label: string }[]>([]);
+  const [specialistsList, setSpecialistsList] = useState<{ id: string; name: string; specialty: string | null }[]>([]);
+  useEffect(() => {
+    Promise.all([getSpecialistConfig(), listSpecialists()])
+      .then(([c, l]) => {
+        setSpecRules(c.config.rules);
+        setSpecStations(c.stations);
+        setSpecialistsList(l);
+      })
+      .catch(() => undefined);
+  }, []);
   const [validityMonths, setValidityMonths] = useState("12");
   const [additionalContacts, setAdditionalContacts] = useState<AdditionalContact[]>([]);
   const [agenciesInput, setAgenciesInput] = useState("Direct Payroll, Apex Labor Services");
@@ -181,6 +196,7 @@ export default function ClientsPage() {
     setHideClientName(false);
     setHideAgencyName(false);
     setFitnessInStamp(false);
+    setSpecialistDefaults({});
     setValidityMonths("12");
     setAdditionalContacts([]);
     setAgenciesInput("Direct Payroll, Apex Labor Services");
@@ -206,6 +222,7 @@ export default function ClientsPage() {
     setHideClientName(Boolean(c.hideClientNameOnReports));
     setHideAgencyName(Boolean(c.hideAgencyNameOnReports));
     setFitnessInStamp(Boolean(c.showFitnessInStamp));
+    setSpecialistDefaults(c.specialistDefaults && typeof c.specialistDefaults === "object" ? c.specialistDefaults : {});
     setValidityMonths(String(c.defaultValidityMonths ?? 12));
     setAdditionalContacts(Array.isArray(c.additionalContacts) ? c.additionalContacts : []);
     setAgenciesInput(
@@ -292,6 +309,7 @@ export default function ClientsPage() {
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
+          specialistDefaults,
           defaultValidityMonths: validityMonths,
           additionalContacts,
           agenciesList: agencyArray,
@@ -327,6 +345,7 @@ export default function ClientsPage() {
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
+          specialistDefaults,
           defaultValidityMonths: validityMonths,
           additionalContacts,
           agenciesList: agencyArray,
@@ -560,6 +579,34 @@ export default function ClientsPage() {
                 <span>months (default; an employee can have their own period)</span>
               </label>
             </div>
+
+            {specRules.length > 0 && (
+              <div className="p-2.5 rounded-md border border-slate-200 bg-slate-50 text-xs space-y-1.5">
+                <div className="font-semibold text-slate-700">Specialist sign-off on reports (default specialist; a camp can change it)</div>
+                {specRules.map((r) => (
+                  <label key={r.station} className="flex items-center gap-2">
+                    <span className="w-28 text-slate-600">{specStations.find((x) => x.station === r.station)?.label || r.station}</span>
+                    <select
+                      value={specialistDefaults[r.station] || ""}
+                      onChange={(e) => setSpecialistDefaults((d) => ({ ...d, [r.station]: e.target.value }))}
+                      className="flex-1 px-2 py-1 border border-slate-300 rounded-md bg-white"
+                    >
+                      <option value="">Not needed</option>
+                      {specialistsList
+                        .filter((d) => d.specialty === r.specialty)
+                        .map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.name} ({r.specialty})
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                ))}
+                {specialistsList.length === 0 && (
+                  <div className="text-[11px] text-slate-500">No specialist doctor accounts yet — create them in Staff &amp; Security (role &quot;Specialist Doctor&quot;).</div>
+                )}
+              </div>
+            )}
 
             <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 text-xs cursor-pointer">
               <input type="checkbox" checked={hideJudgement} onChange={(e) => setHideJudgement(e.target.checked)} className="mt-0.5" />

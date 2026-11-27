@@ -452,7 +452,8 @@ export default function OfficeDoctorPortal() {
     { value: "TEMPORARILY_UNFIT_FOLLOW_UP", label: "FOLLOW UP", short: "F-UP", key: "R", on: "bg-amber-500 text-white border-amber-500" },
     { value: "UNFIT", label: "UNFIT", short: "UNFIT", key: "U", on: "bg-rose-600 text-white border-rose-600" },
   ];
-  const pendingCount = (dossier?.pendingReports.length ?? 0) > 0;
+  const specialistPending = (dossier?.specialistSignoffs ?? []).filter((x) => !x.signed);
+  const pendingCount = (dossier?.pendingReports.length ?? 0) > 0 || specialistPending.length > 0;
   const canSign = Boolean(selectedEmp && dossier && !signer && !pendingCount && !isSubmitting);
   const fx = dossier?.fieldExam;
   const emp = dossier?.employee;
@@ -585,6 +586,24 @@ export default function OfficeDoctorPortal() {
           </Block>
         );
       })}
+      {(dossier.specialistSignoffs?.length ?? 0) > 0 && (
+        <Block desk={isDesktop} title="Specialists" alert={specialistPending.length > 0} summary={specialistPending.length ? `${specialistPending.length} waiting` : "All signed ✓"}>
+          <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
+            {dossier.specialistSignoffs.map((x) => (
+              <span key={x.station}>
+                <span className="text-slate-500">{x.station.replace(/_/g, " ")}:</span>{" "}
+                {x.signed ? (
+                  <a href={x.signedFileId ? fileUrl(x.signedFileId) : "#"} target="_blank" rel="noreferrer" className="font-bold text-emerald-700 underline">
+                    Signed ✓ (open signed copy)
+                  </a>
+                ) : (
+                  <span className="font-bold text-amber-700">Waiting for {x.specialty}</span>
+                )}
+              </span>
+            ))}
+          </span>
+        </Block>
+      )}
       <div className="pt-2">
         <button type="button" onClick={() => setShowHistory((v) => !v)} className="text-[11px] font-bold text-[#008C8C] underline">
           {showHistory ? "Hide previous visits" : "Previous visits ▸"}
@@ -690,7 +709,12 @@ export default function OfficeDoctorPortal() {
       <div className="space-y-1.5 text-xs">
         {pendingCount && (
           <div className="px-2 py-1.5 rounded-lg bg-amber-50 border border-amber-300 font-bold text-amber-900">
-            Cannot sign: report pending for {dossier!.pendingReports.map((s: string) => s.replace(/_/g, " ")).join(", ")}.
+            Cannot sign yet:{" "}
+            {[
+              ...dossier!.pendingReports.map((s: string) => `${s.replace(/_/g, " ")} report pending`),
+              ...specialistPending.map((x) => `waiting for ${x.specialty} (${x.station.replace(/_/g, " ")})`),
+            ].join(", ")}
+            .
           </div>
         )}
         {signer ? (
@@ -735,6 +759,7 @@ export default function OfficeDoctorPortal() {
           </>
         )}
         {!compact && (
+          <>
           <div className="flex gap-1.5">
             <button type="button" onClick={() => setShowReportModal(true)} disabled={!dossier} className="flex-1 py-1.5 rounded-lg border border-slate-300 font-semibold text-[#002642] flex items-center justify-center gap-1 disabled:opacity-40">
               <Printer className="w-3.5 h-3.5" /> Preview
@@ -756,6 +781,15 @@ export default function OfficeDoctorPortal() {
               <Printer className="w-3.5 h-3.5" /> Card
             </a>
           </div>
+          {signer && (
+            <a
+              href={`/api/reports/employee-pdf?camp=${encodeURIComponent(selectedCampId)}&employee=${encodeURIComponent(selectedEmp.id)}`}
+              className="block w-full py-1.5 rounded-lg border border-indigo-300 text-indigo-800 font-semibold text-center"
+            >
+              Download full PDF (summary + all reports)
+            </a>
+          )}
+          </>
         )}
       </div>
     );

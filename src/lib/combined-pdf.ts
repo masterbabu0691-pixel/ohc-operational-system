@@ -1,0 +1,122 @@
+// src/lib/combined-pdf.ts
+// One PDF per employee (owner decision 27-11-2026): the A4 summary, then every report file in order
+// X-Ray, ECG, PFT, Audiometry, Vision (signed page), Lab — the SPECIALIST-SIGNED copy where one exists.
+// The summary is rendered from the real print page by a headless Edge/Chrome on this computer
+// (CHROME_PATH can point to it); the merge is done with pdf-lib.
+import fs from "fs";
+import { and, desc, eq } from "drizzle-orm";
+import { PDFDocument } from "pdf-lib";
+import type { Browser } from "puppeteer-core";
+import { db } from "@/db";
+import { diagnosticRecords, files, specialistSignoffs } from "@/db/schema";
+import { getStorage } from "@/lib/storage";
+
+const ORDER = ["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY", "VISION_SCREENING", "PATHOLOGY_LAB"];
+
+export function findBrowser(): string | null {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].filter(Boolean) as string[];
+  return candidates.find((p) => {
+    try {
+      return fs.existsSync(p);
+    } catch {
+      return false;
+    }
+  }) ?? null;
+}
+
+export async function launchBrowser(): Promise<Browser> {
+  const exe = findBrowser();
+  if (!exe) throw new Error("No Edge/Chrome found on this computer to make the PDF. Install Chrome/Edge or set CHROME_PATH.");
+  const puppeteer = await import("puppeteer-core");
+  return puppeteer.launch({ executablePath: exe, headless: true, args: ["--no-sandbox", "--disable-gpu"], acceptInsecureCerts: true });
+}
+
+/** The A4 summary as PDF bytes, rendered from /print/summary with the requester's own session. */
+export async function summaryPdf(browser: Browser, baseUrl: string, cookieHeader: string, campId: string, employeeId: string): Promise<Buffer> {
+  const page = await browser.newPage();
+  try {
+    await page.setExtraHTTPHeaders({ cookie: cookieHeader });
+    const url = `${baseUrl}/print/summary?camp=${encodeURIComponent(campId)}&ids=${encodeURIComponent(employeeId)}&lh=1`;
+    const res = await page.goto(url, { waitUntil: "networkidle0", timeout: 60000 });
+    if (!res || res.status() >= 400) throw new Error("The summary page could not be opened.");
+    await page.emulateMediaType("print");
+    return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } }));
+  } finally {
+    await page.close();
+  }
+}
+
+/** Report files for a visit in print order: signed copy if a specialist signed, else the uploads. */
+export async function reportFilesInOrder(employeeId: string, campId: string) {
+  const [recs, signoffs] = await Promise.all([
+    db
+      .select({ id: diagnosticRecords.id, station: diagnosticRecords.station, createdAt: diagnosticRecords.createdAt })
+      .from(diagnosticRecords)
+      .where(and(eq(diagnosticRecords.employeeId, employeeId), eq(diagnosticRecords.campId, campId)))
+      .orderBy(desc(diagnosticRecords.createdAt)),
+    db.select().from(specialistSignoffs).where(and(eq(specialistSignoffs.employeeId, employeeId), eq(specialistSignoffs.campId, campId))),
+  ]);
+  const latest = new Map<string, string>();
+  for (const r of recs) if (!latest.has(r.station)) latest.set(r.station, r.id);
+  const out: { station: string; fileId: string }[] = [];
+  for (const station of ORDER) {
+    const signed = signoffs.find((s) => s.station === station);
+    if (signed?.signedFileId) {
+      out.push({ station, fileId: signed.signedFileId });
+      continue;
+    }
+    const recId = latest.get(station);
+    if (!recId) continue;
+    const fl = await db
+      .select({ id: files.id, status: files.status, uploadedAt: files.uploadedAt })
+      .from(files)
+      .where(and(eq(files.entityType, "DIAGNOSTIC_RECORD"), eq(files.entityId, recId)));
+    for (const f of fl.filter((x) => x.status === "ACTIVE").sort((a, b) => +a.uploadedAt - +b.uploadedAt)) out.push({ station, fileId: f.id });
+  }
+  return out;
+}
+
+async function appendFile(target: PDFDocument, fileId: string) {
+  const f = (await db.select({ key: files.storageKey, mime: files.mimeType }).from(files).where(eq(files.id, fileId)).limit(1))[0];
+  if (!f) return;
+  const bytes = await getStorage().get(f.key);
+  if (f.mime === "application/pdf") {
+    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const pages = await target.copyPages(src, src.getPageIndices());
+    pages.forEach((p) => target.addPage(p));
+  } else if (f.mime === "image/png" || f.mime === "image/jpeg") {
+    const img = f.mime === "image/png" ? await target.embedPng(bytes) : await target.embedJpg(bytes);
+    const landscape = img.width > img.height;
+    const [pw, ph] = landscape ? [842, 595] : [595, 842];
+    const page = target.addPage([pw, ph]);
+    const s = Math.min((pw - 30) / img.width, (ph - 30) / img.height);
+    page.drawImage(img, { x: (pw - img.width * s) / 2, y: (ph - img.height * s) / 2, width: img.width * s, height: img.height * s });
+  }
+  // other formats (e.g. WEBP) are skipped: they cannot be placed in a PDF
+}
+
+/** Summary + reports merged into one PDF. */
+export async function buildEmployeePdf(summary: Buffer, employeeId: string, campId: string): Promise<{ pdf: Buffer; reports: number }> {
+  const out = await PDFDocument.create();
+  const sum = await PDFDocument.load(summary);
+  (await out.copyPages(sum, sum.getPageIndices())).forEach((p) => out.addPage(p));
+  const list = await reportFilesInOrder(employeeId, campId);
+  for (const r of list) {
+    try {
+      await appendFile(out, r.fileId);
+    } catch (err) {
+      console.error("[combined pdf] skipped file", r.fileId, err);
+    }
+  }
+  return { pdf: Buffer.from(await out.save()), reports: list.length };
+}

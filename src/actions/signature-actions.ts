@@ -10,7 +10,7 @@ import { db } from "@/db";
 import { files, users } from "@/db/schema";
 import { requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
-import { SIGNING_DOCTOR_ROLES } from "@/lib/policy";
+import { SIGNATURE_ROLES } from "@/lib/policy";
 import { ValidationError, toActionError } from "@/lib/action-errors";
 import { detectFileType, getStorage, sha256Hex, storageKeyFor } from "@/lib/storage";
 
@@ -19,7 +19,7 @@ const MAX_SIGNATURE_BYTES = 1024 * 1024; // 1 MB
 /** The signed-in doctor's approved signature and any signature waiting for approval. */
 export async function getMySignature(): Promise<{ fileId: string | null; pendingFileId: string | null }> {
   try {
-    const user = await requireUser(SIGNING_DOCTOR_ROLES);
+    const user = await requireUser(SIGNATURE_ROLES);
     const row = (
       await db.select({ id: users.signatureFileId, pending: users.pendingSignatureFileId }).from(users).where(eq(users.id, user.id)).limit(1)
     )[0];
@@ -32,7 +32,7 @@ export async function getMySignature(): Promise<{ fileId: string | null; pending
 /** Saves a new signature image; it waits for Super Admin approval before it can be used. */
 export async function saveMySignature(params: { imageDataUrl: string }) {
   try {
-    const user = await requireUser(SIGNING_DOCTOR_ROLES);
+    const user = await requireUser(SIGNATURE_ROLES);
     const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(params.imageDataUrl || ""));
     if (!m) throw new ValidationError("Draw your signature or choose a PNG / JPG image.");
     const bytes = Buffer.from(m[2], "base64");

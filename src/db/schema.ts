@@ -32,6 +32,8 @@ export const roleEnum = pgEnum("role", [
   "ADMIN",
   "CLIENT_COORDINATOR",
   "AUDITOR",
+  // Specialist sign-off (27-11-2026): Pulmonologist / ENT / Cardiologist / Ophthalmologist / ...
+  "SPECIALIST_DOCTOR",
 ]);
 
 export const fitnessStatusEnum = pgEnum("fitness_status", [
@@ -89,6 +91,9 @@ export const clients = pgTable("clients", {
   defaultValidityMonths: integer("default_validity_months").default(12).notNull(),
   // Print the fitness word inside the round stamp (only for clients who want it).
   showFitnessInStamp: boolean("show_fitness_in_stamp").default(false).notNull(),
+  // Specialist sign-off: which tests need it for this client and the default specialist per test
+  // { [station]: specialistUserId }. A camp can override (camps.specialist_assignments).
+  specialistDefaults: jsonb("specialist_defaults").$type<Record<string, string>>().default({}).notNull(),
   additionalContacts: jsonb("additional_contacts")
     .$type<Array<{ name: string; designation?: string; department?: string; email?: string; phone?: string }>>()
     .default([]),
@@ -142,6 +147,8 @@ export const camps = pgTable("camps", {
   // so later package edits never change an existing camp.
   configSnapshot: jsonb("config_snapshot").$type<CampConfigSnapshot>(),
   snapshotAt: timestamp("snapshot_at"),
+  // Specialist per test for this camp (overrides the client default): { [station]: specialistUserId }.
+  specialistAssignments: jsonb("specialist_assignments").$type<Record<string, string>>().default({}).notNull(),
 });
 
 export interface CampConfigSnapshot {
@@ -584,6 +591,8 @@ export const users = pgTable("users", {
   signatureFileId: text("signature_file_id"),
   // A new / changed signature waits here until a Super Admin approves it (27-11-2026).
   pendingSignatureFileId: text("pending_signature_file_id"),
+  // Specialist doctors: their specialty (e.g. Pulmonologist). List is editable by Super Admin.
+  specialty: text("specialty"),
 });
 
 // 13A. Login attempt log (IP + email throttling)
@@ -675,4 +684,23 @@ export const auditLogs = pgTable(
     tsIdx: index("audit_logs_timestamp_idx").on(table.timestamp),
     entityIdx: index("audit_logs_entity_idx").on(table.entityType, table.entityId),
   })
+);
+// Specialist sign-off (27-11-2026): a specialist signs a test's report; the signature block is
+// stamped onto a copy of the report file (signed_file_id). One sign-off per visit and test.
+export const specialistSignoffs = pgTable(
+  "specialist_signoffs",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    station: text("station").notNull(),
+    specialistId: text("specialist_id").notNull(),
+    specialistName: text("specialist_name").notNull(),
+    specialty: text("specialty").notNull(),
+    sourceFileId: text("source_file_id"),
+    signedFileId: text("signed_file_id"),
+    remark: text("remark"),
+    signedAt: timestamp("signed_at").defaultNow().notNull(),
+  },
+  (t) => ({ uniq: uniqueIndex("specialist_signoffs_visit_station").on(t.employeeId, t.campId, t.station) })
 );

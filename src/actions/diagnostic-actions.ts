@@ -45,6 +45,7 @@ import { contractedLabTests, labTestCatalogue, loadLabLibrary, toLabTest, type L
 import { abnormalKeysOf, type LabParameter } from "@/lib/lab-params";
 import { cleanTemplateFields, type TemplateDesk } from "@/lib/templates";
 import { redactJudgement } from "@/lib/judgement";
+import { requiredSignoffs } from "@/lib/specialist-signoff";
 import { certificateDates, clientReportOptions } from "@/lib/report-options";
 
 const PFR_CODE = "SRV_PFR";
@@ -737,6 +738,8 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
       fieldExam: fieldExamRows[0] || null,
       diagnostics: diagRows.map((d) => ({ ...d, files: fileRows.filter((f) => f.entityId === d.id && f.status === "ACTIVE") })),
       pendingReports: await pendingReportStations(employeeId, campId),
+      /** Specialist sign-offs this visit needs (signed copy of the report when done). */
+      specialistSignoffs: await requiredSignoffs(employeeId, campId),
       review: redactJudgement(reviewRows[0] || null, user.role, hideJudgement),
       /** Client setting: judgement + remarks are left off the client's reports. */
       hideJudgementOnReports: hideJudgement,

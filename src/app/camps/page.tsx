@@ -3,6 +3,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { CampSpecialistsPanel } from "@/components/admin/CampSpecialistsPanel";
 import { getClientsForCamp, createCamp, getCampsList, bulkUploadEmployees } from "@/actions/camp-actions";
 import * as XLSX from "xlsx";
 import { Calendar, Upload, FileSpreadsheet, Plus, Check, Download } from "lucide-react";
@@ -330,6 +331,8 @@ export default function CampsPage() {
                   ))}
                 </select>
               </div>
+
+              {targetCampId && <CampSpecialistsPanel campId={targetCampId} />}
 
               <div className="border-2 border-dashed border-slate-300 hover:border-indigo-500 rounded-lg p-6 text-center transition cursor-pointer bg-slate-50">
                 <input

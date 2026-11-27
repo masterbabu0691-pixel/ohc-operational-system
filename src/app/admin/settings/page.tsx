@@ -6,6 +6,7 @@ import { getSiteSettings, saveSiteSettings, uploadStampImage } from "@/actions/s
 import { listPendingSignatures, reviewSignature } from "@/actions/signature-actions";
 import type { SiteSettings } from "@/lib/site-settings";
 import { fileUrl } from "@/lib/upload-client";
+import { SpecialistConfigPanel } from "@/components/admin/SpecialistConfigPanel";
 
 const FIELDS: { key: keyof SiteSettings; label: string; help?: string }[] = [
   { key: "qrUrl", label: "QR code link (health card)", help: "Printed as a QR code under the Valid Till date, e.g. www.vyorahealthcare.com" },
@@ -114,6 +115,8 @@ export default function SiteSettingsPage() {
           ))}
         </div>
       )}
+
+      {s && <SpecialistConfigPanel />}
 
       {s && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 text-xs">

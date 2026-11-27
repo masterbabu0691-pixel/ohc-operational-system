@@ -35,6 +35,7 @@ import {
   isClientScoped,
 } from "@/lib/policy";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
+import { loadSpecialistConfig } from "@/lib/specialist-config";
 import { getCampServiceConfig } from "@/lib/camp-config";
 
 const MIN_PASSWORD_LENGTH = 10;
@@ -180,6 +181,7 @@ export async function getAdminUsers() {
         clientName: clients.name,
         qualification: users.qualification,
         registrationNumber: users.registrationNumber,
+        specialty: users.specialty,
         registrationCouncil: users.registrationCouncil,
         lockedUntil: users.lockedUntil,
         lastLoginAt: users.lastLoginAt,
@@ -203,6 +205,8 @@ export async function createOrUpdateUser(data: {
   qualification?: string;
   registrationNumber?: string;
   registrationCouncil?: string;
+  /** Specialist doctors: their specialty (from the Super Admin's list). */
+  specialty?: string;
 }) {
   try {
     const actor = await requireUser(ADMIN_ROLES);
@@ -223,6 +227,7 @@ export async function createOrUpdateUser(data: {
           name: users.name,
           qualification: users.qualification,
           registrationNumber: users.registrationNumber,
+          specialty: users.specialty,
           registrationCouncil: users.registrationCouncil,
           assignedStation: users.assignedStation,
         })
@@ -263,10 +268,18 @@ export async function createOrUpdateUser(data: {
 
     const assignedStation = data.role === "DIAGNOSTIC_TECHNICIAN" ? data.assignedStation || null : null;
     const isActive = data.isActive ?? existing?.isActive ?? true;
+    let specialty: string | null = null;
+    if (data.role === "SPECIALIST_DOCTOR") {
+      specialty = cleanText(data.specialty);
+      const { specialties } = await loadSpecialistConfig();
+      if (!specialty || !specialties.includes(specialty)) throw new ValidationError("Choose the specialist's specialty.");
+      if (!cleanText(data.registrationNumber)) throw new ValidationError("A specialist needs a medical registration number.");
+    }
     const clinician = {
       qualification: cleanText(data.qualification),
       registrationNumber: cleanText(data.registrationNumber),
       registrationCouncil: cleanText(data.registrationCouncil),
+      specialty,
     };
 
     // Revoke existing sessions whenever credentials or privileges change.

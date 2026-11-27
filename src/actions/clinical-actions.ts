@@ -38,6 +38,8 @@ import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { pendingReportStations } from "@/lib/diagnostic-files";
+import { pendingSpecialistStations } from "@/lib/specialist-signoff";
+import { stationLabel } from "@/lib/specialist-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
 import {
   PAST_HISTORY_NONE,
@@ -1262,6 +1264,13 @@ export async function submitOfficeDoctorReview(params: {
       throw new ValidationError("A follow-up date is required for Temporarily Unfit.");
     }
     // Phase 3A: every report file must be attached before the final sign-off.
+    // Specialist sign-off (27-11-2026): required specialists must sign before the final sign-off.
+    const pendingSpecialist = await pendingSpecialistStations(params.employeeId, params.campId);
+    if (pendingSpecialist.length) {
+      throw new ValidationError(
+        `Waiting for specialist sign-off: ${pendingSpecialist.map((s) => stationLabel(s)).join(", ")}. You can sign once the specialist has signed.`
+      );
+    }
     const pendingReports = await pendingReportStations(params.employeeId, params.campId);
     if (pendingReports.length) {
       throw new ValidationError(

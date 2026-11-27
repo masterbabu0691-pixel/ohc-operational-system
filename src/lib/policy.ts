@@ -23,6 +23,7 @@ export const ALL_ROLES: readonly Role[] = [
   "DIAGNOSTIC_TECHNICIAN",
   "MRD_OFFICER",
   "AUDITOR",
+  "SPECIALIST_DOCTOR",
 ];
 
 export const ADMIN_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN"];
@@ -32,6 +33,8 @@ export const DOCTOR_ROLES: readonly Role[] = ["FIELD_DOCTOR", "OFFICE_DOCTOR", "
 /** Roles allowed to issue a final fitness determination / sign-off. */
 export const SIGNING_DOCTOR_ROLES: readonly Role[] = ["OFFICE_DOCTOR", "DOCTOR_EXAMINER"];
 export const FIELD_EXAM_ROLES: readonly Role[] = ["FIELD_DOCTOR", "DOCTOR_EXAMINER"];
+/** Who keeps a saved (approved) signature: signing doctors and specialist doctors. */
+export const SIGNATURE_ROLES: readonly Role[] = [...SIGNING_DOCTOR_ROLES, "SPECIALIST_DOCTOR"];
 export const COORDINATOR_ROLES: readonly Role[] = [...ADMIN_ROLES, "CAMP_COORDINATOR"];
 export const RECEPTION_ROLES: readonly Role[] = [...COORDINATOR_ROLES, "RECEPTIONIST"];
 export const OVERSIGHT_READ_ROLES: readonly Role[] = [...COORDINATOR_ROLES, "AUDITOR"];
@@ -186,6 +189,7 @@ const ALL_PAGES = [
   "/exit",
   "/templates",
   "/print",
+  "/specialist",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -217,6 +221,7 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
   CLIENT_HR: ["/mrd", "/print"],
   CLIENT_COORDINATOR: ["/mrd", "/print"],
   AUDITOR: ["/admin", "/mrd", "/print"],
+  SPECIALIST_DOCTOR: ["/specialist"],
 };
 
 function matchesPrefix(pathname: string, prefix: string): boolean {

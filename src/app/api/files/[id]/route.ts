@@ -9,6 +9,7 @@ import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { ADMIN_ROLES, MRD_READ_ROLES, hasRole, isClientScoped, stationReadRoles, type Station } from "@/lib/policy";
 import { getStorage, safeDownloadName } from "@/lib/storage";
+import { isAssignedSpecialist } from "@/lib/specialist-signoff";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         ? hasRole(user.role, ADMIN_ROLES)
         : file.kind === "SIGNATURE"
         ? file.entityId === user.id || hasRole(user.role, ADMIN_ROLES) || (hasRole(user.role, MRD_READ_ROLES) && !isClientScoped(user.role))
-        : (file.station && hasRole(user.role, stationReadRoles(file.station as Station))) || hasRole(user.role, MRD_READ_ROLES);
+        : (file.station && hasRole(user.role, stationReadRoles(file.station as Station))) ||
+          hasRole(user.role, MRD_READ_ROLES) ||
+          // The assigned specialist opens the reports of that camp's test (to review and sign).
+          Boolean(user.role === "SPECIALIST_DOCTOR" && file.campId && file.station && (await isAssignedSpecialist(user.id, file.campId, file.station)));
     if (!allowed) return NextResponse.json({ error: "You are not authorized to view this file." }, { status: 403 });
 
     const bytes = await getStorage().get(file.storageKey);

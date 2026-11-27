@@ -216,3 +216,13 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 - Every summary and card prints the signature plus the doctor's name, degree, registration no. and the company name as text.
 - The round stamp is a Super Admin choice: none, drawn (editable text) or an uploaded image. Doctors never upload stamps.
 - The fitness word inside the stamp is a per-client tick box in Client Manager.
+
+# Specialist sign-off + combined PDF per employee (27-11-2026)
+
+- Run `0015_specialist_signoff.sql` after 0014. Its first line, `ALTER TYPE ... ADD VALUE`, must run on its own, outside a transaction.
+- New dependencies: `pdf-lib` and `puppeteer-core` (`npm ci`).
+- The combined PDF needs Edge or Chrome on the server. It is found automatically on Windows; elsewhere set `CHROME_PATH`. On Vercel a serverless Chromium package will be needed later.
+- New role "Specialist Doctor" with a specialty. Super Admin sets the specialties, which test needs which specialty, and the signature position per test (Card & Report Settings).
+  - Client Manager sets the default specialist per test, and a camp can override it (camps page).
+- The specialist signs on /specialist. The signature block is stamped on a COPY of the report (original kept). Office Doctor sign-off waits until the specialist has signed.
+- Combined PDF: `/api/reports/employee-pdf?camp=&employee=`, and a ZIP via `/api/reports/camp-pdfs?camp=`. Client HR only gets it after the Office Doctor signs, and every download is audited.

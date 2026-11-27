@@ -794,6 +794,86 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     check("Excel downloads are in the audit trail", xa >= 3, `${xa}`);
   }
 
+  // --- Specialist sign-off (Pulmonologist signs the PFT report; signature stamped on a copy)
+  {
+    const { PDFDocument } = require("pdf-lib");
+    const mk = await PDFDocument.create();
+    mk.addPage([595, 842]);
+    const PFT_PDF = Buffer.from(await mk.save());
+    const spPw = "specialist-password-123";
+    const mkSp = await call("admin-actions.createOrUpdateUser", [{ name: "TEST Dr Pulmo", email: "pulmo@test.vyora.local", password: spPw, role: "SPECIALIST_DOCTOR", specialty: "Pulmonologist", qualification: "MD (Pulmonology)", registrationNumber: "TEST-PUL-9" }], { cookie: S.superadmin, path: "/admin/users" });
+    check("Super Admin creates a Specialist Doctor (Pulmonologist)", mkSp.value?.success === true, mkSp.value?.error);
+    const noSpec = await call("admin-actions.createOrUpdateUser", [{ name: "x", email: "nospec@test.vyora.local", password: spPw, role: "SPECIALIST_DOCTOR", registrationNumber: "R" }], { cookie: S.superadmin, path: "/admin/users" });
+    check("A specialist account needs a specialty", refused(noSpec), noSpec.value?.error);
+    const spId = (await dbq("select id from users where email='pulmo@test.vyora.local'"))[0]?.id;
+    const sp = (await login("pulmo@test.vyora.local", spPw)).cookie;
+    const SIG = "data:image/png;base64," + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(600, 5)]).toString("base64");
+    await call("signature-actions.saveMySignature", [{ imageDataUrl: SIG }], { cookie: sp, path: "/specialist" });
+    await call("signature-actions.reviewSignature", [{ userId: spId, approve: true }], { cookie: S.superadmin, path: "/admin/settings" });
+
+    const ent = (await dbq("select id from users where email='officedoctor@test.vyora.local'"))[0]?.id;
+    const wrong = await call("specialist-actions.setCampSpecialists", [{ campId: "cmp_testA", assignments: { SPIROMETRY_PFT: ent } }], { cookie: S.coordinator, path: "/camps" });
+    check("Only a doctor of the right specialty can be assigned (Office Doctor is not a Pulmonologist)", refused(wrong), wrong.value?.error);
+    const setOk = await call("specialist-actions.setCampSpecialists", [{ campId: "cmp_testA", assignments: { SPIROMETRY_PFT: spId } }], { cookie: S.coordinator, path: "/camps" });
+    check("Coordinator assigns the Pulmonologist for PFT in this camp", setOk.value?.success === true && setOk.value?.effective?.SPIROMETRY_PFT === spId, setOk.value?.error);
+
+    // the PFT result for A3 (saved earlier with PFR): attach a real PDF report to it
+    const upForm = new FormData();
+    upForm.append("file", new Blob([PFT_PDF]), "pft-report.pdf");
+    for (const [k, v] of Object.entries({ kind: "DIAGNOSTIC_REPORT", station: "SPIROMETRY_PFT", campId: "cmp_testA", employeeId: "emp_testA3" })) upForm.append(k, v);
+    const up = await (await fetch(baseUrl + "/api/files", { method: "POST", body: upForm, headers: { Cookie: S.diag, Origin: baseUrl } })).json();
+    const pftRec = (await dbq("select id from diagnostic_records where employee_id='emp_testA3' and station='SPIROMETRY_PFT' order by created_at desc limit 1"))[0]?.id;
+    await dbq("update files set entity_type='DIAGNOSTIC_RECORD', entity_id=$1 where id=$2", [pftRec, up.file?.id]);
+
+    const blocked = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA3", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "x" }], { cookie: S.officedoctor });
+    check("Office Doctor cannot sign while the specialist sign-off is pending", refused(blocked) && /specialist/i.test(blocked.value.error), blocked.value?.error);
+    const dz = await call("diagnostic-actions.getEmployeeFullDossier", ["emp_testA3", "cmp_testA"], { cookie: S.officedoctor, path: "/doctor/office" });
+    check("…and sees 'waiting for Pulmonologist'", (dz.value?.specialistSignoffs || []).some((x) => x.station === "SPIROMETRY_PFT" && !x.signed && x.specialty === "Pulmonologist"));
+
+    const q = await call("specialist-actions.getSpecialistQueue", [], { cookie: sp, path: "/specialist" });
+    const row = (q.value || []).find((r) => r.employeeId === "emp_testA3" && r.station === "SPIROMETRY_PFT");
+    check("Specialist's queue lists the PFT report to sign (with the file)", Boolean(row) && row.result?.files?.length === 1 && !row.signedFileId, JSON.stringify(row)?.slice(0, 160));
+    const canOpen = await fetch(baseUrl + "/api/files/" + up.file?.id, { headers: { Cookie: sp } });
+    check("Specialist can open the report of their assigned test", canOpen.status === 200, `${canOpen.status}`);
+    const xrayFile = (await dbq("select id from files where station='CHEST_XRAY' and status='ACTIVE' limit 1"))[0]?.id;
+    const noOpen = await fetch(baseUrl + "/api/files/" + xrayFile, { headers: { Cookie: sp } });
+    check("…but not reports of other tests (X-ray)", noOpen.status === 403, `${noOpen.status}`);
+    const notMine = await call("specialist-actions.signSpecialistReport", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "CHEST_XRAY" }], { cookie: sp, path: "/specialist" });
+    check("Specialist cannot sign a test they are not assigned to", refused(notMine), notMine.value?.error);
+    const signIt = await call("specialist-actions.signSpecialistReport", [{ employeeId: "emp_testA3", campId: "cmp_testA", station: "SPIROMETRY_PFT", fileId: up.file?.id, remark: "Normal spirometry" }], { cookie: sp, path: "/specialist" });
+    check("Specialist signs the PFT report", signIt.value?.success === true && Boolean(signIt.value?.signedFileId), signIt.value?.error);
+    const signedRes = await fetch(baseUrl + "/api/files/" + signIt.value?.signedFileId, { headers: { Cookie: S.officedoctor } });
+    const signedBytes = Buffer.from(await signedRes.arrayBuffer());
+    let signedOk = false;
+    try { signedOk = (await PDFDocument.load(signedBytes)).getPageCount() === 1 && signedBytes.length > PFT_PDF.length; } catch { signedOk = false; }
+    check("…signed copy is a real PDF with the signature block added; original kept", signedRes.status === 200 && signedOk && (await dbq("select status from files where id=$1", [up.file?.id]))[0]?.status === "ACTIVE");
+    const again = await call("specialist-actions.signSpecialistReport", [{ employeeId: "emp_testA3", campId: "cmp_testA", station: "SPIROMETRY_PFT" }], { cookie: sp, path: "/specialist" });
+    check("A report cannot be signed twice", refused(again), again.value?.error);
+    const after = await call("clinical-actions.submitOfficeDoctorReview", [{ employeeId: "emp_testA3", campId: "cmp_testA", fitnessStatus: "FIT", adviceSummary: "x" }], { cookie: S.officedoctor });
+    check("After the specialist signs, the specialist block is lifted for the Office Doctor", !(refused(after) && /specialist/i.test(after.value.error)), after.value?.error);
+    const spAudit = (await dbq("select count(*)::int n from audit_logs where action='SPECIALIST_REPORT_SIGNED'"))[0].n;
+    check("Specialist signing is in the audit trail", spAudit === 1);
+
+    // Combined PDF per employee (summary + reports) and ZIP for the camp
+    const ep = await fetch(baseUrl + "/api/reports/employee-pdf?camp=cmp_testA&employee=emp_testA2", { headers: { Cookie: S.officedoctor } });
+    const epBytes = Buffer.from(await ep.arrayBuffer());
+    let pages = 0;
+    try { pages = (await PDFDocument.load(epBytes)).getPageCount(); } catch { pages = 0; }
+    check("Combined PDF for an employee: A4 summary + report files", ep.status === 200 && ep.headers.get("content-type") === "application/pdf" && pages >= 2, `${ep.status} pages=${pages} ${ep.status !== 200 ? epBytes.toString().slice(0, 160) : ""}`);
+    const hrUnsigned = await fetch(baseUrl + "/api/reports/employee-pdf?camp=cmp_testA&employee=emp_testA3", { headers: { Cookie: S["hr-a"] } });
+    const a3Signed = (await dbq("select is_signed s from doctor_reviews where employee_id='emp_testA3'"))[0]?.s;
+    check("Client HR gets the combined PDF only after the Office Doctor signed", a3Signed ? hrUnsigned.status === 200 : hrUnsigned.status === 403, `${hrUnsigned.status} signed=${a3Signed}`);
+    const hrB = await fetch(baseUrl + "/api/reports/employee-pdf?camp=cmp_testA&employee=emp_testA2", { headers: { Cookie: S["hr-b"] } });
+    check("Another company's HR cannot download it", hrB.status === 403, `${hrB.status}`);
+    const zip = await fetch(baseUrl + "/api/reports/camp-pdfs?camp=cmp_testA", { headers: { Cookie: S.coordinator } });
+    const zipBytes = Buffer.from(await zip.arrayBuffer());
+    const JSZip = require("jszip");
+    let entries = 0;
+    try { entries = Object.keys((await JSZip.loadAsync(zipBytes)).files).length; } catch { entries = 0; }
+    const signedCount = (await dbq("select count(*)::int n from doctor_reviews where camp_id='cmp_testA' and is_signed"))[0].n;
+    check("Bulk ZIP: one combined PDF per signed employee", zip.status === 200 && entries === signedCount, `${zip.status} entries=${entries} signed=${signedCount}`);
+  }
+
   const campA2 = (await dbq("select id from camps where name='TEST Camp A 2027'"))[0]?.id;
   const imp = await call("camp-actions.bulkUploadEmployees", [campA2, "ignored", [
     { empCode: "TA010", fullName: "TEST Six Month Worker", validityMonths: 6 },

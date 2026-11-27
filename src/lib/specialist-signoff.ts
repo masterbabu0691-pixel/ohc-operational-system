@@ -1,0 +1,261 @@
+// src/lib/specialist-signoff.ts
+// Specialist sign-off (owner decisions 27-11-2026):
+//  - which tests of a visit need a specialist (client default + camp override, only tests in the
+//    patient's package or actually done) and whether they are signed;
+//  - stamping the specialist's signature block (approved signature + name, degree, reg no,
+//    specialty, company, date, and Vyora's stamp per Super Admin setting) onto a COPY of the
+//    report file. The original upload is never changed.
+import { and, desc, eq } from "drizzle-orm";
+import { PDFDocument, StandardFonts, rgb, type PDFImage, type PDFPage } from "pdf-lib";
+import { db } from "@/db";
+import { camps, clients, diagnosticRecords, employees, files, services, specialistSignoffs } from "@/db/schema";
+import { getCampServiceConfig } from "@/lib/camp-config";
+import { getStorage } from "@/lib/storage";
+import { loadSpecialistConfig, stationLabel, type SignPosition } from "@/lib/specialist-config";
+import { ValidationError } from "@/lib/action-errors";
+import { inArray } from "drizzle-orm";
+import { users } from "@/db/schema";
+
+export interface RequiredSignoff {
+  station: string;
+  specialistId: string;
+  specialty: string;
+  signed: boolean;
+  signedFileId: string | null;
+}
+
+/** Specialist per test for a camp: client default overridden by the camp. */
+export async function campSpecialistAssignments(campId: string): Promise<Record<string, string>> {
+  const r = (
+    await db
+      .select({ client: clients.specialistDefaults, camp: camps.specialistAssignments })
+      .from(camps)
+      .innerJoin(clients, eq(camps.clientId, clients.id))
+      .where(eq(camps.id, campId))
+      .limit(1)
+  )[0];
+  const merged: Record<string, string> = { ...(r?.client ?? {}) };
+  for (const [k, v] of Object.entries(r?.camp ?? {})) {
+    if (v === "") delete merged[k]; // camp turned it off
+    else if (v) merged[k] = v;
+  }
+  return merged;
+}
+
+/** The specialist sign-offs this visit needs, and which are done. */
+export async function requiredSignoffs(employeeId: string, campId: string): Promise<RequiredSignoff[]> {
+  const [assign, config, emp, campConfig, live, done, records] = await Promise.all([
+    campSpecialistAssignments(campId),
+    loadSpecialistConfig(),
+    db.select({ assigned: employees.assignedServiceIds }).from(employees).where(eq(employees.id, employeeId)).limit(1),
+    getCampServiceConfig(campId),
+    db.select({ id: services.id, station: services.station }).from(services),
+    db.select().from(specialistSignoffs).where(and(eq(specialistSignoffs.employeeId, employeeId), eq(specialistSignoffs.campId, campId))),
+    db.select({ station: diagnosticRecords.station }).from(diagnosticRecords).where(and(eq(diagnosticRecords.employeeId, employeeId), eq(diagnosticRecords.campId, campId))),
+  ]);
+  const stationOf = new Map<string, string>(live.map((s) => [s.id, s.station as string]));
+  for (const s of campConfig.services) stationOf.set(s.id, s.station);
+  const ids = Array.isArray(emp[0]?.assigned) && emp[0].assigned.length ? emp[0].assigned : campConfig.serviceIds;
+  const inPackage = new Set(ids.map((id) => stationOf.get(id)).filter(Boolean) as string[]);
+  const doneStations = new Set(records.map((r) => r.station as string));
+  const out: RequiredSignoff[] = [];
+  for (const rule of config.rules) {
+    const specialistId = assign[rule.station];
+    if (!specialistId) continue;
+    if (!inPackage.has(rule.station) && !doneStations.has(rule.station)) continue;
+    const s = done.find((d) => d.station === rule.station);
+    out.push({ station: rule.station, specialistId, specialty: rule.specialty, signed: Boolean(s), signedFileId: s?.signedFileId ?? null });
+  }
+  return out;
+}
+
+/** Tests still waiting for the specialist (blocks the Office Doctor's final sign-off). */
+export async function pendingSpecialistStations(employeeId: string, campId: string): Promise<string[]> {
+  return (await requiredSignoffs(employeeId, campId)).filter((r) => !r.signed).map((r) => r.station);
+}
+
+/** Is this user the assigned specialist for this camp's test? */
+export async function isAssignedSpecialist(userId: string, campId: string, station: string): Promise<boolean> {
+  const assign = await campSpecialistAssignments(campId);
+  return assign[station] === userId;
+}
+
+/** Latest result of a desk for a visit, with its active report files. */
+export async function latestResultFiles(employeeId: string, campId: string, station: string) {
+  const rec = (
+    await db
+      .select()
+      .from(diagnosticRecords)
+      .where(and(eq(diagnosticRecords.employeeId, employeeId), eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, station as never)))
+      .orderBy(desc(diagnosticRecords.createdAt))
+      .limit(1)
+  )[0];
+  if (!rec) return { record: null, files: [] as { id: string; originalName: string; mimeType: string; storageKey: string }[] };
+  const fl = await db
+    .select({ id: files.id, originalName: files.originalName, mimeType: files.mimeType, storageKey: files.storageKey, status: files.status })
+    .from(files)
+    .where(and(eq(files.entityType, "DIAGNOSTIC_RECORD"), eq(files.entityId, rec.id)));
+  return { record: rec, files: fl.filter((f) => f.status === "ACTIVE") };
+}
+
+// ---------------------------------------------------------------- stamping onto PDFs / photos
+
+export interface SignBlock {
+  signature: { bytes: Buffer; mime: string } | null;
+  name: string;
+  qualification: string;
+  regNo: string;
+  specialty: string;
+  company: string;
+  signedOn: string; // DD-MM-YYYY
+  stamp: { mode: string; text: string; image: { bytes: Buffer; mime: string } | null };
+}
+
+async function embed(doc: PDFDocument, img: { bytes: Buffer; mime: string } | null): Promise<PDFImage | null> {
+  if (!img) return null;
+  try {
+    if (img.mime === "image/png") return await doc.embedPng(img.bytes);
+    if (img.mime === "image/jpeg") return await doc.embedJpg(img.bytes);
+  } catch {
+    /* unreadable image: text only */
+  }
+  return null;
+}
+
+async function drawBlock(doc: PDFDocument, page: PDFPage, b: SignBlock, position: SignPosition) {
+  const { width, height } = page.getSize();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const scale = Math.max(0.6, Math.min(1.4, width / 595)); // A4 width = 595 pt
+  const boxW = 190 * scale;
+  const boxH = 92 * scale;
+  const m = 18 * scale;
+  const x = position.endsWith("left") ? m : position === "bottom-center" ? (width - boxW) / 2 : width - boxW - m;
+  const y = position.startsWith("top") ? height - boxH - m : m;
+
+  page.drawRectangle({ x, y, width: boxW, height: boxH, color: rgb(1, 1, 1), opacity: 0.92, borderColor: rgb(0.12, 0.23, 0.37), borderWidth: 0.8 * scale });
+  const pad = 6 * scale;
+  // Stamp (Vyora setting) on the left of the block
+  const stampD = 44 * scale;
+  let textX = x + pad;
+  if (b.stamp.mode !== "none") {
+    const sx = x + pad;
+    const sy = y + (boxH - stampD) / 2;
+    const stampImg = b.stamp.mode === "image" ? await embed(doc, b.stamp.image) : null;
+    if (stampImg) {
+      page.drawImage(stampImg, { x: sx, y: sy, width: stampD, height: stampD });
+    } else {
+      page.drawEllipse({ x: sx + stampD / 2, y: sy + stampD / 2, xScale: stampD / 2, yScale: stampD / 2, borderColor: rgb(0.11, 0.25, 0.75), borderWidth: 1.2 * scale, opacity: 0 });
+      const words = b.stamp.text.split(/\s+/);
+      const lines: string[] = [];
+      for (const w of words) {
+        const last = lines[lines.length - 1];
+        if (last && (last + " " + w).length <= 12) lines[lines.length - 1] = last + " " + w;
+        else lines.push(w);
+      }
+      const fs = 5.2 * scale;
+      lines.slice(0, 4).forEach((l, i) => {
+        const tw = bold.widthOfTextAtSize(l, fs);
+        page.drawText(l, { x: sx + stampD / 2 - tw / 2, y: sy + stampD / 2 + (lines.length / 2 - i - 0.8) * fs * 1.25, size: fs, font: bold, color: rgb(0.11, 0.25, 0.75) });
+      });
+    }
+    textX = sx + stampD + pad;
+  }
+  // Signature + text
+  const sig = await embed(doc, b.signature);
+  const textW = x + boxW - pad - textX;
+  let ty = y + boxH - pad;
+  if (sig) {
+    const sh = 26 * scale;
+    const sw = Math.min(textW, (sig.width / sig.height) * sh);
+    page.drawImage(sig, { x: textX, y: ty - sh, width: sw, height: sh });
+    ty -= sh + 2 * scale;
+  } else ty -= 6 * scale;
+  const lines: [string, boolean][] = [
+    [b.name, true],
+    [b.qualification ? `${b.qualification} · ${b.specialty}` : b.specialty, false],
+    [`Reg. No: ${b.regNo}`, false],
+    [b.company, false],
+    [`Signed: ${b.signedOn}`, false],
+  ];
+  const fs = 6.4 * scale;
+  for (const [t, isBold] of lines) {
+    let text = t;
+    const f = isBold ? bold : font;
+    while (text.length > 3 && f.widthOfTextAtSize(text, fs) > textW) text = text.slice(0, -2) + "…";
+    ty -= fs * 1.25;
+    page.drawText(text, { x: textX, y: ty, size: fs, font: f, color: rgb(0.06, 0.09, 0.16) });
+  }
+}
+
+/** Signed copy of a report file (PDF or JPG/PNG photo) with the specialist's block stamped on. */
+export async function stampReport(source: { bytes: Buffer; mime: string }, block: SignBlock, position: SignPosition): Promise<Buffer> {
+  let doc: PDFDocument;
+  if (source.mime === "application/pdf") {
+    doc = await PDFDocument.load(source.bytes, { ignoreEncryption: true });
+  } else if (source.mime === "image/png" || source.mime === "image/jpeg") {
+    doc = await PDFDocument.create();
+    const img = source.mime === "image/png" ? await doc.embedPng(source.bytes) : await doc.embedJpg(source.bytes);
+    // Fit the photo on an A4 page (portrait or landscape to match the photo)
+    const landscape = img.width > img.height;
+    const [pw, ph] = landscape ? [842, 595] : [595, 842];
+    const page = doc.addPage([pw, ph]);
+    const s = Math.min((pw - 30) / img.width, (ph - 30) / img.height);
+    page.drawImage(img, { x: (pw - img.width * s) / 2, y: (ph - img.height * s) / 2, width: img.width * s, height: img.height * s });
+  } else {
+    throw new Error("This report format cannot be signed. Upload it as PDF, JPG or PNG.");
+  }
+  const pages = doc.getPages();
+  await drawBlock(doc, pages[pages.length - 1], block, position);
+  return Buffer.from(await doc.save());
+}
+
+/** Vision has no uploaded file: a one-page vision report from the recorded values, then signed. */
+export async function visionReportPdf(v: { name: string; uhid: string; empCode: string; date: string; rows: [string, string][] }, block: SignBlock, position: SignPosition) {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  page.drawText("VISION SCREENING REPORT", { x: 50, y: 780, size: 16, font: bold, color: rgb(0, 0.15, 0.26) });
+  page.drawText(`${v.name}  ·  UHID ${v.uhid}  ·  Emp ${v.empCode}  ·  ${v.date}`, { x: 50, y: 758, size: 10, font });
+  let y = 720;
+  for (const [k, val] of v.rows) {
+    page.drawRectangle({ x: 50, y: y - 6, width: 495, height: 22, borderColor: rgb(0.6, 0.65, 0.72), borderWidth: 0.6 });
+    page.drawText(k, { x: 58, y, size: 11, font: bold });
+    page.drawText(val || "-", { x: 260, y, size: 11, font });
+    y -= 22;
+  }
+  await drawBlock(doc, page, block, position);
+  return Buffer.from(await doc.save());
+}
+
+export async function readStoredFile(storageKey: string): Promise<Buffer> {
+  return getStorage().get(storageKey);
+}
+
+export { stationLabel };
+
+/** Keeps only known tests and real specialist doctors of the matching specialty */
+export async function cleanAssignments(input: Record<string, string> | undefined, allowBlank: boolean): Promise<Record<string, string>> {
+  const config = await loadSpecialistConfig();
+  const ruleOf = new Map(config.rules.map((r) => [r.station, r]));
+  const ids = Object.values(input || {}).filter(Boolean);
+  const docs = ids.length
+    ? await db.select({ id: users.id, specialty: users.specialty, role: users.role }).from(users).where(inArray(users.id, ids))
+    : [];
+  const out: Record<string, string> = {};
+  for (const [station, userId] of Object.entries(input || {})) {
+    const rule = ruleOf.get(station);
+    if (!rule) continue;
+    if (!userId) {
+      if (allowBlank) out[station] = "";
+      continue;
+    }
+    const d = docs.find((x) => x.id === userId);
+    if (!d || d.role !== "SPECIALIST_DOCTOR") throw new ValidationError("Choose a specialist doctor account.");
+    if (d.specialty !== rule.specialty) throw new ValidationError(`That doctor is not a ${rule.specialty}.`);
+    out[station] = userId;
+  }
+  return out;
+}
+

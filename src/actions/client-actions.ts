@@ -11,6 +11,7 @@ import { writeAudit } from "@/lib/audit";
 import { ADMIN_ROLES, COORDINATOR_ROLES } from "@/lib/policy";
 import { ValidationError, toActionError } from "@/lib/action-errors";
 import { parseValidityMonths } from "@/lib/validity";
+import { cleanAssignments } from "@/lib/specialist-signoff";
 
 export interface AdditionalContact {
   name: string;
@@ -82,6 +83,8 @@ export async function createClientWithPackage(formData: {
   hideAgencyNameOnReports?: boolean;
   /** Print the fitness word inside the round stamp. */
   showFitnessInStamp?: boolean;
+  /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
+  specialistDefaults?: Record<string, string>;
   /** Default certificate validity in months (employees may have their own). */
   defaultValidityMonths?: number | string;
   additionalContacts?: AdditionalContact[];
@@ -144,6 +147,7 @@ export async function createClientWithPackage(formData: {
       hideClientNameOnReports: Boolean(formData.hideClientNameOnReports),
       hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports),
       showFitnessInStamp: Boolean(formData.showFitnessInStamp),
+      specialistDefaults: await cleanAssignments(formData.specialistDefaults, false),
       defaultValidityMonths: clientValidity(formData.defaultValidityMonths) ?? 12,
       additionalContacts: cleanContacts,
       isActive: true,
@@ -212,6 +216,8 @@ export async function updateClientWithPackage(formData: {
   hideAgencyNameOnReports?: boolean;
   /** Print the fitness word inside the round stamp. */
   showFitnessInStamp?: boolean;
+  /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
+  specialistDefaults?: Record<string, string>;
   /** Default certificate validity in months (employees may have their own). */
   defaultValidityMonths?: number | string;
   additionalContacts?: AdditionalContact[];
@@ -261,6 +267,7 @@ export async function updateClientWithPackage(formData: {
         ...(formData.hideClientNameOnReports !== undefined ? { hideClientNameOnReports: Boolean(formData.hideClientNameOnReports) } : {}),
         ...(formData.hideAgencyNameOnReports !== undefined ? { hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports) } : {}),
         ...(formData.showFitnessInStamp !== undefined ? { showFitnessInStamp: Boolean(formData.showFitnessInStamp) } : {}),
+        ...(formData.specialistDefaults !== undefined ? { specialistDefaults: await cleanAssignments(formData.specialistDefaults, false) } : {}),
         ...(clientValidity(formData.defaultValidityMonths) !== null ? { defaultValidityMonths: clientValidity(formData.defaultValidityMonths)! } : {}),
         additionalContacts: cleanContacts,
         ...(formData.isActive !== undefined ? { isActive: formData.isActive } : {}),
