@@ -158,6 +158,9 @@ export function technicianStationAllowed(
   return user.assignedStation === station;
 }
 
+/** Who may download the client Excel report (owner decision 27-11-2026). Client HR: own client only. */
+export const EXCEL_ROLES: readonly Role[] = ["SUPER_ADMIN", "MRD_OFFICER", "CAMP_COORDINATOR", "CLIENT_HR"];
+
 /** Who may print summaries / cards (client logins: signed reports of their own client only). */
 export const PRINT_ROLES: readonly Role[] = Array.from(new Set<Role>([...MRD_READ_ROLES, ...SIGNING_DOCTOR_ROLES]));
 

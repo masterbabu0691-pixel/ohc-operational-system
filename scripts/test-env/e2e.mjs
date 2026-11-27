@@ -725,6 +725,49 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const card4 = await (await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA2&layout=a4", { headers: { Cookie: S.officedoctor } })).text();
   check("…and no PFR for a package without it", !/PFR :/.test(txt(card4)));
 
+  // --- Client Excel report (5 sheets)
+  {
+    const ExcelJS = require("exceljs");
+    const getXl = async (cookie) => {
+      const r = await fetch(baseUrl + "/api/reports/camp-excel?camp=cmp_testA", { headers: { Cookie: cookie } });
+      if (r.status !== 200) return { status: r.status };
+      const wb = new ExcelJS.Workbook();
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (process.env.E2E_DEBUG_DIR && cookie === S.coordinator) fs.writeFileSync(process.env.E2E_DEBUG_DIR + "/sample-camp-report.xlsx", buf);
+      await wb.xlsx.load(buf);
+      return { status: 200, wb };
+    };
+    const xc = await getXl(S.coordinator);
+    const names = xc.wb ? xc.wb.worksheets.map((w) => w.name) : [];
+    check("Client Excel downloads with the 5 sheets", xc.status === 200 && names.join(",") === "Summary,Fitness_Categorized,Master_All_Data,Lab_Reports,Doctor_Examination", `${xc.status} ${names.join(",")}`);
+    const master = xc.wb?.getWorksheet("Master_All_Data");
+    const headers = master ? master.getRow(3).values.filter(Boolean).map(String) : [];
+    check("…lab columns come from the package + Extra tests (Hb, WBC, Widal; no unrelated tests)", headers.includes("Hb") && headers.includes("WBC") && headers.includes("Widal") && !headers.includes("HbA1c"), headers.slice(-8).join(","));
+    const rowsN = master ? master.actualRowCount - 3 : 0;
+    const checkedIn = (await dbq("select count(*)::int n from employees where camp_id='cmp_testA' and check_in_status='CHECKED_IN'"))[0].n;
+    check("…one row per checked-in employee (unsigned shown as Pending)", rowsN === checkedIn && JSON.stringify(master.getSheetValues()).includes("Pending"), `${rowsN} vs ${checkedIn}`);
+    const hbCol = headers.indexOf("Hb") + 1;
+    let redHb = false;
+    master?.eachRow((row, n) => { if (n > 3 && String(row.getCell(hbCol).value) === "11.0" && row.getCell(hbCol).font?.bold) redHb = true; });
+    check("…abnormal values are marked (Hb 11.0 red/bold)", redHb);
+    const sum = JSON.stringify(xc.wb?.getWorksheet("Summary").getSheetValues());
+    check("…Summary has fitness counts and station-wise headcount", /FITNESS CLASSIFICATION/.test(sum) && /STATION-WISE HEADCOUNT/.test(sum) && /Final Fitness Sign-Off/.test(sum));
+    const xhr = await getXl(S["hr-a"]);
+    check("Client HR downloads their own camp's Excel", xhr.status === 200);
+    const xhrB = await getXl(S["hr-b"]);
+    check("Another company's HR cannot download it", xhrB.status === 403, `${xhrB.status}`);
+    const xod = await getXl(S.officedoctor);
+    check("Roles outside the agreed list (e.g. Office Doctor) cannot download it", xod.status === 403, `${xod.status}`);
+    await dbq("update clients set hide_judgement_on_reports = true where id='cli_testA'");
+    const xh = await getXl(S.coordinator);
+    const hNames = xh.wb ? xh.wb.worksheets.map((w) => w.name) : [];
+    const hHead = xh.wb ? xh.wb.getWorksheet("Master_All_Data").getRow(3).values.filter(Boolean).map(String) : [];
+    check("Client hiding judgement: no Fitness sheet and no fitness / conclusion columns", !hNames.includes("Fitness_Categorized") && !hHead.includes("Fitness Status") && !hHead.includes("Doctor Conclusion"), hNames.join(","));
+    await dbq("update clients set hide_judgement_on_reports = false where id='cli_testA'");
+    const xa = (await dbq("select count(*)::int n from audit_logs where action='CAMP_EXCEL_DOWNLOADED'"))[0].n;
+    check("Excel downloads are in the audit trail", xa >= 3, `${xa}`);
+  }
+
   const campA2 = (await dbq("select id from camps where name='TEST Camp A 2027'"))[0]?.id;
   const imp = await call("camp-actions.bulkUploadEmployees", [campA2, "ignored", [
     { empCode: "TA010", fullName: "TEST Six Month Worker", validityMonths: 6 },

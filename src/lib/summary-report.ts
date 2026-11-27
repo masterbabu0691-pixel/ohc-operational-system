@@ -5,7 +5,7 @@
 // Only the patient's package tests are printed (tests done anyway are included and marked).
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { agencies, camps, clients, diagnosticRecords, doctorReviews, employees, fieldDoctorExams, services, users } from "@/db/schema";
+import { agencies, camps, clients, diagnosticRecords, doctorReviews, employees, fieldDoctorExams, services, stationChecklist, users } from "@/db/schema";
 import { getCampServiceConfig } from "@/lib/camp-config";
 import { loadLabLibrary } from "@/lib/lab-library";
 import { CARD_LABELS, LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
@@ -52,6 +52,22 @@ export interface SummaryData {
     /** Band 2: every test of the package individually with its result; abnormal first. */
     cells: SummaryRow[];
     remarks: string | null; // null = hidden by client setting (no fitness word on the card)
+  };
+  /** Client Excel report extras. */
+  xl: {
+    age: string;
+    sex: string;
+    phone: string;
+    /** Raw fitness value (null = not signed yet) — hidden-judgement clients get null too. */
+    fitness: string | null;
+    /** Lab values by parameter key (normalised): value + abnormal. */
+    lab: Record<string, { value: string; abnormal: boolean }>;
+    /** Station status by station: "Done" | "Arrived" | "Pending" | "Not in package". */
+    stations: Record<string, string>;
+    bloodCollected: boolean;
+    urineCollected: boolean;
+    diagnosticRemarks: string;
+    testsDone: string;
   };
 }
 
@@ -128,7 +144,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
   if (emps.length === 0) return [];
   const ids = emps.map((x) => x.e.id);
 
-  const [exams, reviews, diags, campConfig, live, library] = await Promise.all([
+  const [exams, reviews, diags, campConfig, live, library, checklist] = await Promise.all([
     db.select().from(fieldDoctorExams).where(inArray(fieldDoctorExams.employeeId, ids)),
     db.select().from(doctorReviews).where(inArray(doctorReviews.employeeId, ids)),
     db
@@ -148,6 +164,10 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
     getCampServiceConfig(campId),
     db.select({ id: services.id, station: services.station, code: services.code }).from(services),
     loadLabLibrary(),
+    db
+      .select({ employeeId: stationChecklist.employeeId, station: stationChecklist.station, status: stationChecklist.status, arrival: stationChecklist.arrivalStatus })
+      .from(stationChecklist)
+      .where(and(eq(stationChecklist.campId, campId), inArray(stationChecklist.employeeId, ids))),
   ]);
   const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
   const doctors = doctorIds.length
@@ -301,6 +321,31 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
           abnormal: Boolean(r?.isAbnormal),
         };
       }),
+      xl: {
+        age: e.age ? String(e.age) : "",
+        sex: e.gender ? e.gender[0] + e.gender.slice(1).toLowerCase() : "",
+        phone: e.phone || "",
+        fitness: signed && review && !camp.hideJudgement ? review.fitnessStatus : null,
+        lab: Object.fromEntries(
+          Object.entries(labValues).map(([k, v]) => [k, { value: v, abnormal: (lab?.abnormalKeys ?? []).includes(k) || isParamAbnormal(v, libByKey.get(k), e.gender) }])
+        ),
+        stations: Object.fromEntries(
+          checklist
+            .filter((c) => c.employeeId === e.id)
+            .map((c) => [c.station, c.status === "COMPLETED" || c.arrival === "COMPLETED" ? "Done" : c.arrival === "ARRIVED" ? "Arrived" : "Pending"])
+        ),
+        bloodCollected: Boolean(e.bloodCollected),
+        urineCollected: Boolean(e.urineCollected),
+        diagnosticRemarks: Array.from(latest.values())
+          .filter((d) => d.station !== "PATHOLOGY_LAB" && d.isAbnormal && d.findingsSummary)
+          .map((d) => `${d.station.replace(/_/g, " ")}: ${d.findingsSummary}`)
+          .join("; "),
+        testsDone: Array.from(latest.values())
+          .filter((d) => d.reportStatus !== "REPORT_PENDING")
+          .map((d) => ({ CHEST_XRAY: "X-Ray", SPIROMETRY_PFT: "PFT", AUDIOMETRY: "Audio", ECG: "ECG", PATHOLOGY_LAB: "Lab" } as Record<string, string>)[d.station] || "")
+          .filter(Boolean)
+          .join(" / "),
+      },
       card: {
         empCode: e.empCode,
         name: e.fullName.toUpperCase(),

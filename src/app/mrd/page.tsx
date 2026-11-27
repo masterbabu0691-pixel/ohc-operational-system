@@ -245,6 +245,14 @@ export default function MrdPage() {
                 Print health cards (bulk)
               </a>
             )}
+            {selectedCampId && (
+              <a
+                href={`/api/reports/camp-excel?camp=${encodeURIComponent(selectedCampId)}`}
+                className="px-3 py-2 bg-emerald-700 text-white rounded-lg text-xs font-bold"
+              >
+                Client Excel report (5 sheets)
+              </a>
+            )}
           </div>
         </div>
 
