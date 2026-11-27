@@ -532,7 +532,7 @@ export default function PhlebotomyStationPage() {
   const isArrived = selectedEmp?.arrivalStatus === "ARRIVED";
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 space-y-5">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 space-y-5">
       <input ref={photoInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handlePhotoCaptured} />
 
       {isLiveScanning && (
@@ -588,7 +588,7 @@ export default function PhlebotomyStationPage() {
               <Barcode className="w-4 h-4" />
               <span>Phlebotomy & Lab Handover Station</span>
             </div>
-            <h1 className="text-2xl font-black text-[#002642] tracking-tight mt-0.5">
+            <h1 className="text-lg sm:text-2xl font-black text-[#002642] tracking-tight mt-0.5">
               Barcode Scanner, Sample Lock & Rider Handover
             </h1>
           </div>
@@ -647,7 +647,8 @@ export default function PhlebotomyStationPage() {
         {/* MODE 1: COLLECTION */}
         {mode === "COLLECTION" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+            {/* Queue (phone: shown until a patient is opened) */}
+            <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
               <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold">
                 <button onClick={() => setQueueTab("pending")} className={`flex-1 py-1.5 rounded-lg ${queueTab === "pending" ? "bg-white text-[#002642] shadow-xs" : "text-slate-500"}`}>
                   Waiting ({pendingList.length})
@@ -662,9 +663,9 @@ export default function PhlebotomyStationPage() {
                 <input type="text" placeholder="Search patient, code, or agency..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full pl-8 pr-3 py-1.5 border border-slate-300 rounded-xl text-xs outline-none" />
               </div>
 
-              <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+              <div className="space-y-2 lg:max-h-[500px] lg:overflow-y-auto pr-1">
                 {filtered.map((emp) => (
-                  <div key={emp.id} onClick={() => handleSelectEmp(emp)} className={`p-3 rounded-xl border text-xs cursor-pointer transition space-y-1 ${selectedEmp?.id === emp.id ? "border-rose-500 bg-rose-50/50" : "border-slate-200 bg-white"}`}>
+                  <div key={emp.id} onClick={() => handleSelectEmp(emp)} className={`p-3.5 lg:p-3 rounded-xl border text-sm lg:text-xs cursor-pointer transition space-y-1 ${selectedEmp?.id === emp.id ? "border-rose-500 bg-rose-50/50" : "border-slate-200 bg-white"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <div className="font-bold text-[#002642] truncate">{emp.fullName}</div>
                       {emp.arrivalStatus === "ARRIVED" && <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-bold">Arrived</span>}
@@ -679,9 +680,12 @@ export default function PhlebotomyStationPage() {
               </div>
             </div>
 
-            <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
+            <div className={`lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs ${selectedEmp ? "" : "hidden lg:block"}`}>
               {selectedEmp ? (
-                <form onSubmit={handleSubmitCollection} className="space-y-5">
+                <form onSubmit={handleSubmitCollection} className="space-y-5 pb-24 lg:pb-0">
+                  <button type="button" onClick={() => setSelectedEmp(null)} className="lg:hidden -mt-1 text-sm font-bold text-rose-700">
+                    ← Back to list
+                  </button>
                   <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
                     <div>
                       <div className="font-black text-[#002642] text-sm">{selectedEmp.fullName}</div>
@@ -773,8 +777,9 @@ export default function PhlebotomyStationPage() {
                     )}
                   </div>
 
-                  <div className="flex justify-end">
-                    <button type="submit" disabled={isSubmitting} className="px-6 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md">
+                  {/* Phone: fixed thumb bar; laptop: normal button row */}
+                  <div className="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 p-3 lg:static lg:z-auto lg:bg-transparent lg:border-0 lg:p-0 flex justify-end">
+                    <button type="submit" disabled={isSubmitting} className="w-full lg:w-auto px-6 py-3.5 lg:py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-base lg:text-xs font-bold shadow-md">
                       {isSubmitting ? "Securing..." : "Confirm Collection & Lock Barcode"}
                     </button>
                   </div>

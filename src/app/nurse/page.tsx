@@ -199,13 +199,13 @@ export default function NurseStationPage() {
   const isArrived = selectedEmp?.arrivalStatus === "ARRIVED";
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 space-y-5">
-      <div className="max-w-6xl mx-auto space-y-5">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 space-y-5">
+      <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
-            <h1 className="text-2xl font-black text-[#002642]">
+            <h1 className="text-lg sm:text-2xl font-black text-[#002642]">
               Nurse Workstation: {desk === "VITALS" ? "Vitals Desk" : "Vision Desk"}
             </h1>
             <p className="text-xs text-slate-500">
@@ -240,8 +240,8 @@ export default function NurseStationPage() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Waiting / Completed Queue */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+          {/* Waiting / Completed Queue (phone: shown until a patient is opened) */}
+          <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
             <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold">
               <button
                 onClick={() => setQueueTab("pending")}
@@ -268,12 +268,12 @@ export default function NurseStationPage() {
               />
             </div>
 
-            <div className="space-y-2 max-h-[500px] overflow-y-auto">
+            <div className="space-y-2 lg:max-h-[500px] lg:overflow-y-auto">
               {filtered.map((emp) => (
                 <div
                   key={emp.id}
                   onClick={() => handleSelectEmployee(emp)}
-                  className={`p-3 rounded-xl border text-xs cursor-pointer transition space-y-1 ${
+                  className={`p-3.5 lg:p-3 rounded-xl border text-sm lg:text-xs cursor-pointer transition space-y-1 ${
                     selectedEmp?.id === emp.id ? "border-[#008C8C] bg-teal-50/50" : "border-slate-200 hover:border-slate-300 bg-white"
                   }`}
                 >
@@ -305,10 +305,13 @@ export default function NurseStationPage() {
             </div>
           </div>
 
-          {/* Measurement Form */}
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
+          {/* Measurement Form (phone: full screen with Back) */}
+          <div className={`lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs ${selectedEmp ? "" : "hidden lg:block"}`}>
             {selectedEmp ? (
-              <form onSubmit={handleSubmitVitals} className="space-y-6">
+              <form onSubmit={handleSubmitVitals} className="space-y-6 pb-24 lg:pb-0">
+                <button type="button" onClick={() => setSelectedEmp(null)} className="lg:hidden -mt-1 text-sm font-bold text-[#008C8C]">
+                  ← Back to list
+                </button>
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
                   <div>
                     <div className="font-black text-[#002642] text-sm">{selectedEmp.fullName}</div>
@@ -320,7 +323,7 @@ export default function NurseStationPage() {
                     <button
                       type="button"
                       onClick={handleToggleArrived}
-                      className={`px-3.5 py-1.5 text-white text-xs font-bold rounded-lg shadow-xs transition ${
+                      className={`px-4 py-2.5 lg:px-3.5 lg:py-1.5 text-white text-sm lg:text-xs font-bold rounded-lg shadow-xs transition ${
                         isArrived ? "bg-blue-600 hover:bg-blue-700" : "bg-[#002642] hover:bg-[#001e38]"
                       }`}
                     >
@@ -367,6 +370,7 @@ export default function NurseStationPage() {
                         <label className="block text-xs font-medium text-slate-600 mb-1">{lbl as string}</label>
                         <input
                           type="number"
+                          inputMode="numeric"
                           required
                           disabled={selectedEmp.isLocked}
                           placeholder={ph as string}
@@ -435,11 +439,12 @@ export default function NurseStationPage() {
                   </div>
                 )}
 
-                <div className="pt-4 border-t border-slate-100 flex justify-end">
+                {/* Phone: fixed thumb bar; laptop: normal button row */}
+                <div className="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 p-3 lg:static lg:z-auto lg:bg-transparent lg:border-0 lg:border-t lg:border-slate-100 lg:p-0 lg:pt-4 flex justify-end">
                   <button
                     type="submit"
                     disabled={isSaving || selectedEmp.isLocked}
-                    className="px-6 py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-md transition disabled:opacity-40"
+                    className="w-full lg:w-auto px-6 py-3.5 lg:py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-base lg:text-xs font-bold shadow-md transition disabled:opacity-40"
                   >
                     {selectedEmp.isLocked ? "Locked" : isSaving ? "Saving..." : desk === "VITALS" ? "Save Vitals" : "Save Vision"}
                   </button>

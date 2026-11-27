@@ -215,13 +215,13 @@ export default function FieldDoctorPortal() {
   const activeSpo2 = selectedEmp?.doctorSpo2 || selectedEmp?.nurseSpo2 || "-";
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 space-y-5">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 space-y-5">
       <div className="max-w-7xl mx-auto space-y-5">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
-            <h1 className="text-2xl font-black text-[#002642]">On-Field Doctor Physical Examination</h1>
+            <h1 className="text-lg sm:text-2xl font-black text-[#002642]">On-Field Doctor Physical Examination</h1>
             <p className="text-xs text-slate-500">Systemic physical checkup ONLY. No fitness certification on camp floor.</p>
           </div>
 
@@ -240,8 +240,8 @@ export default function FieldDoctorPortal() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Waiting / Completed Queue */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+          {/* Waiting / Completed Queue (phone: shown until a patient is opened) */}
+          <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
             <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold">
               <button
                 onClick={() => setQueueTab("pending")}
@@ -268,12 +268,12 @@ export default function FieldDoctorPortal() {
               />
             </div>
 
-            <div className="space-y-2 max-h-[550px] overflow-y-auto">
+            <div className="space-y-2 lg:max-h-[550px] lg:overflow-y-auto">
               {filtered.map((emp) => (
                 <div
                   key={emp.id}
                   onClick={() => handleSelectEmp(emp)}
-                  className={`p-3 rounded-xl border text-xs cursor-pointer transition space-y-1 ${
+                  className={`p-3.5 lg:p-3 rounded-xl border text-sm lg:text-xs cursor-pointer transition space-y-1 ${
                     selectedEmp?.id === emp.id ? "border-[#008C8C] bg-teal-50/50" : "border-slate-200 hover:border-slate-300 bg-white"
                   }`}
                 >
@@ -306,9 +306,12 @@ export default function FieldDoctorPortal() {
           </div>
 
           {/* Exam Form */}
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
+          <div className={`lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs ${selectedEmp ? "" : "hidden lg:block"}`}>
             {selectedEmp ? (
-              <form onSubmit={handleSubmitExam} className="space-y-6">
+              <form onSubmit={handleSubmitExam} className="space-y-6 pb-24 lg:pb-0">
+                <button type="button" onClick={() => setSelectedEmp(null)} className="lg:hidden -mt-1 text-sm font-bold text-[#008C8C]">
+                  ← Back to list
+                </button>
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs">
                   <div>
                     <div className="font-black text-[#002642] text-sm">{selectedEmp.fullName}</div>
@@ -479,11 +482,12 @@ export default function FieldDoctorPortal() {
                   />
                 </div>
 
-                <div className="pt-4 border-t border-slate-100 flex justify-end">
+                {/* Phone: fixed thumb bar; laptop: normal button row */}
+                <div className="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 p-3 lg:static lg:z-auto lg:bg-transparent lg:border-0 lg:border-t lg:border-slate-100 lg:p-0 lg:pt-4 flex justify-end">
                   <button
                     type="submit"
                     disabled={isSaving || selectedEmp.isLocked}
-                    className="px-6 py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-md transition disabled:opacity-40"
+                    className="w-full lg:w-auto px-6 py-3.5 lg:py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-base lg:text-xs font-bold shadow-md transition disabled:opacity-40"
                   >
                     {selectedEmp.isLocked ? "Locked" : isSaving ? "Saving Exam..." : "Save Physical Exam & Complete"}
                   </button>

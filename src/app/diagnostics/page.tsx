@@ -396,7 +396,7 @@ function DiagnosticsContent() {
     : allStations;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-4 sm:p-6 md:p-8 space-y-6">
+    <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 md:p-8 space-y-6">
       <div className="max-w-7xl mx-auto space-y-6">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
 
@@ -406,7 +406,7 @@ function DiagnosticsContent() {
               <Stethoscope className="w-4 h-4" />
               <span>Diagnostic Operations Desk</span>
             </div>
-            <h1 className="text-2xl font-black text-[#002642] tracking-tight mt-0.5">
+            <h1 className="text-lg sm:text-2xl font-black text-[#002642] tracking-tight mt-0.5">
               Diagnostic Stations (PFT, Audio, ECG, X-Ray)
             </h1>
           </div>
@@ -474,8 +474,8 @@ function DiagnosticsContent() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Queue */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+          {/* Queue (phone: shown until a patient is opened) */}
+          <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
             <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold">
               <button
                 type="button"
@@ -494,7 +494,7 @@ function DiagnosticsContent() {
             </div>
 
             {queueTab === "pending" && (
-              <div className="space-y-2 max-h-[550px] overflow-y-auto pr-1">
+              <div className="space-y-2 lg:max-h-[550px] lg:overflow-y-auto pr-1">
                 {pendingList.length === 0 && <p className="text-xs text-slate-500 p-2">No reports pending at this desk.</p>}
                 {pendingList.map((p) => (
                   <div
@@ -523,7 +523,7 @@ function DiagnosticsContent() {
               </div>
             )}
 
-            <div className={`space-y-2 max-h-[550px] overflow-y-auto pr-1 ${queueTab === "queue" ? "" : "hidden"}`}>
+            <div className={`space-y-2 lg:max-h-[550px] lg:overflow-y-auto pr-1 ${queueTab === "queue" ? "" : "hidden"}`}>
               {queue.map((item) => {
                 const isSelected = (selectedEmp?.id || selectedEmp?.employeeId) === item.employeeId;
                 const isDone = item.checklistStatus === "COMPLETED";
@@ -568,9 +568,19 @@ function DiagnosticsContent() {
           </div>
 
           {/* Right Workstation */}
-          <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between space-y-6">
+          <div className={`lg:col-span-2 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-xs flex flex-col justify-between space-y-6 ${selectedEmp ? "pb-28 lg:pb-6" : "hidden lg:flex"}`}>
             {selectedEmp ? (
               <div className="space-y-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedEmp(null);
+                    setIsArrived(false);
+                  }}
+                  className="lg:hidden -mt-1 text-sm font-bold text-[#008C8C]"
+                >
+                  ← Back to list
+                </button>
                 <div className="flex items-center justify-between p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
                   <div>
                     <div className="text-sm font-bold text-[#002642]">{selectedEmp.fullName}</div>
@@ -838,14 +848,15 @@ function DiagnosticsContent() {
               </div>
             )}
 
-            <div className="pt-4 border-t border-slate-200 flex items-center justify-end space-x-3">
+            {/* Phone: fixed thumb bar (only with a patient open); laptop: normal button row */}
+            <div className={`${selectedEmp ? "fixed" : "hidden lg:flex"} bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 p-3 lg:static lg:z-auto lg:bg-transparent lg:p-0 lg:pt-4 flex items-center justify-end gap-2 lg:gap-3`}>
               <button
                 type="button"
                 onClick={() => {
                   setSelectedEmp(null);
                   setIsArrived(false);
                 }}
-                className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-medium text-slate-600"
+                className="hidden lg:block px-4 py-2 border border-slate-300 rounded-xl text-xs font-medium text-slate-600"
               >
                 Clear
               </button>
@@ -855,7 +866,7 @@ function DiagnosticsContent() {
                     type="button"
                     onClick={() => handleSaveAndNext(true)}
                     disabled={!selectedEmp || !isArrived || isSaving || uploading || selectedEmp?.isLocked}
-                    className="px-4 py-2 border border-amber-300 bg-amber-50 text-amber-900 rounded-xl text-xs font-bold disabled:opacity-50"
+                    className="flex-1 lg:flex-none px-3 lg:px-4 py-3 lg:py-2 border border-amber-300 bg-amber-50 text-amber-900 rounded-xl text-sm lg:text-xs font-bold disabled:opacity-50"
                     title="The test is done now; attach the report file later from 'Reports pending'"
                   >
                     Done – attach report later
@@ -864,7 +875,7 @@ function DiagnosticsContent() {
                     type="button"
                     onClick={() => handleSaveAndNext(false)}
                     disabled={!selectedEmp || !isArrived || isSaving || uploading || selectedEmp?.isLocked}
-                    className="px-6 py-2 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-xs font-bold shadow-sm disabled:opacity-50 flex items-center space-x-1.5"
+                    className="flex-1 lg:flex-none justify-center px-6 py-3 lg:py-2 bg-[#008C8C] hover:bg-[#006e6e] text-white rounded-xl text-sm lg:text-xs font-bold shadow-sm disabled:opacity-50 flex items-center space-x-1.5"
                   >
                     <Check className="w-4 h-4" />
                     <span>{isSaving ? "Saving..." : "Save & Next"}</span>
