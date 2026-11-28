@@ -395,6 +395,8 @@ export async function toggleEmployeeArrivalAtStation(params: {
   employeeId: string;
   campId: string;
   station: StationType;
+  /** "Keep and retry": the wanted state, so a replayed press never flips it back. */
+  want?: "ARRIVED" | "PENDING";
 }) {
   try {
     const station = await assertStation(params.station);
@@ -429,6 +431,8 @@ export async function toggleEmployeeArrivalAtStation(params: {
 
     const current = existing[0].arrivalStatus;
     if (current === "COMPLETED") return { success: true, arrivalStatus: "COMPLETED" as const };
+    // "Keep and retry": a replayed press says which state it wants, so repeating it is harmless.
+    if (params.want && params.want === current) return { success: true, arrivalStatus: current };
 
     const nextStatus = current === "ARRIVED" ? "PENDING" : "ARRIVED";
     await db

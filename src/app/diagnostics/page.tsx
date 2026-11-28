@@ -1,6 +1,7 @@
 // src/app/diagnostics/page.tsx
 "use client";
 
+import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
@@ -117,6 +118,7 @@ function DiagnosticsContent() {
   }, []);
 
   const loadQueue = async () => {
+    try {
     if (!selectedCampId) return;
     const [q, pending] = await Promise.all([
       getStationQueue(selectedCampId, activeStation),
@@ -129,6 +131,10 @@ function DiagnosticsContent() {
         (item) => item.employeeId === (selectedEmp.employeeId || selectedEmp.id)
       );
       if (updated) handleSelectEmployee(updated);
+    }
+    } catch {
+      // No network: keep showing the current list (saves are kept and sent later).
+      return undefined;
     }
   };
 
@@ -190,11 +196,8 @@ function DiagnosticsContent() {
 
   const handleToggleArrivedClick = async () => {
     if (!selectedEmp) return;
-    const res = await markDiagnosticArrived(
-      selectedEmp.id || selectedEmp.employeeId,
-      selectedCampId,
-      activeStation
-    );
+    const want = isArrived ? "PENDING" : "ARRIVED";
+    const res = await runOrQueue<any>("markDiagnosticArrived", [selectedEmp.id || selectedEmp.employeeId, selectedCampId, activeStation, want], `Mark as arrived – ${selectedEmp.fullName}`, { arrivalStatus: want });
     if (res.success) {
       const nowArrived = res.arrivalStatus === "ARRIVED";
       setIsArrived(nowArrived);
@@ -345,7 +348,7 @@ function DiagnosticsContent() {
     setIsSaving(true);
     setSuccessBanner("");
 
-    const res = await saveDiagnosticResult({
+    const res = await runOrQueue<any>("saveDiagnosticResult", [{
       employeeId: selectedEmp.id || selectedEmp.employeeId,
       campId: selectedCampId,
       station: activeStation,
@@ -358,7 +361,7 @@ function DiagnosticsContent() {
       capturedAfterCamp,
       templateFields: attachLater ? [] : tpl.templated,
       ...(activeStation === "SPIROMETRY_PFT" && selectedEmp.needsPfr && pfr.trim() ? { structuredData: { pfr: pfr.trim() } } : {}),
-    });
+    }], `${activeStation.replace(/_/g, " ")} – ${selectedEmp.fullName}`);
 
     setIsSaving(false);
 
@@ -366,6 +369,8 @@ function DiagnosticsContent() {
       setSuccessBanner(
         attachLater
           ? `${selectedEmp.fullName}: test done, report to be attached later (see "Reports pending").`
+          : res.queued
+          ? `${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.`
           : `Saved for ${selectedEmp.fullName}. Next patient…`
       );
       const currentIndex = queue.findIndex(

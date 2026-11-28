@@ -4,6 +4,7 @@
 // Used by /desk (own desk) and, later, as a tab inside an existing desk.
 "use client";
 
+import { runOrQueue } from "@/lib/save-queue";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, CheckCircle2, Lock, Paperclip, Search, Upload } from "lucide-react";
 import {
@@ -83,11 +84,16 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
   const photoRef = useRef<HTMLInputElement | null>(null);
 
   const loadQueue = async () => {
+    try {
     if (!campId) return;
     const [q, pending] = await Promise.all([getStationQueue(campId, desk.code), desk.allowReport ? getPendingReports(campId, desk.code) : Promise.resolve([])]);
     setQueue(q);
     setPendingIds(new Set((pending as { employeeId?: string; id?: string }[]).map((p) => p.employeeId ?? p.id ?? "")));
     return q;
+    } catch {
+      // No network: keep showing the current list (saves are kept and sent later).
+      return undefined;
+    }
   };
 
   useEffect(() => {
@@ -145,8 +151,10 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
 
   const toggleArrived = async () => {
     if (!selected) return;
-    const res = await markDiagnosticArrived(selected.employeeId, campId, desk.code);
+    const want = selected.arrivalStatus === "ARRIVED" ? "PENDING" : "ARRIVED";
+    const res = await runOrQueue<any>("markDiagnosticArrived", [selected.employeeId, campId, desk.code, want], `Mark as arrived – ${selected.fullName}`, { arrivalStatus: want });
     if (!res.success) return setBanner({ ok: false, text: res.error || "Could not update arrival." });
+    if (res.queued) return setSelected({ ...selected, arrivalStatus: want });
     const q = await loadQueue();
     const updated = q?.find((x) => x.employeeId === selected.employeeId);
     if (updated) setSelected(updated);
@@ -157,7 +165,7 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
     if (!isArrived) return setBanner({ ok: false, text: "Click “Mark As Arrived” first." });
     if (live.problems.length) return setBanner({ ok: false, text: live.problems.join(" ") });
     setSaving(true);
-    const res = await saveDiagnosticResult({
+    const res = await runOrQueue<any>("saveDiagnosticResult", [{
       employeeId: selected.employeeId,
       campId,
       station: desk.code,
@@ -167,10 +175,10 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
       isAbnormal,
       fileIds: attachLater ? [] : attached.map((f) => f.id),
       attachLater,
-    });
+    }], `${desk.name} – ${selected.fullName}`);
     setSaving(false);
     if (!res.success) return setBanner({ ok: false, text: res.error || "Could not save." });
-    setBanner({ ok: true, text: attachLater ? `${selected.fullName}: done – report to be attached later.` : `Saved for ${selected.fullName}.` });
+    setBanner({ ok: true, text: res.queued ? `${selected.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.` : attachLater ? `${selected.fullName}: done – report to be attached later.` : `Saved for ${selected.fullName}.` });
     const q = await loadQueue();
     const idx = q?.findIndex((x) => x.employeeId === selected.employeeId) ?? -1;
     const next = q?.slice(idx + 1).find((x) => x.checklistStatus !== "COMPLETED") ?? q?.find((x) => x.checklistStatus !== "COMPLETED");

@@ -1,6 +1,7 @@
 // src/app/nurse/page.tsx
 "use client";
 
+import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -78,6 +79,7 @@ export default function NurseStationPage() {
   }, []);
 
   const loadList = async () => {
+    try {
     if (!selectedCampId) return;
     const list = await getStationEmployeesWithStatus(selectedCampId, station);
     // Vision desk: only employees whose package includes vision (they have a Vision station).
@@ -85,6 +87,10 @@ export default function NurseStationPage() {
     if (selectedEmp) {
       const updated = list.find((e) => e.id === selectedEmp.id);
       if (updated) setSelectedEmp(updated);
+    }
+    } catch {
+      // No network: keep showing the current list (saves are kept and sent later).
+      return undefined;
     }
   };
 
@@ -122,14 +128,12 @@ export default function NurseStationPage() {
 
   const handleToggleArrived = async () => {
     if (!selectedEmp) return;
-    const res = await toggleEmployeeArrivalAtStation({
-      employeeId: selectedEmp.id,
-      campId: selectedCampId,
-      station,
-    });
+    // "Keep and retry": say which state is wanted, so a replayed press never flips it back.
+    const want = selectedEmp.arrivalStatus === "ARRIVED" ? "PENDING" : "ARRIVED";
+    const res = await runOrQueue<any>("toggleEmployeeArrivalAtStation", [{ employeeId: selectedEmp.id, campId: selectedCampId, station, want }], `Mark as arrived – ${selectedEmp.fullName}`, { arrivalStatus: want });
     if (res.success) {
       setSelectedEmp({ ...selectedEmp, arrivalStatus: res.arrivalStatus });
-      loadList();
+      if (!res.queued) loadList();
     } else {
       // Show why it was refused (previously failures were silently ignored).
       alert(res.error || "Could not update arrival status.");
@@ -148,8 +152,8 @@ export default function NurseStationPage() {
     setIsSaving(true);
     const res =
       desk === "VITALS"
-        ? await submitNurseVitals({ employeeId: selectedEmp.id, campId: selectedCampId, bpSystolic, bpDiastolic, pulseBpm, spo2 })
-        : await submitVisionScreening({
+        ? await runOrQueue<any>("submitNurseVitals", [{ employeeId: selectedEmp.id, campId: selectedCampId, bpSystolic, bpDiastolic, pulseBpm, spo2 }], `Nurse vitals – ${selectedEmp.fullName}`)
+        : await runOrQueue<any>("submitVisionScreening", [{
             employeeId: selectedEmp.id,
             campId: selectedCampId,
             visionDistRight,
@@ -158,11 +162,11 @@ export default function NurseStationPage() {
             visionNearLeft,
             colorVision,
             templateFields: tpl.templated,
-          });
+          }], `Vision – ${selectedEmp.fullName}`);
     setIsSaving(false);
 
     if (res.success) {
-      alert(`${desk === "VITALS" ? "Vitals" : "Vision"} recorded for ${selectedEmp.fullName}.`);
+      alert(res.queued ? `${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.` : `${desk === "VITALS" ? "Vitals" : "Vision"} recorded for ${selectedEmp.fullName}.`);
       setSelectedEmp(null);
       loadList();
     } else {

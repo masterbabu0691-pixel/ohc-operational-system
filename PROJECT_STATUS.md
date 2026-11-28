@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 28-11-2026 11:57 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 360 end-to-end checks + 273 unit tests – all passing (28-11-2026, latest code)
+**Last updated:** 28-11-2026 13:08 IST · branch `phase-1-security` · latest commit `(see below)`
+**Tests:** 360 end-to-end checks + 273 unit tests + offline keep-and-retry test (10 checks) – all passing (28-11-2026)
 
 ## Done
 | Area | What works | Commit |
@@ -18,13 +18,14 @@
 | Lists & Content | Super Admin edits field doctor lists, fitness names, printed titles, desk names; one change history (who / when / before → after) for all settings, tests, clients, staff | this commit |
 | Excel layout | Super Admin: sheets on/off + names, Master columns show / hide / rename / order | b13e793 |
 | Email to client | Excel attached + secure link (always latest signed PDFs), "Send update", recipients from Client Manager, email log, link downloads counted, stop link | this commit |
+| Keep and retry | Desk saves kept on the device when the network drops and sent automatically when it returns; banner; per-person; removed from device after sending | this commit |
 | Demo prep | DEMO client + camp + 15 fake employees on the test copy; DEMO001 fully signed (summary, card, combined PDF, Excel checked), DEMO002 ready to sign live; doctor test passwords reset via Staff page (`scripts/test-env/demo-seed.mjs`, `demo-flow.mjs`); short lab counts print lakh / thousand | e11ae60 |
 
 ## Pending
 1. **Live rollout – at the END of the project** (owner decision 28-11: no live camps on the old site now). Database updates **0001 → 0018+**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Rehearse on an anonymised live copy at milestones; owner to find the Neon/Vercel person before go-live.
 2. **Before Vercel:** cloud file storage (keys needed) and a server PDF engine for the combined PDF.
 3. **Super Admin edits everything:** DONE (Lists & Content, with change history): lists, fitness names, printed texts, desk names, client Excel layout (sheets + Master columns). Urine items are edited in the Test Catalogue.
-4. Offline camp hub (poor-internet camps) – later.
+4. Offline camp hub: ON HOLD (owner decision 28-11). Try a dual-SIM 4G router + extenders with the new keep-and-retry first; build the hub only for sites with no signal at all.
 5. Email: DONE in the app (Coordinator page). Before go-live: choose the sender (company mailbox SMTP or Resend) and set `APP_BASE_URL`.
 6. In-house X-ray / radiologist – later.
 

@@ -6,6 +6,7 @@ import React, { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { LogOut } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
+import { waitingCount } from "@/lib/save-queue";
 
 export function SessionChip() {
   const pathname = usePathname();
@@ -24,6 +25,10 @@ export function SessionChip() {
     <div className="fixed top-2 right-2 lg:top-auto lg:bottom-3 lg:right-3 z-50 print:hidden">
       <form
         action={logoutUser}
+        onSubmit={(e) => {
+          // Entries still waiting to be sent (network dropped) would wait for this person.
+          if (waitingCount() > 0 && !window.confirm(`${waitingCount()} entr${waitingCount() === 1 ? "y is" : "ies are"} still waiting to be sent (no network). If you sign out they wait until you sign in again on this device. Sign out anyway?`)) e.preventDefault();
+        }}
         className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/95 pl-3 pr-1 py-1 shadow-md text-[11px]"
       >
         <span className="font-semibold text-[#002642] max-w-[160px] truncate" title={me.name}>

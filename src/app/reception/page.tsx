@@ -1,6 +1,7 @@
 // src/app/reception/page.tsx
 "use client";
 
+import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -82,6 +83,7 @@ export default function ReceptionPage() {
   }, []);
 
   const loadEmployees = async () => {
+    try {
     if (!selectedCampId) return;
     const [list, meta] = await Promise.all([
       getCampReceptionList(selectedCampId),
@@ -91,6 +93,10 @@ export default function ReceptionPage() {
     setCampAgencies(meta.agencies || []);
     setPackageServiceIds(meta.packageServiceIds || []);
     setAllServices(meta.allServices || []);
+    } catch {
+      // No network: keep showing the current list (saves are kept and sent later).
+      return undefined;
+    }
   };
 
   useEffect(() => {
@@ -146,7 +152,7 @@ export default function ReceptionPage() {
       customServiceIds: assignedServiceIds,
       validityMonths,
     };
-    let res = await receptionCheckIn(payload);
+    let res = await runOrQueue<any>("receptionCheckIn", [payload], `Check-in – ${selectedEmp.fullName}`);
     // Multi-site camps: already checked in at another site of the same company → confirm on purpose.
     if (!res.success && "needsConfirmation" in res && res.needsConfirmation) {
       if (window.confirm(res.error)) res = await receptionCheckIn({ ...payload, confirmOtherSite: true });
@@ -158,7 +164,11 @@ export default function ReceptionPage() {
 
     setIsSubmitting(false);
 
-    if (res.success) {
+    if (res.success && res.queued) {
+      // No network: kept on this device; the UHID and slip come once it is sent.
+      alert(`${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns. The UHID slip can be printed after that.`);
+      setSelectedEmp(null);
+    } else if (res.success) {
       setLastSlip({
         ...selectedEmp,
         uhid: res.uhid,

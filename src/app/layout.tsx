@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "@/app/globals.css";
 import { SessionChip } from "@/components/layout/SessionChip";
+import { SaveQueueBar } from "@/components/layout/SaveQueueBar";
 import { LabReadingProvider } from "@/components/lab/LabReadingProvider";
 
 const geistSans = Geist({
@@ -33,6 +34,7 @@ export default function RootLayout({
         <LabReadingProvider>
           {children}
           <SessionChip />
+          <SaveQueueBar />
         </LabReadingProvider>
       </body>
     </html>

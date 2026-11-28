@@ -1,6 +1,7 @@
 // src/app/phlebotomy/page.tsx
 "use client";
 
+import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -149,12 +150,17 @@ export default function PhlebotomyStationPage() {
   }, []);
 
   const loadList = async () => {
+    try {
     if (!selectedCampId) return;
     const list = await getStationEmployeesWithStatus(selectedCampId, "PHLEBOTOMY");
     setEmployees(list);
     if (selectedEmp) {
       const updated = list.find((e) => e.id === selectedEmp.id);
       if (updated) setSelectedEmp(updated);
+    }
+    } catch {
+      // No network: keep showing the current list (saves are kept and sent later).
+      return undefined;
     }
   };
 
@@ -181,14 +187,12 @@ export default function PhlebotomyStationPage() {
 
   const handleToggleArrived = async () => {
     if (!selectedEmp) return;
-    const res = await toggleEmployeeArrivalAtStation({
-      employeeId: selectedEmp.id,
-      campId: selectedCampId,
-      station: "PHLEBOTOMY",
-    });
+    // "Keep and retry": say which state is wanted, so a replayed press never flips it back.
+    const want = selectedEmp.arrivalStatus === "ARRIVED" ? "PENDING" : "ARRIVED";
+    const res = await runOrQueue<any>("toggleEmployeeArrivalAtStation", [{ employeeId: selectedEmp.id, campId: selectedCampId, station: "PHLEBOTOMY", want }], `Mark as arrived – ${selectedEmp.fullName}`, { arrivalStatus: want });
     if (res.success) {
       setSelectedEmp({ ...selectedEmp, arrivalStatus: res.arrivalStatus });
-      loadList();
+      if (!res.queued) loadList();
     } else {
       // Show why it was refused (previously failures were silently ignored).
       alert(res.error || "Could not update arrival status.");
@@ -456,7 +460,7 @@ export default function PhlebotomyStationPage() {
     setIsSubmitting(true);
     setErrorBanner("");
 
-    const res = await submitPhlebotomyCollection({
+    const res = await runOrQueue<any>("submitPhlebotomyCollection", [{
       employeeId: selectedEmp.id,
       campId: selectedCampId,
       scannedBarcode: barcodeInput,
@@ -464,11 +468,11 @@ export default function PhlebotomyStationPage() {
       urineCollected,
       specialContainerCollected: specialCollected,
       extraSamples: extraChecked,
-    });
+    }], `Sample collection – ${selectedEmp.fullName}`);
     setIsSubmitting(false);
 
     if (res.success) {
-      setSuccessBanner(`Barcode ${barcodeInput} locked to ${selectedEmp.fullName}.`);
+      setSuccessBanner(res.queued ? `${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.` : `Barcode ${barcodeInput} locked to ${selectedEmp.fullName}.`);
       setSelectedEmp(null);
       setBarcodeInput("");
       loadList();

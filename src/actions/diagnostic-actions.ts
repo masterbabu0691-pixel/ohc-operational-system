@@ -220,7 +220,9 @@ export async function getStationQueue(campId: string, station: Station) {
 export async function markDiagnosticArrived(
   employeeId: string,
   campId: string,
-  station: Station
+  station: Station,
+  /** "Keep and retry": the wanted state, so a replayed press never flips it back. */
+  want?: "ARRIVED" | "PENDING"
 ) {
   try {
     const stn = await assertStation(station);
@@ -253,6 +255,7 @@ export async function markDiagnosticArrived(
     const current = existing[0].arrivalStatus;
     // A completed station is not silently reopened by a toggle.
     if (current === "COMPLETED") return { success: true, arrivalStatus: "COMPLETED" as const };
+    if (want && want === current) return { success: true, arrivalStatus: current };
     const nextStatus = current === "ARRIVED" ? "PENDING" : "ARRIVED";
 
     await db
