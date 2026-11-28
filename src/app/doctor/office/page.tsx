@@ -17,7 +17,7 @@ import { Search, Printer, X } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { fileUrl } from "@/lib/upload-client";
-import { LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
+import { LEGACY_KEY_ALIASES, displayUnit, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
 import { printDate } from "@/lib/validity";
 import { listDesks } from "@/actions/desk-actions";
 import { deskResultText, type CustomDesk } from "@/lib/desks";
@@ -559,7 +559,7 @@ export default function OfficeDoctorPortal() {
                   return (
                     <span key={key} className={abnormal ? "font-black text-rose-700" : ""}>
                       <span className="text-slate-500 font-normal">{alias?.displayLabel || key}</span> {String(val)}
-                      {alias?.unit ? <span className="text-[10px] text-slate-400"> {alias.unit}</span> : null}
+                      {displayUnit(labKey(key), String(val), alias?.unit) ? <span className="text-[10px] text-slate-400"> {displayUnit(labKey(key), String(val), alias?.unit)}</span> : null}
                       {abnormal ? " *" : ""}
                     </span>
                   );
@@ -1074,7 +1074,7 @@ export default function OfficeDoctorPortal() {
                       <div key={key} className="p-1.5 border-b border-slate-300 flex justify-between gap-2">
                         <span>{label}:</span>
                         <span className={abnormal ? "font-black text-slate-950 underline" : "font-normal text-slate-800"}>
-                          {String(val)} {alias?.unit || ""}
+                          {String(val)} {displayUnit(String(key), String(val), alias?.unit)}
                         </span>
                       </div>
                     );

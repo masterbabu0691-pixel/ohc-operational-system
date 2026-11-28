@@ -139,3 +139,14 @@ describe("new lab test parameters keep the typed name", () => {
     expect(isParamAbnormal("10", vit, "MALE")).toBe(false);
   });
 });
+
+describe("printed units for short counts", () => {
+  it("prints lakh / thousand when counts are typed short", async () => {
+    const { displayUnit } = await import("@/lib/lab-params");
+    expect(displayUnit("platelets", "2.6", "cells/cumm")).toBe("lakh/cumm");
+    expect(displayUnit("platelets", "260000", "cells/cumm")).toBe("cells/cumm");
+    expect(displayUnit("wbc", "7.2", "cells/cumm")).toBe("thousand/cumm");
+    expect(displayUnit("wbc", "7200", "cells/cumm")).toBe("cells/cumm");
+    expect(displayUnit("hb", "14.1", "g/dL")).toBe("g/dL");
+  });
+});

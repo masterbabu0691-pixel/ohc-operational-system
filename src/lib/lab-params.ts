@@ -160,6 +160,21 @@ export function mergeLibrary(dbRows: LabParameter[]): LabParameter[] {
 // Counts often printed in thousands ("7.5" = 7,500) or lakhs ("2.5" lakh platelets).
 const COUNT_KEYS = new Set(["wbc", "platelets"]);
 
+/**
+ * Unit to print next to a value. Counts are often typed short (Platelets "2.6" = 2.6 lakh,
+ * WBC "7.2" = 7,200): print "lakh/cumm" / "thousand/cumm" then, never "2.6 cells/cumm".
+ */
+export function displayUnit(key: string, value: string, unit: string | null | undefined): string {
+  if (COUNT_KEYS.has(key)) {
+    const n = parseFloat(String(value).replace(/,/g, ""));
+    if (Number.isFinite(n)) {
+      if (key === "platelets" && n < 10) return "lakh/cumm";
+      if (n < 1000) return "thousand/cumm";
+    }
+  }
+  return unit ?? "";
+}
+
 function numberOf(raw: string, key: string): number | null {
   const s = raw.replace(/,/g, "").replace(/^[<>≤≥=\s]+/, "");
   const range = s.match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/); // "2-4" (urine microscopy) -> upper value

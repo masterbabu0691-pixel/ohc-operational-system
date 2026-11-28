@@ -11,7 +11,7 @@ import { db } from "@/db";
 import { agencies, camps, clients, diagnosticRecords, doctorReviews, employees, fieldDoctorExams, services, stationChecklist, users } from "@/db/schema";
 import { getCampServiceConfig } from "@/lib/camp-config";
 import { loadLabLibrary } from "@/lib/lab-library";
-import { CARD_LABELS, LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary } from "@/lib/lab-params";
+import { CARD_LABELS, LEGACY_KEY_ALIASES, isParamAbnormal, isUrineKey, urineSummary, displayUnit } from "@/lib/lab-params";
 import { indiaDate, validTill as computeValidTill } from "@/lib/validity";
 import { getStorage } from "@/lib/storage";
 import { files } from "@/db/schema";
@@ -224,7 +224,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         const p = libByKey.get(k);
         return {
           label: p?.displayLabel || k,
-          value: `${v}${p?.unit ? " " + p.unit : ""}`,
+          value: `${v}${displayUnit(k, v, p?.unit) ? " " + displayUnit(k, v, p?.unit) : ""}`,
           abnormal: (lab?.abnormalKeys ?? []).includes(k) || isParamAbnormal(v, p, e.gender),
         };
       });
