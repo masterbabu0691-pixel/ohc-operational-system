@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 28-11-2026 05:30 IST · branch `phase-1-security` · latest commit `e11ae60`
-**Tests:** 326 end-to-end checks + 251 unit tests – all passing (27-11-2026)
+**Last updated:** 28-11-2026 05:15 IST · branch `phase-1-security` · latest commit `e11ae60`
+**Tests:** 326 end-to-end checks + 252 unit tests – all passing (28-11-2026, latest code)
 
 ## Done
 | Area | What works | Commit |
@@ -15,7 +15,7 @@
 | Scanning | Continuous scanning (camera / handheld) for urine verify and handover | 61da2ee |
 | Added desks | Super Admin adds desks (fields, tab inside a desk, new role, pre/during/post camp) – on all reports | 9104da0, 0a3dc18 |
 | Samples | Super Admin adds samples (e.g. Stool) needed by lab tests; phlebotomy asks only when needed | 9164575 |
-| Demo prep | DEMO client + camp + 15 fake employees on the test copy (`scripts/test-env/demo-seed.mjs`, `demo-flow.mjs`); short lab counts print lakh / thousand | e11ae60 |
+| Demo prep | DEMO client + camp + 15 fake employees on the test copy; DEMO001 fully signed (summary, card, combined PDF, Excel checked), DEMO002 ready to sign live; doctor test passwords reset via Staff page (`scripts/test-env/demo-seed.mjs`, `demo-flow.mjs`); short lab counts print lakh / thousand | e11ae60 |
 
 ## Pending
 1. **Live rollout** – database updates **0001 → 0018**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Needs someone with live access.
