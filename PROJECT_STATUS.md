@@ -1,0 +1,32 @@
+# Vyora OHC – Project Status
+
+**Last updated:** 28-11-2026 04:45 IST · branch `phase-1-security` · latest commit `9164575`
+**Tests:** 326 end-to-end checks + 251 unit tests – all passing (27-11-2026)
+
+## Done
+| Area | What works | Commit |
+|---|---|---|
+| Security | Secure login, lock-out, real sign-out, roles, audit log, client data isolation | Phase 1 |
+| Camp flow | Client Manager, packages, pre-registration, reception check-in / walk-in, VYOHC UHID, same person across companies | Phase 2 |
+| Desks | Nurse, Vision, Field Doctor (history, co-morbidities), Phlebotomy (barcode, handover), Lab (PDF reading, package-only tests, M/F ranges), X-ray / ECG / PFT / Audio (attach later, PFR), Exit desk, Coordinator board | Phase 3 |
+| Doctors | Office Doctor one-screen cockpit, "All Normal", normal templates, approved signatures, round stamp, specialist sign-off | 5b75a9e, 64604a9 |
+| Reports | A4 summary, health card (A4 / CR80 / Epson, QR), 5-sheet client Excel, combined PDF per employee, camp ZIP, camp completion sign-off | 1b96579 |
+| Phones | Every page works on phones; typed text always black | 822e1ea → a92d0b1 |
+| Scanning | Continuous scanning (camera / handheld) for urine verify and handover | 61da2ee |
+| Added desks | Super Admin adds desks (fields, tab inside a desk, new role, pre/during/post camp) – on all reports | 9104da0, 0a3dc18 |
+| Samples | Super Admin adds samples (e.g. Stool) needed by lab tests; phlebotomy asks only when needed | 9164575 |
+
+## Pending
+1. **Live rollout** – database updates **0001 → 0018**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Needs someone with live access.
+2. **Before Vercel:** cloud file storage (keys needed) and a server PDF engine for the combined PDF.
+3. **Super Admin edits everything:** move remaining fixed lists to settings (co-morbidities, past history, fitness categories, built-in desk names, urine items, Excel columns).
+4. Offline camp hub (poor-internet camps) – later.
+5. Email reports to clients – not started (owner's choice).
+6. In-house X-ray / radiologist – later.
+
+## To test (owner)
+- Phones, continuous scanning with real containers, add a desk + sample and run a full camp.
+- Doctor to check lab normal ranges and template wording; Epson tray calibration when the printer arrives.
+
+## Test copy
+`D:/ohc-manual-test` on `9164575` – http://localhost:3000 (PC) and https://&lt;PC address&gt;:3443 (phones).
