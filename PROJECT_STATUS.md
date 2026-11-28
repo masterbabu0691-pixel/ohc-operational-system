@@ -19,7 +19,7 @@
 | Demo prep | DEMO client + camp + 15 fake employees on the test copy; DEMO001 fully signed (summary, card, combined PDF, Excel checked), DEMO002 ready to sign live; doctor test passwords reset via Staff page (`scripts/test-env/demo-seed.mjs`, `demo-flow.mjs`); short lab counts print lakh / thousand | e11ae60 |
 
 ## Pending
-1. **Live rollout** – database updates **0001 → 0018**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Needs someone with live access.
+1. **Live rollout – at the END of the project** (owner decision 28-11: no live camps on the old site now). Database updates **0001 → 0018+**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Rehearse on an anonymised live copy at milestones; owner to find the Neon/Vercel person before go-live.
 2. **Before Vercel:** cloud file storage (keys needed) and a server PDF engine for the combined PDF.
 3. **Super Admin edits everything:** DONE for lists, fitness names, printed texts, desk names (Lists & Content, with change history). Still fixed: Excel column layout; urine items are edited in the Test Catalogue.
 4. Offline camp hub (poor-internet camps) – later.
