@@ -21,6 +21,8 @@ import { LEGACY_KEY_ALIASES, displayUnit, isParamAbnormal, isUrineKey, urineSumm
 import { printDate } from "@/lib/validity";
 import { listDesks } from "@/actions/desk-actions";
 import { deskResultText, type CustomDesk } from "@/lib/desks";
+import { getCms } from "@/actions/cms-actions";
+import { DEFAULT_CMS, stationName, type CmsContent } from "@/lib/cms";
 import {
   TemplateBanner,
   TemplateNote,
@@ -120,8 +122,11 @@ export default function OfficeDoctorPortal() {
   const [selectedEmp, setSelectedEmp] = useState<ListEmployee | null>(null);
   const [dossier, setDossier] = useState<Dossier | null>(null);
   const [addedDesks, setAddedDesks] = useState<CustomDesk[]>([]);
+  // Names chosen by Super Admin in Lists & Content.
+  const [content, setContent] = useState<CmsContent>(DEFAULT_CMS);
   useEffect(() => {
     listDesks().then((r) => setAddedDesks(r.desks));
+    getCms().then(setContent);
   }, []);
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -433,10 +438,10 @@ export default function OfficeDoctorPortal() {
       if (!latestByStation.has(d.station)) latestByStation.set(d.station, d);
     });
   const DIAG_STATIONS: { station: string; label: string; desk?: CustomDesk }[] = [
-    { station: "CHEST_XRAY", label: "X-Ray" },
-    { station: "ECG", label: "ECG" },
-    { station: "SPIROMETRY_PFT", label: "PFT" },
-    { station: "AUDIOMETRY", label: "Audiometry" },
+    { station: "CHEST_XRAY", label: stationName(content, "CHEST_XRAY", "short") },
+    { station: "ECG", label: stationName(content, "ECG", "short") },
+    { station: "SPIROMETRY_PFT", label: stationName(content, "SPIROMETRY_PFT", "short") },
+    { station: "AUDIOMETRY", label: stationName(content, "AUDIOMETRY") },
     // Desks added in Desks & Samples settings.
     ...addedDesks.map((d) => ({ station: d.code as string, label: d.name, desk: d })),
   ];
@@ -455,10 +460,10 @@ export default function OfficeDoctorPortal() {
     { key: "audioRemark", label: "Audiometry", value: audioRemark, set: setAudioRemark, show: shownDiag.some((d) => d.station === "AUDIOMETRY") },
   ];
   const FITNESS: { value: FitnessOption; label: string; short: string; key: string; on: string }[] = [
-    { value: "FIT", label: "FIT", short: "FIT", key: "F", on: "bg-emerald-600 text-white border-emerald-600" },
-    { value: "FIT_WITH_CONDITION", label: "FIT WITH CONDITION", short: "COND", key: "C", on: "bg-teal-600 text-white border-teal-600" },
-    { value: "TEMPORARILY_UNFIT_FOLLOW_UP", label: "FOLLOW UP", short: "F-UP", key: "R", on: "bg-amber-500 text-white border-amber-500" },
-    { value: "UNFIT", label: "UNFIT", short: "UNFIT", key: "U", on: "bg-rose-600 text-white border-rose-600" },
+    { value: "FIT", label: content.fitnessLabels.FIT, short: "FIT", key: "F", on: "bg-emerald-600 text-white border-emerald-600" },
+    { value: "FIT_WITH_CONDITION", label: content.fitnessLabels.FIT_WITH_CONDITION, short: "COND", key: "C", on: "bg-teal-600 text-white border-teal-600" },
+    { value: "TEMPORARILY_UNFIT_FOLLOW_UP", label: content.fitnessLabels.TEMPORARILY_UNFIT_FOLLOW_UP, short: "F-UP", key: "R", on: "bg-amber-500 text-white border-amber-500" },
+    { value: "UNFIT", label: content.fitnessLabels.UNFIT, short: "UNFIT", key: "U", on: "bg-rose-600 text-white border-rose-600" },
   ];
   const specialistPending = (dossier?.specialistSignoffs ?? []).filter((x) => !x.signed);
   const pendingCount = (dossier?.pendingReports.length ?? 0) > 0 || specialistPending.length > 0;
@@ -1007,7 +1012,7 @@ export default function OfficeDoctorPortal() {
                 </tbody>
               </table>
 
-              <h2 className="text-center font-black text-sm underline my-3">MEDICAL EXAMINATION REPORT</h2>
+              <h2 className="text-center font-black text-sm underline my-3">{content.texts.summaryTitle}</h2>
 
               <table className="w-full border-collapse border border-slate-800 text-[11px]">
                 <tbody>

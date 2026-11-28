@@ -4,6 +4,8 @@
 // the coordinator sees, in real time, how many and who missed each station.
 "use server";
 
+import { loadCms } from "@/lib/cms-store";
+import { NAMEABLE_STATIONS, stationName } from "@/lib/cms";
 import { loadDesksConfig } from "@/lib/desk-store";
 import { and, eq, ilike, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -41,7 +43,11 @@ async function notRequiredBeforeExit(): Promise<{ codes: Set<string>; names: Map
   const { desks } = await loadDesksConfig();
   const codes = new Set<string>(POST_CAMP_STATIONS);
   for (const d of desks) if (d.timing !== "DURING") codes.add(d.code);
-  return { codes, names: new Map(desks.map((d) => [d.code as string, d.name])) };
+  // Shown names: built-in desks as named in Lists & Content, plus desks added in settings.
+  const content = await loadCms();
+  const names = new Map<string, string>(NAMEABLE_STATIONS.map((st) => [st.station as string, stationName(content, st.station)]));
+  for (const d of desks) names.set(d.code, d.name);
+  return { codes, names };
 }
 
 async function stationsForVisit(employeeId: string, campId: string) {

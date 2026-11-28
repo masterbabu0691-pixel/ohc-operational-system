@@ -158,7 +158,7 @@ function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhea
         </tbody>
       </table>
 
-      <h2>MEDICAL EXAMINATION REPORT</h2>
+      <h2>{d.texts.summaryTitle}</h2>
       <Pairs rows={d.person} />
       <table className="g">
         <tbody>
@@ -221,7 +221,7 @@ function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhea
       ) : (
         <div className="blank-foot" />
       )}
-      <div className="ohc">For OHC Use Only</div>
+      <div className="ohc">{d.texts.ohcNote}</div>
     </section>
   );
 }

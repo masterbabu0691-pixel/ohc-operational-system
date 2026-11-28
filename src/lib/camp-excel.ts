@@ -4,6 +4,8 @@
 // Built from the same data as the A4 summary, so numbers always match the printouts.
 // Lab columns come from the camp's package (+ Extra tests done). Abnormal values get a red cell.
 // Clients that hide the fitness judgement get no fitness / remarks columns and no Fitness sheet.
+import { loadCms } from "@/lib/cms-store";
+import { fitnessText, stationName } from "@/lib/cms";
 import ExcelJS from "exceljs";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -93,7 +95,9 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
       .limit(1)
   )[0];
   if (!info) throw new Error("Camp not found.");
-  const [data, library, config] = await Promise.all([buildSummaries(campId, {}), loadLabLibrary(), getCampServiceConfig(campId)]);
+  const [data, library, config, content] = await Promise.all([buildSummaries(campId, {}), loadLabLibrary(), getCampServiceConfig(campId), loadCms()]);
+  // Names chosen by Super Admin in Lists & Content.
+  const fitnessLabel = (f: string | null | undefined) => fitnessText(content, f);
   const showFitness = !info.hideJudgement;
   const libByKey = new Map(library.map((p) => [p.canonicalKey, p]));
   const known = new Set(library.map((p) => p.canonicalKey));
@@ -118,10 +122,10 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
 
   const pkgStations = new Set(config.services.map((s) => s.station));
   const diagStations = [
-    { st: "CHEST_XRAY", label: "X-Ray" },
-    { st: "SPIROMETRY_PFT", label: "PFT" },
-    { st: "AUDIOMETRY", label: "Audiometry" },
-    { st: "ECG", label: "ECG" },
+    { st: "CHEST_XRAY", label: stationName(content, "CHEST_XRAY", "short") },
+    { st: "SPIROMETRY_PFT", label: stationName(content, "SPIROMETRY_PFT", "short") },
+    { st: "AUDIOMETRY", label: stationName(content, "AUDIOMETRY") },
+    { st: "ECG", label: stationName(content, "ECG", "short") },
   ].filter((x) => pkgStations.has(x.st) || data.some((d) => d.xl.stations[x.st]));
   // Desks added in settings (in the package or done by anyone in this camp).
   const deskCols = Array.from(new Map(data.flatMap((d) => d.desks.map((x) => [x.code, x.label] as [string, string]))).entries()).map(([st, label]) => ({ st, label }));
@@ -190,7 +194,7 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
         (name) => [`${name} Sample Collection`, data.filter((d) => d.xl.extraSamples[name] === true).length, data.filter((d) => d.xl.extraSamples[name] === false).length, true] as [string, number, number, boolean]
       ),
       ["Lab Reports Entered", done("PATHOLOGY_LAB"), arrived("PATHOLOGY_LAB"), pkgStations.has("PATHOLOGY_LAB")],
-      ...diagStations.map((x) => [x.label === "X-Ray" ? "Chest X-Ray" : x.label === "PFT" ? "PFT (Spirometry)" : x.label, done(x.st), arrived(x.st), true] as [string, number, number, boolean]),
+      ...diagStations.map((x) => [stationName(content, x.st) !== x.st.replace(/_/g, " ") ? stationName(content, x.st) : x.label, done(x.st), arrived(x.st), true] as [string, number, number, boolean]),
       ["Final Fitness Sign-Off", data.filter((d) => d.signed).length, 0, true],
     ];
     for (const x of rows.filter((x) => x[3])) dataRow(ws, r++, [c(x[0]), c(x[1]), c(x[2])]);

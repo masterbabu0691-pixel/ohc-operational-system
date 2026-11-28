@@ -1,6 +1,7 @@
 // src/actions/clinical-actions.ts
 "use server";
 
+import { loadCms } from "@/lib/cms-store";
 import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
 import { phleboComplete } from "@/lib/samples";
 import { assertKnownStation } from "@/lib/desk-store";
@@ -1864,16 +1865,7 @@ export async function coordinatorDirectTestOverride(params: {
 
 export async function getClinicalLists() {
   await requireUser();
-  const rows = await db
-    .select({ key: systemSettings.key, value: systemSettings.value })
-    .from(systemSettings)
-    .where(inArray(systemSettings.key, [LIST_SETTING_KEYS.pastHistory, LIST_SETTING_KEYS.comorbidities]));
-  const get = (k: string, fallback: string[]) => {
-    const v = rows.find((r) => r.key === k)?.value;
-    return Array.isArray(v) && v.every((x) => typeof x === "string") && v.length ? (v as string[]) : fallback;
-  };
-  return {
-    pastHistory: get(LIST_SETTING_KEYS.pastHistory, DEFAULT_PAST_HISTORY_ITEMS),
-    comorbidities: get(LIST_SETTING_KEYS.comorbidities, DEFAULT_COMORBIDITIES),
-  };
+  // Edited by Super Admin in Lists & Content (older list keys are read as a fallback).
+  const content = await loadCms();
+  return { pastHistory: content.pastHistory, comorbidities: content.comorbidities };
 }

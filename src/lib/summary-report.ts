@@ -3,6 +3,8 @@
 // stored data only. The CLIENT's settings always apply, because the printout is the client's copy:
 //   hide client name / hide agency name / hide fitness judgement & remarks.
 // Only the patient's package tests are printed (tests done anyway are included and marked).
+import { loadCms } from "@/lib/cms-store";
+import { fitnessText, stationName } from "@/lib/cms";
 import { loadDesksConfig } from "@/lib/desk-store";
 import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
 import { deskCardText, deskResultText } from "@/lib/desks";
@@ -45,6 +47,8 @@ export interface SummaryData {
   desks: { code: string; label: string; value: string; abnormal: boolean }[];
   conclusion: { fitness: string; advice: string } | null; // null = hidden by client setting / not signed
   doctor: { name: string; qualification: string; regNo: string; signatureDataUrl: string | null } | null;
+  /** Report texts chosen by Super Admin (Lists & Content). */
+  texts: { summaryTitle: string; cardTitle: string; cardSubtitle: string; ohcNote: string };
   /** Fitness word for the round stamp — only for clients who want it (and not hiding judgement). */
   stampWord: string | null;
   /** Health card (I-card) content. */
@@ -98,6 +102,7 @@ const FITNESS_LABEL: Record<string, string> = {
   UNFIT: "UNFIT",
 };
 export const fitnessLabel = (f: string | null | undefined) => (f ? FITNESS_LABEL[f] ?? f.replace(/_/g, " ") : "");
+void FITNESS_LABEL; // defaults now live in lib/cms.ts (Super Admin can rename them)
 
 const DIAG = [
   { station: "CHEST_XRAY", label: "Chest X-Ray" },
@@ -180,6 +185,9 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       .where(and(eq(stationChecklist.campId, campId), inArray(stationChecklist.employeeId, ids))),
     loadDesksConfig(),
   ]);
+  const content = await loadCms();
+  const fitnessLabel = (f: string | null | undefined) => fitnessText(content, f);
+  const nm = (station: string, kind: "label" | "short" = "label") => stationName(content, station, kind);
   const samplesCfg = await loadSamplesConfig();
   const neededByEmp = await neededSamplesFor(campId, ids, samplesCfg);
   const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
@@ -253,14 +261,14 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       const r = latest.get(station);
       diagCells.push({ label, value: cardDiag(r, station), abnormal: Boolean(r?.isAbnormal) });
     };
-    add("CHEST_XRAY", "X-Ray");
-    add("ECG", "ECG");
-    add("SPIROMETRY_PFT", "PFT");
+    add("CHEST_XRAY", nm("CHEST_XRAY", "short"));
+    add("ECG", nm("ECG", "short"));
+    add("SPIROMETRY_PFT", nm("SPIROMETRY_PFT", "short"));
     const pfrVal = (latest.get("SPIROMETRY_PFT")?.structuredData as Record<string, string> | undefined)?.pfr;
     if (pfrVal || pkgIds.some((id) => codeOf.get(id) === "SRV_PFR")) {
       diagCells.push({ label: "PFR", value: pfrVal ? `${pfrVal} L/min` : "Not done" });
     }
-    add("AUDIOMETRY", "Audio");
+    add("AUDIOMETRY", nm("AUDIOMETRY", "short"));
     // Desks added in settings: in the package, or done anyway.
     const deskRows = desksConfig.desks
       .filter((d) => pkgStations.has(d.code) || latest.has(d.code))
@@ -285,6 +293,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
 
     out.push({
       employeeId: e.id,
+      texts: content.texts,
       signed,
       serialNo: review?.serialNo ?? null,
       uhid: e.uhid,
@@ -338,7 +347,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       diagnostics: DIAG.filter((d) => pkgStations.has(d.station) || latest.has(d.station)).map((d) => {
         const r = latest.get(d.station);
         return {
-          label: d.label,
+          label: nm(d.station),
           value: !r ? "Not done" : r.reportStatus === "REPORT_PENDING" ? "Report pending" : r.findingsSummary || "–",
           abnormal: Boolean(r?.isAbnormal),
         };

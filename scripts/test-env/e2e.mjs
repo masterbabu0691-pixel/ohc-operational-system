@@ -1121,6 +1121,51 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Client Excel headcount counts the Stool samples", JSON.stringify(wb.getWorksheet("Summary").getSheetValues()).includes("Stool Sample Collection"));
 }
 
+// ---------------------------------------------------------------- LISTS & CONTENT (Super Admin edits everything)
+{
+  const plain = (h) => h.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  const cur = (await call("cms-actions.getCms", [], { cookie: S.superadmin, path: "/admin/content" })).value;
+  check("Lists & Content loads with the built-in defaults", cur?.texts?.summaryTitle === "MEDICAL EXAMINATION REPORT" && cur?.comorbidities?.includes("Diabetes"), JSON.stringify(cur?.texts ?? null));
+  const edited = {
+    ...cur,
+    comorbidities: [...cur.comorbidities, "Anaemia"],
+    fitnessLabels: { ...cur.fitnessLabels, FIT: "FIT FOR DUTY" },
+    texts: { ...cur.texts, summaryTitle: "PERIODIC HEALTH CHECK REPORT" },
+    stationNames: { ...cur.stationNames, CHEST_XRAY: { label: "Chest X-Ray PA", short: "CXR" } },
+  };
+  const byNurse = await call("cms-actions.saveCms", [edited], { cookie: S.nurse, path: "/admin/content" });
+  check("Only Super Admin can change lists & content (nurse refused)", refused(byNurse) || !byNurse.executed, byNurse.value?.error);
+  const byAdmin = await call("cms-actions.saveCms", [edited], { cookie: S.admin, path: "/admin/content" });
+  check("…ADMIN refused too (Super Admin only)", refused(byAdmin) || !byAdmin.executed, byAdmin.value?.error);
+  const saved = await call("cms-actions.saveCms", [edited], { cookie: S.superadmin, path: "/admin/content" });
+  check("Super Admin saves; the response lists what changed", saved.value?.success === true && saved.value.changes.includes("Co-morbidities: added Anaemia"), JSON.stringify(saved.value?.changes ?? saved.value));
+  const same = await call("cms-actions.saveCms", [edited], { cookie: S.superadmin, path: "/admin/content" });
+  check("Saving without a change is refused (no empty log entries)", refused(same) && /Nothing changed/.test(same.value.error));
+
+  const lists = await call("clinical-actions.getClinicalLists", [], { cookie: S.fielddoctor, path: "/doctor/field" });
+  check("Field Doctor list shows the new co-morbidity", lists.value?.comorbidities?.includes("Anaemia"), JSON.stringify(lists.value?.comorbidities));
+  const sum = plain(await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text());
+  check("Printed summary uses the new title, fitness name and desk name", sum.includes("PERIODIC HEALTH CHECK REPORT") && sum.includes("FIT FOR DUTY") && sum.includes("Chest X-Ray PA"), sum.slice(0, 200));
+  const card = plain(await (await fetch(baseUrl + "/print/card?camp=cmp_testA&ids=emp_testA2&layout=a4", { headers: { Cookie: S.officedoctor } })).text());
+  check("Health card uses the short desk name", card.includes("CXR"));
+  const ExcelJS = require("exceljs");
+  const xr = await fetch(baseUrl + "/api/reports/camp-excel?camp=cmp_testA", { headers: { Cookie: S.coordinator } });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await xr.arrayBuffer()));
+  check("Client Excel uses the new fitness name", JSON.stringify(wb.getWorksheet("Fitness_Categorized").getSheetValues()).includes("FIT FOR DUTY"));
+
+  const hist = await call("cms-actions.getSettingsHistory", [{ group: "settings" }], { cookie: S.superadmin, path: "/admin/content" });
+  const row = (hist.value ?? []).find((r) => r.action === "CMS_CONTENT_UPDATED");
+  check("Change history records who changed what (with before / after)", row?.userName === "TEST Super Admin" && row?.newState?.changes?.length > 0 && Boolean(row?.previousState), JSON.stringify(row ?? null).slice(0, 160));
+  const histNurse = await call("cms-actions.getSettingsHistory", [{ group: "settings" }], { cookie: S.nurse, path: "/admin/content" });
+  check("Change history is Super Admin only", !histNurse.executed || (Array.isArray(histNurse.value) && histNurse.value.length === 0));
+  const staffHist = await call("cms-actions.getSettingsHistory", [{ group: "staff" }], { cookie: S.superadmin, path: "/admin/content" });
+  check("Staff change history never shows password data", Array.isArray(staffHist.value) && staffHist.value.length > 0 && !/password|hash/i.test(JSON.stringify(staffHist.value)));
+
+  // put the defaults back so nothing else is affected
+  await call("cms-actions.saveCms", [cur], { cookie: S.superadmin, path: "/admin/content" });
+}
+
 // ---------------------------------------------------------------- AUDIT TRAIL
 {
   const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.superadmin });

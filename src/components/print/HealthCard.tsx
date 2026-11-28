@@ -43,9 +43,9 @@ export function CardFront({ d, qrDataUrl }: { d: SummaryData; qrDataUrl: string 
       <Header
         title={
           <>
-            OCCUPATIONAL HEALTH
+            {d.texts.cardTitle}
             <br />
-            MEDICAL EXAMINATION CARD
+            {d.texts.cardSubtitle}
           </>
         }
       />

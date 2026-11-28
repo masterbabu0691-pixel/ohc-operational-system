@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 28-11-2026 05:15 IST · branch `phase-1-security` · latest commit `e11ae60`
-**Tests:** 326 end-to-end checks + 252 unit tests – all passing (28-11-2026, latest code)
+**Last updated:** 28-11-2026 11:01 IST · branch `phase-1-security` · latest commit `(see below)`
+**Tests:** 338 end-to-end checks + 262 unit tests – all passing (28-11-2026, latest code)
 
 ## Done
 | Area | What works | Commit |
@@ -15,12 +15,13 @@
 | Scanning | Continuous scanning (camera / handheld) for urine verify and handover | 61da2ee |
 | Added desks | Super Admin adds desks (fields, tab inside a desk, new role, pre/during/post camp) – on all reports | 9104da0, 0a3dc18 |
 | Samples | Super Admin adds samples (e.g. Stool) needed by lab tests; phlebotomy asks only when needed | 9164575 |
+| Lists & Content | Super Admin edits field doctor lists, fitness names, printed titles, desk names; one change history (who / when / before → after) for all settings, tests, clients, staff | this commit |
 | Demo prep | DEMO client + camp + 15 fake employees on the test copy; DEMO001 fully signed (summary, card, combined PDF, Excel checked), DEMO002 ready to sign live; doctor test passwords reset via Staff page (`scripts/test-env/demo-seed.mjs`, `demo-flow.mjs`); short lab counts print lakh / thousand | e11ae60 |
 
 ## Pending
 1. **Live rollout** – database updates **0001 → 0018**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Needs someone with live access.
 2. **Before Vercel:** cloud file storage (keys needed) and a server PDF engine for the combined PDF.
-3. **Super Admin edits everything:** move remaining fixed lists to settings (co-morbidities, past history, fitness categories, built-in desk names, urine items, Excel columns).
+3. **Super Admin edits everything:** DONE for lists, fitness names, printed texts, desk names (Lists & Content, with change history). Still fixed: Excel column layout; urine items are edited in the Test Catalogue.
 4. Offline camp hub (poor-internet camps) – later.
 5. Email reports to clients – not started (owner's choice).
 6. In-house X-ray / radiologist – later.
