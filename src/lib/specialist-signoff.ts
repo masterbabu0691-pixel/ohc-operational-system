@@ -138,27 +138,12 @@ async function drawBlock(doc: PDFDocument, page: PDFPage, b: SignBlock, position
   // Stamp (Vyora setting) on the left of the block
   const stampD = 44 * scale;
   let textX = x + pad;
-  if (b.stamp.mode !== "none") {
+  // Vyora's round stamp: only the image uploaded by Super Admin (never drawn).
+  const stampImg = b.stamp.mode === "image" ? await embed(doc, b.stamp.image) : null;
+  if (stampImg) {
     const sx = x + pad;
     const sy = y + (boxH - stampD) / 2;
-    const stampImg = b.stamp.mode === "image" ? await embed(doc, b.stamp.image) : null;
-    if (stampImg) {
-      page.drawImage(stampImg, { x: sx, y: sy, width: stampD, height: stampD });
-    } else {
-      page.drawEllipse({ x: sx + stampD / 2, y: sy + stampD / 2, xScale: stampD / 2, yScale: stampD / 2, borderColor: rgb(0.11, 0.25, 0.75), borderWidth: 1.2 * scale, opacity: 0 });
-      const words = b.stamp.text.split(/\s+/);
-      const lines: string[] = [];
-      for (const w of words) {
-        const last = lines[lines.length - 1];
-        if (last && (last + " " + w).length <= 12) lines[lines.length - 1] = last + " " + w;
-        else lines.push(w);
-      }
-      const fs = 5.2 * scale;
-      lines.slice(0, 4).forEach((l, i) => {
-        const tw = bold.widthOfTextAtSize(l, fs);
-        page.drawText(l, { x: sx + stampD / 2 - tw / 2, y: sy + stampD / 2 + (lines.length / 2 - i - 0.8) * fs * 1.25, size: fs, font: bold, color: rgb(0.11, 0.25, 0.75) });
-      });
-    }
+    page.drawImage(stampImg, { x: sx, y: sy, width: stampD, height: stampD });
     textX = sx + stampD + pad;
   }
   // Signature + text

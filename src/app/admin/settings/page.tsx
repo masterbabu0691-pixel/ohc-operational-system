@@ -122,23 +122,18 @@ export default function SiteSettingsPage() {
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 text-xs">
           <h2 className="text-sm font-black text-[#002642]">Round stamp (summary &amp; health card)</h2>
           <div className="flex flex-wrap gap-3">
-            {[
-              ["none", "No stamp"],
-              ["drawn", "Drawn stamp (text below)"],
-              ["image", "Uploaded stamp image"],
-            ].map(([v, l]) => (
-              <label key={v} className="flex items-center gap-1.5">
-                <input type="radio" name="stampMode" disabled={!canEdit} checked={s.stampMode === v} onChange={() => setS({ ...s, stampMode: v })} />
-                {l}
-              </label>
-            ))}
-          </div>
-          {s.stampMode === "drawn" && (
-            <label className="block">
-              <span className="block font-semibold text-slate-700 mb-1">Stamp text</span>
-              <input value={s.stampText} disabled={!canEdit} onChange={(e) => setS({ ...s, stampText: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+            <label className="flex items-center gap-1.5">
+              <input type="radio" name="stampMode" disabled={!canEdit} checked={s.stampMode === "none"} onChange={() => setS({ ...s, stampMode: "none" })} />
+              No stamp
             </label>
-          )}
+            <label className={`flex items-center gap-1.5 ${s.stampImageFileId ? "" : "opacity-50"}`}>
+              <input type="radio" name="stampMode" disabled={!canEdit || !s.stampImageFileId} checked={s.stampMode === "image"} onChange={() => setS({ ...s, stampMode: "image" })} />
+              Uploaded stamp image
+            </label>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Upload Vyora&apos;s round stamp as an image (PNG with a transparent background works best). The system never draws a stamp.
+          </p>
           <div className="flex items-center gap-3">
             {s.stampImageFileId && (
               // eslint-disable-next-line @next/next/no-img-element
@@ -152,7 +147,7 @@ export default function SiteSettingsPage() {
             )}
           </div>
           <p className="text-[11px] text-slate-500">
-            The fitness word inside the drawn stamp is a per-client choice (Client Manager → &quot;Show fitness word in stamp&quot;). Doctors never upload stamps.
+            The fitness word under the stamp is a per-client choice (Client Manager → &quot;Show fitness word in stamp&quot;). Doctors never upload stamps.
           </p>
         </div>
       )}

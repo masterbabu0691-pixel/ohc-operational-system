@@ -128,7 +128,26 @@ export default function CampsPage() {
     setIsUploading(true);
     const camp = camps.find((c) => c.id === targetCampId);
 
-    const res = await bulkUploadEmployees(targetCampId, camp.clientId, parsedRows);
+    // Big files are sent in parts of 1,000 rows: one request must stay small (server / Vercel size limits).
+    const CHUNK = 1000;
+    type Totals = { success: boolean; error?: string; count: number; returning: number; skippedExisting: number; rejected: number; missingAge: number; missingGender: number; rowErrors: string[] };
+    const res: Totals = { success: true, count: 0, returning: 0, skippedExisting: 0, rejected: 0, missingAge: 0, missingGender: 0, rowErrors: [] };
+    for (let i = 0; i < parsedRows.length; i += CHUNK) {
+      setMessage(parsedRows.length > CHUNK ? `Uploading rows ${i + 1}–${Math.min(i + CHUNK, parsedRows.length)} of ${parsedRows.length}…` : "");
+      const part = (await bulkUploadEmployees(targetCampId, camp.clientId, parsedRows.slice(i, i + CHUNK))) as Partial<Totals>;
+      if (!part.success) {
+        res.success = false;
+        res.error = i > 0 ? `${part.error} (rows 1–${i} were already uploaded; upload the same file again to finish – done rows are skipped)` : part.error;
+        break;
+      }
+      res.count += part.count ?? 0;
+      res.returning += part.returning ?? 0;
+      res.skippedExisting += part.skippedExisting ?? 0;
+      res.rejected += part.rejected ?? 0;
+      res.missingAge += part.missingAge ?? 0;
+      res.missingGender += part.missingGender ?? 0;
+      res.rowErrors.push(...(part.rowErrors ?? []));
+    }
     setIsUploading(false);
 
     if (res.success) {

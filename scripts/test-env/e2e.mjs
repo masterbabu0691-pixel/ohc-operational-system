@@ -700,21 +700,25 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   // Signature block (name, degree, reg no, company as text) + Vyora's stamp settings + per-client fitness word
   const sb = prHtml.replace(/<!-- -->/g, "");
   check("Summary prints the signature block: name, degree, reg no, company (text)", /TEST Dr Office Doctor/.test(sb) && /MBBS, AFIH/.test(sb) && /Reg\. No: TEST-OD-2002/.test(sb) && /Vyora Healthcare Pvt\. Ltd\./.test(sb));
-  check("Fitness word is NOT in the stamp unless the client asks for it", /class="sb-stamp /.test(sb) && !/class="word"/.test(sb));
-  await dbq("update clients set show_fitness_in_stamp = true where id='cli_testA'");
-  const prW = (await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text()).replace(/<!-- -->/g, "");
-  check("…client that wants it gets the fitness word in the stamp", /<span class="word">FIT<\/span>/.test(prW), (prW.match(/class="word">[^<]*/) || [""])[0]);
-  await dbq("update clients set show_fitness_in_stamp = false where id='cli_testA'");
-  const stNone = await call("settings-actions.saveSiteSettings", [{ stampMode: "none" }], { cookie: S.superadmin, path: "/admin/settings" });
-  const prN = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text();
-  check("Super Admin can switch the stamp off", stNone.value?.success === true && !/class="sb-stamp/.test(prN), stNone.value?.error);
+  // Round stamp (owner 28-11-2026): only the image uploaded by Super Admin; the system never draws one.
+  check("No stamp until Super Admin uploads one (the system never draws a stamp)", !/class="sb-stamp/.test(sb));
+  const drawn = await call("settings-actions.saveSiteSettings", [{ stampMode: "drawn" }], { cookie: S.superadmin, path: "/admin/settings" });
+  check("A 'drawn' stamp setting is refused", refused(drawn), drawn.value?.error);
   const STAMP_PNG = "data:image/png;base64," + Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(400, 3)]).toString("base64");
   const odStamp = await call("settings-actions.uploadStampImage", [{ imageDataUrl: STAMP_PNG }], { cookie: S.officedoctor, path: "/admin/settings" });
   check("Doctors cannot upload stamps", !odStamp.executed || refused(odStamp));
   const saStamp = await call("settings-actions.uploadStampImage", [{ imageDataUrl: STAMP_PNG }], { cookie: S.superadmin, path: "/admin/settings" });
-  const prI = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text();
+  const prI = (await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text()).replace(/<!-- -->/g, "");
   check("Super Admin uploads Vyora's stamp image; it prints on the summary", saStamp.value?.success === true && /class="sb-stamp[^"]*sb-stamp-img/.test(prI), saStamp.value?.error);
-  await call("settings-actions.saveSiteSettings", [{ stampMode: "drawn" }], { cookie: S.superadmin, path: "/admin/settings" });
+  check("Fitness word is NOT shown unless the client asks for it", !/class="word"/.test(prI));
+  await dbq("update clients set show_fitness_in_stamp = true where id='cli_testA'");
+  const prW = (await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text()).replace(/<!-- -->/g, "");
+  check("…client that wants it gets the fitness word under the stamp", /<span class="word">FIT<\/span>/.test(prW), (prW.match(/class="word">[^<]*/) || [""])[0]);
+  await dbq("update clients set show_fitness_in_stamp = false where id='cli_testA'");
+  const stNone = await call("settings-actions.saveSiteSettings", [{ stampMode: "none" }], { cookie: S.superadmin, path: "/admin/settings" });
+  const prN = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&ids=emp_testA2&lh=1", { headers: { Cookie: S.officedoctor } })).text();
+  check("Super Admin can switch the stamp off", stNone.value?.success === true && !/class="sb-stamp/.test(prN), stNone.value?.error);
+  await call("settings-actions.saveSiteSettings", [{ stampMode: "image" }], { cookie: S.superadmin, path: "/admin/settings" });
   const prB = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA", { headers: { Cookie: S["hr-b"] } })).text();
   check("Another company's HR cannot print this camp", !/MEDICAL EXAMINATION REPORT/.test(prB));
   const prA = await (await fetch(baseUrl + "/print/summary?camp=cmp_testA&signed=0", { headers: { Cookie: S["hr-a"] } })).text();

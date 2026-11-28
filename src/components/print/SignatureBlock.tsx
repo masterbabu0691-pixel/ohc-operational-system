@@ -8,18 +8,19 @@ export interface StampConfig {
   imageDataUrl: string | null;
 }
 
+/** Vyora's round stamp: only the image uploaded by Super Admin (never drawn by the system). */
 export function RoundStamp({ stamp, word, size }: { stamp: StampConfig; word: string | null; size: "a4" | "card" }) {
-  if (stamp.mode === "none") return null;
+  if (stamp.mode !== "image" || !stamp.imageDataUrl) return null;
   const cls = size === "a4" ? "sb-stamp sb-stamp-a4" : "sb-stamp sb-stamp-card";
-  if (stamp.mode === "image" && stamp.imageDataUrl) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={stamp.imageDataUrl} alt="Stamp" className={`${cls} sb-stamp-img`} />;
-  }
+  // eslint-disable-next-line @next/next/no-img-element
+  const img = <img src={stamp.imageDataUrl} alt="Stamp" className={`${cls} sb-stamp-img`} />;
+  if (!word) return img;
+  // Clients who want the fitness word: printed just under the stamp.
   return (
-    <div className={cls}>
-      <span className="ring">{stamp.text}</span>
-      {word && <span className="word">{word}</span>}
-    </div>
+    <span className="sb-stamp-wrap">
+      {img}
+      <span className="word">{word}</span>
+    </span>
   );
 }
 
@@ -50,14 +51,14 @@ export function DoctorBlock({
 }
 
 export const SIGNATURE_BLOCK_CSS = `
-  .sb-stamp { border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #1d4ed8; flex-shrink: 0; }
-  .sb-stamp-a4 { width: 30mm; height: 30mm; border: 3px double #1d4ed8; transform: rotate(-8deg); }
-  .sb-stamp-a4 .ring { font-size: 7px; font-weight: 900; letter-spacing: .03em; max-width: 24mm; }
-  .sb-stamp-a4 .word { font-size: 12px; font-weight: 900; margin-top: 3px; }
-  .sb-stamp-card { width: 9mm; height: 9mm; border: .3mm dashed #1d3fbf; padding: .5mm; }
-  .sb-stamp-card .ring { font-size: 2.5pt; font-weight: 800; line-height: 1.1; }
-  .sb-stamp-card .word { font-size: 3.4pt; font-weight: 900; margin-top: .3mm; }
-  .sb-stamp-img { border: 0 !important; object-fit: contain; transform: none; padding: 0; }
+  /* Vyora's round stamp: the image uploaded by Super Admin (never drawn). */
+  .sb-stamp { border-radius: 50%; flex-shrink: 0; object-fit: contain; }
+  .sb-stamp-a4 { width: 30mm; height: 30mm; }
+  .sb-stamp-card { width: 9mm; height: 9mm; }
+  .sb-stamp-wrap { display: inline-flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+  .sb-stamp-wrap .word { color: #1d4ed8; font-weight: 900; }
+  .sb-stamp-wrap:has(.sb-stamp-a4) .word { font-size: 12px; margin-top: 2px; }
+  .sb-stamp-wrap:has(.sb-stamp-card) .word { font-size: 3.4pt; margin-top: .3mm; }
   .sb-doc { text-align: right; }
   .sb-doc-a4 { font-size: 11px; line-height: 1.45; }
   .sb-doc-a4 .sb-sig { display: block; margin-left: auto; height: 14mm; max-width: 55mm; object-fit: contain; }

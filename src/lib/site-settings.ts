@@ -16,13 +16,13 @@ export interface SiteSettings {
   phone: string;
   email: string;
   website: string;
-  /** Round stamp on summary + card: "none" | "drawn" (text below) | "image" (uploaded by Super Admin). */
+  /** Round stamp on summary + card: "none" | "image" (uploaded by Super Admin). The system never draws one (owner 28-11-2026). */
   stampMode: string;
   stampText: string;
   stampImageFileId: string;
 }
 
-export const STAMP_MODES = ["none", "drawn", "image"] as const;
+export const STAMP_MODES = ["none", "image"] as const;
 
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   qrUrl: "https://www.vyorahealthcare.com",
@@ -32,7 +32,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   phone: COMPANY.phone,
   email: COMPANY.email,
   website: COMPANY.website,
-  stampMode: "drawn",
+  stampMode: "none",
   stampText: COMPANY.stampName,
   stampImageFileId: "",
 };
@@ -45,8 +45,9 @@ export function mergeSiteSettings(stored: unknown): SiteSettings {
       if (typeof v === "string" && (v.trim() || k === "stampImageFileId")) out[k] = v.trim();
     }
   }
-  if (!(STAMP_MODES as readonly string[]).includes(out.stampMode)) out.stampMode = "drawn";
-  if (out.stampMode === "image" && !out.stampImageFileId) out.stampMode = "drawn";
+  // Older "drawn" setting (or anything unknown): the uploaded image if there is one, else no stamp.
+  if (!(STAMP_MODES as readonly string[]).includes(out.stampMode)) out.stampMode = out.stampImageFileId ? "image" : "none";
+  if (out.stampMode === "image" && !out.stampImageFileId) out.stampMode = "none";
   return out;
 }
 

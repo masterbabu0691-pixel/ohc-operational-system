@@ -14,7 +14,7 @@ const block: SignBlock = {
   specialty: "Pulmonologist",
   company: "Vyora Healthcare Pvt. Ltd.",
   signedOn: "27-11-2026",
-  stamp: { mode: "drawn", text: "VYORA HEALTHCARE PVT. LTD.", image: null },
+  stamp: { mode: "image", text: "", image: { bytes: PNG, mime: "image/png" } },
 };
 
 describe("specialist signature stamped onto reports", () => {
@@ -58,5 +58,15 @@ describe("specialist configuration", () => {
     const c = mergeSpecialistConfig({ specialties: ["Dermatologist"], rules: [{ station: "CHEST_XRAY", specialty: "Radiologist", position: "middle" }, { station: "NOPE", specialty: "x", position: "top-left" }] });
     expect(c.specialties).toEqual(["Dermatologist"]);
     expect(c.rules).toEqual([{ station: "CHEST_XRAY", specialty: "Radiologist", position: "bottom-right" }]);
+  });
+});
+
+describe("Vyora's round stamp is upload-only", () => {
+  it("an old 'drawn' setting becomes the uploaded image, or no stamp when none is uploaded", async () => {
+    const { mergeSiteSettings } = await import("@/lib/site-settings");
+    expect(mergeSiteSettings({ stampMode: "drawn" }).stampMode).toBe("none");
+    expect(mergeSiteSettings({ stampMode: "drawn", stampImageFileId: "fil_1" }).stampMode).toBe("image");
+    expect(mergeSiteSettings({ stampMode: "image" }).stampMode).toBe("none");
+    expect(mergeSiteSettings(null).stampMode).toBe("none");
   });
 });
