@@ -6,6 +6,8 @@
 // Clients that hide the fitness judgement get no fitness / remarks columns and no Fitness sheet.
 import { loadCms } from "@/lib/cms-store";
 import { fitnessText, stationName } from "@/lib/cms";
+import { systemSettings } from "@/db/schema";
+import { EXCEL_LAYOUT_KEY, groupOf, normalizeExcelLayout, type ExcelLayout, type SheetId } from "@/lib/excel-layout";
 import ExcelJS from "exceljs";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -85,6 +87,12 @@ function bands(ws: ExcelJS.Worksheet, groups: { label: string; span: number; fil
 
 const FITNESS_ORDER = ["TEMPORARILY_UNFIT_FOLLOW_UP", "UNFIT", "FIT_WITH_CONDITION", "FIT"] as const;
 
+/** The Super Admin's Excel layout (Lists & Content); defaults = the owner's sample. */
+export async function loadExcelLayout(): Promise<ExcelLayout> {
+  const row = await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, EXCEL_LAYOUT_KEY)).limit(1);
+  return normalizeExcelLayout(row[0]?.value);
+}
+
 export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; fileName: string; count: number }> {
   const info = (
     await db
@@ -95,7 +103,9 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
       .limit(1)
   )[0];
   if (!info) throw new Error("Camp not found.");
-  const [data, library, config, content] = await Promise.all([buildSummaries(campId, {}), loadLabLibrary(), getCampServiceConfig(campId), loadCms()]);
+  const [data, library, config, content, layout] = await Promise.all([buildSummaries(campId, {}), loadLabLibrary(), getCampServiceConfig(campId), loadCms(), loadExcelLayout()]);
+  const sheetOn = (id: SheetId) => layout.sheets.find((x) => x.id === id)?.on !== false;
+  const sheetName = (id: SheetId) => layout.sheets.find((x) => x.id === id)!.name;
   // Names chosen by Super Admin in Lists & Content.
   const fitnessLabel = (f: string | null | undefined) => fitnessText(content, f);
   const showFitness = !info.hideJudgement;
@@ -151,8 +161,8 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
   const N = data.length;
 
   // ---------------- 1. Summary
-  {
-    const ws = wb.addWorksheet("Summary");
+  if (sheetOn("summary")) {
+    const ws = wb.addWorksheet(sheetName("summary"));
     title(ws, `VYORA HEALTHCARE PRIVATE LIMITED — ${info.clientName.toUpperCase()} CAMP SUMMARY`, 3);
     ws.getCell(2, 1).value = `Client: ${info.clientName}  |  Camp: ${info.campName}  |  Total Employees: ${N}`;
     ws.getCell(2, 1).font = { bold: true };
@@ -208,8 +218,8 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
   }
 
   // ---------------- 2. Fitness_Categorized
-  if (showFitness) {
-    const ws = wb.addWorksheet("Fitness_Categorized");
+  if (showFitness && sheetOn("fitness")) {
+    const ws = wb.addWorksheet(sheetName("fitness"));
     const head = ["Fitness Category", "Sr No", "UHID", "Emp Code", "Employee Name", "Age", "Contact No", "Doctor Conclusion", "Diagnostic Remarks", "Tests Done"];
     title(ws, `${info.clientName.toUpperCase()} — EMPLOYEE FITNESS CLASSIFICATION`, head.length);
     headerRow(ws, 2, head);
@@ -234,51 +244,82 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
     ws.views = [{ state: "frozen", ySplit: 2 }];
   }
 
-  // ---------------- 3. Master_All_Data
-  {
-    const ws = wb.addWorksheet("Master_All_Data");
-    const identity = ["Sr No", "UHID", "Emp Code", "Employee Name", "Age", "Sex", "Contact No"];
-    const fitness = showFitness ? ["Fitness Status", "Doctor Conclusion", "Diagnostic Remarks"] : ["Diagnostic Remarks"];
-    const status = ["Vitals", "Doctor Exam", ...(pkgStations.has("PATHOLOGY_LAB") ? ["Blood Sample", "Urine Sample", "Lab Report"] : []), ...diagStations.map((x) => x.label)];
-    const vitals = ["Height (cm)", "Weight (kg)", "BMI", "Heart Rate", "BP", "SpO2 (%)"];
-    const doctor = ["Past History", "Comorbidities", "Eye (R)", "Eye (L)", "Color Blindness", "ENT", "Oral", "Head & Neck", "Lungs / Chest", "Cardiovascular", "Skin / Varicose"];
-    const lab = ["Blood Group", ...labHead];
-    const head = [...identity, ...fitness, ...status, ...vitals, ...doctor, ...lab, ...deskCols.map((x) => `${x.label} result`)];
+  // ---------------- 3. Master_All_Data (columns, names and order from the Super Admin's layout)
+  if (sheetOn("master")) {
+    const ws = wb.addWorksheet(sheetName("master"));
+    type Col = { group: string; label: string; cell: (d: SummaryData, i: number) => Cell; wide?: boolean };
+    const hasLab = pkgStations.has("PATHOLOGY_LAB");
+    const fixed: Record<string, Omit<Col, "label" | "group"> & { when?: boolean }> = {
+      srNo: { cell: (_d, i) => c(i + 1) },
+      uhid: { cell: (d) => c(d.uhid) },
+      empCode: { cell: (d) => c(d.card.empCode) },
+      name: { cell: (d) => c(d.person[0].value), wide: true },
+      age: { cell: (d) => c(d.xl.age) },
+      sex: { cell: (d) => c(d.xl.sex) },
+      phone: { cell: (d) => c(d.xl.phone) },
+      fitnessStatus: { cell: (d) => c(fitText(d)), when: showFitness },
+      conclusion: { cell: (d) => c(d.conclusion?.advice || ""), when: showFitness, wide: true },
+      remarks: { cell: (d) => c(d.xl.diagnosticRemarks), wide: true },
+      stVitals: { cell: (d) => c(st(d, "VITALS_ANTHROPOMETRY")) },
+      stExam: { cell: (d) => c(st(d, "FIELD_DOCTOR_EXAM")) },
+      stBlood: { cell: (d) => c(d.xl.bloodCollected ? "Collected" : "Pending"), when: hasLab },
+      stUrine: { cell: (d) => c(d.xl.urineCollected ? "Collected" : hasUrine ? "Pending" : "—"), when: hasLab },
+      stLab: { cell: (d) => c(st(d, "PATHOLOGY_LAB")), when: hasLab },
+      height: { cell: (d) => c(vit(d).ht) },
+      weight: { cell: (d) => c(vit(d).wt) },
+      bmi: { cell: (d) => c(vit(d).bmi) },
+      pulse: { cell: (d) => c(vit(d).pulse) },
+      bp: { cell: (d) => c(vit(d).bp) },
+      spo2: { cell: (d) => c(vit(d).spo2) },
+      pastHistory: { cell: (d) => c(d.history.past), wide: true },
+      comorbidities: { cell: (d) => c(d.history.comorbidities, d.history.hasComorbidity), wide: true },
+      eyeR: { cell: (d) => c(eye(d, "R")) },
+      eyeL: { cell: (d) => c(eye(d, "L")) },
+      colour: { cell: (d) => c(colour(d)) },
+      ent: { cell: (d) => c(exam(d, "ENT")) },
+      oral: { cell: (d) => c(exam(d, "Oral")) },
+      headNeck: { cell: (d) => c(exam(d, "Head & Neck")) },
+      lungs: { cell: (d) => c(exam(d, "Lungs & Chest")) },
+      cvs: { cell: (d) => c(exam(d, "CardioVascular")) },
+      skin: { cell: (d) => c(exam(d, "Skin & Varicose")) },
+      bloodGroup: { cell: (d) => c(d.card.bloodGroup === "–" ? "" : d.card.bloodGroup) },
+    };
+    const cols: Col[] = [];
+    for (const col of layout.master) {
+      if (!col.on) continue;
+      const group = col.id === "remarks" && !showFitness ? "REMARKS" : groupOf(col.id);
+      if (col.id === "@diagStatus") {
+        for (const x of diagStations) cols.push({ group, label: x.label, cell: (d) => c(st(d, x.st)) });
+      } else if (col.id === "@labValues") {
+        labHead.forEach((h, k) => cols.push({ group, label: h, cell: (d) => labCells(d)[k] }));
+      } else if (col.id === "@deskResults") {
+        for (const x of deskCols) cols.push({ group, label: `${x.label} result`, cell: (d) => deskCell(d, x.st) });
+      } else {
+        const f = fixed[col.id];
+        if (!f || f.when === false) continue;
+        cols.push({ group, label: col.label, cell: f.cell, wide: f.wide });
+      }
+    }
+    const head = cols.map((x) => x.label);
     title(ws, `${info.clientName.toUpperCase()} — COMPLETE EMPLOYEE-WISE OCCUPATIONAL HEALTH MASTER DATA (${N} EMPLOYEES)`, head.length);
-    bands(ws, [
-      { label: "EMPLOYEE IDENTITY", span: identity.length, fill: NAVY },
-      { label: showFitness ? "FITNESS & REMARKS" : "REMARKS", span: fitness.length, fill: TEAL },
-      { label: "STATION STATUS", span: status.length, fill: NAVY },
-      { label: "VITALS", span: vitals.length, fill: TEAL },
-      { label: "DOCTOR EXAMINATION", span: doctor.length, fill: NAVY },
-      { label: "LAB REPORT VALUES", span: lab.length, fill: TEAL },
-      ...(deskCols.length ? [{ label: "OTHER DESKS", span: deskCols.length, fill: NAVY }] : []),
-    ]);
+    // Band headings: one per run of columns of the same group (works with any column order).
+    const runs: { label: string; span: number; fill: string }[] = [];
+    for (const x of cols) {
+      const last = runs[runs.length - 1];
+      if (last && last.label === x.group) last.span++;
+      else runs.push({ label: x.group, span: 1, fill: runs.length % 2 ? TEAL : NAVY });
+    }
+    bands(ws, runs);
     headerRow(ws, 3, head);
-    data.forEach((d, i) => {
-      const v = vit(d);
-      dataRow(ws, 4 + i, [
-        c(i + 1), c(d.uhid), c(d.card.empCode), c(d.person[0].value), c(d.xl.age), c(d.xl.sex), c(d.xl.phone),
-        ...(showFitness ? [c(fitText(d)), c(d.conclusion?.advice || "")] : []),
-        c(d.xl.diagnosticRemarks),
-        c(st(d, "VITALS_ANTHROPOMETRY")), c(st(d, "FIELD_DOCTOR_EXAM")),
-        ...(pkgStations.has("PATHOLOGY_LAB") ? [c(d.xl.bloodCollected ? "Collected" : "Pending"), c(d.xl.urineCollected ? "Collected" : hasUrine ? "Pending" : "—"), c(st(d, "PATHOLOGY_LAB"))] : []),
-        ...diagStations.map((x) => c(st(d, x.st))),
-        c(v.ht), c(v.wt), c(v.bmi), c(v.pulse), c(v.bp), c(v.spo2),
-        c(d.history.past), c(d.history.comorbidities, d.history.hasComorbidity), c(eye(d, "R")), c(eye(d, "L")), c(colour(d)),
-        c(exam(d, "ENT")), c(exam(d, "Oral")), c(exam(d, "Head & Neck")), c(exam(d, "Lungs & Chest")), c(exam(d, "CardioVascular")), c(exam(d, "Skin & Varicose")),
-        c(d.card.bloodGroup === "–" ? "" : d.card.bloodGroup),
-        ...labCells(d),
-        ...deskCols.map((x) => deskCell(d, x.st)),
-      ]);
-    });
-    widths(ws, head.map((h) => (["Employee Name", "Doctor Conclusion", "Diagnostic Remarks", "Past History", "Comorbidities"].includes(h) ? 28 : h === "UHID" ? 20 : Math.max(10, Math.min(18, h.length + 3)))));
-    ws.views = [{ state: "frozen", xSplit: 4, ySplit: 3 }];
+    data.forEach((d, i) => dataRow(ws, 4 + i, cols.map((x) => x.cell(d, i))));
+    widths(ws, cols.map((x) => (x.wide ? 28 : x.label === "UHID" ? 20 : Math.max(10, Math.min(18, x.label.length + 3)))));
+    const nameAt = cols.findIndex((x) => x.cell === fixed.name.cell);
+    ws.views = [{ state: "frozen", xSplit: nameAt >= 0 ? nameAt + 1 : 0, ySplit: 3 }];
   }
 
   // ---------------- 4. Lab_Reports
-  {
-    const ws = wb.addWorksheet("Lab_Reports");
+  if (sheetOn("lab")) {
+    const ws = wb.addWorksheet(sheetName("lab"));
     const head = ["Sr No", "UHID", "Employee Name", "Age", "Blood Sample", "Urine Sample", "Lab Status", "Blood Group", ...labHead, "Diagnostic Remarks"];
     title(ws, `${info.clientName.toUpperCase()} — EMPLOYEE-WISE LAB REPORT VALUES (${N} EMPLOYEES)`, head.length);
     headerRow(ws, 2, head);
@@ -296,8 +337,8 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
   }
 
   // ---------------- 5. Doctor_Examination
-  {
-    const ws = wb.addWorksheet("Doctor_Examination");
+  if (sheetOn("doctor")) {
+    const ws = wb.addWorksheet(sheetName("doctor"));
     const head = [
       "Sr No", "UHID", "Employee Name", "Age", "Vitals Status", "Exam Status", "Height (cm)", "Weight (kg)", "BMI", "Heart Rate", "BP", "SpO2 (%)",
       "Past History", "Comorbidities", "Eye (R)", "Eye (L)", "Color Blindness", "ENT", "Oral", "Head & Neck", "Lungs / Chest", "Cardiovascular", "Skin / Varicose",

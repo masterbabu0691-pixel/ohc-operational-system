@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 28-11-2026 11:01 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 338 end-to-end checks + 262 unit tests – all passing (28-11-2026, latest code)
+**Last updated:** 28-11-2026 11:30 IST · branch `phase-1-security` · latest commit `(see below)`
+**Tests:** 344 end-to-end checks + 268 unit tests – all passing (28-11-2026, latest code)
 
 ## Done
 | Area | What works | Commit |
@@ -21,7 +21,7 @@
 ## Pending
 1. **Live rollout – at the END of the project** (owner decision 28-11: no live camps on the old site now). Database updates **0001 → 0018+**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Rehearse on an anonymised live copy at milestones; owner to find the Neon/Vercel person before go-live.
 2. **Before Vercel:** cloud file storage (keys needed) and a server PDF engine for the combined PDF.
-3. **Super Admin edits everything:** DONE for lists, fitness names, printed texts, desk names (Lists & Content, with change history). Still fixed: Excel column layout; urine items are edited in the Test Catalogue.
+3. **Super Admin edits everything:** DONE (Lists & Content, with change history): lists, fitness names, printed texts, desk names, client Excel layout (sheets + Master columns). Urine items are edited in the Test Catalogue.
 4. Offline camp hub (poor-internet camps) – later.
 5. Email reports to clients – not started (owner's choice).
 6. In-house X-ray / radiologist – later.

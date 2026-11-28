@@ -6,6 +6,7 @@ import React, { useEffect, useState } from "react";
 import { getCms, getSettingsHistory, saveCms } from "@/actions/cms-actions";
 import { DEFAULT_CMS, FITNESS_KEYS, NAMEABLE_STATIONS, type CmsContent } from "@/lib/cms";
 import { getCurrentUserSummary } from "@/actions/auth-actions";
+import { ExcelLayoutPanel } from "@/components/admin/ExcelLayoutPanel";
 
 const inputCls = "w-full px-3 py-2.5 sm:py-2 border border-slate-300 rounded-lg text-sm sm:text-xs bg-white";
 const FITNESS_HELP: Record<string, string> = {
@@ -191,6 +192,8 @@ export default function ContentPage() {
           {msg.list?.length ? <ul className="mt-1 list-disc pl-5 font-normal">{msg.list.map((x) => <li key={x}>{x}</li>)}</ul> : null}
         </div>
       )}
+
+      {isSuper && <ExcelLayoutPanel onSaved={() => getSettingsHistory({ group }).then(setHistory)} />}
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

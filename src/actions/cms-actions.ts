@@ -11,6 +11,8 @@ import { writeAudit } from "@/lib/audit";
 import { ValidationError, toActionError } from "@/lib/action-errors";
 import { loadCms } from "@/lib/cms-store";
 import { CMS_KEY, DEFAULT_CMS, cmsDiff, normalizeCms, type CmsContent } from "@/lib/cms";
+import { DEFAULT_EXCEL_LAYOUT, EXCEL_LAYOUT_KEY, excelLayoutDiff, normalizeExcelLayout, type ExcelLayout } from "@/lib/excel-layout";
+import { loadExcelLayout } from "@/lib/camp-excel";
 
 /** Current content (any signed-in user: desks and reports use it). */
 export async function getCms(): Promise<CmsContent> {
@@ -89,5 +91,41 @@ export async function getSettingsHistory(params: { group?: string; limit?: numbe
     return rows.map((r) => ({ ...r, previousState: scrub(r.previousState), newState: scrub(r.newState) }));
   } catch {
     return [];
+  }
+}
+
+/** Client Excel layout (sheets on/off + names; Master columns on/off, names, order). */
+export async function getExcelLayout(): Promise<ExcelLayout> {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return DEFAULT_EXCEL_LAYOUT;
+    return await loadExcelLayout();
+  } catch {
+    return DEFAULT_EXCEL_LAYOUT;
+  }
+}
+
+export async function saveExcelLayout(input: unknown) {
+  try {
+    const actor = await requireUser(["SUPER_ADMIN"]);
+    const before = await loadExcelLayout();
+    const next = normalizeExcelLayout(input);
+    const changes = excelLayoutDiff(before, next);
+    if (changes.length === 0) throw new ValidationError("Nothing changed.");
+    await db
+      .insert(systemSettings)
+      .values({ key: EXCEL_LAYOUT_KEY, value: next })
+      .onConflictDoUpdate({ target: systemSettings.key, set: { value: next, updatedAt: new Date() } });
+    await writeAudit(actor, {
+      action: "EXCEL_LAYOUT_UPDATED",
+      entityType: "SYSTEM_SETTING",
+      entityId: EXCEL_LAYOUT_KEY,
+      previousState: before as unknown as Record<string, unknown>,
+      newState: { ...(next as unknown as Record<string, unknown>), changes },
+    });
+    revalidatePath("/admin/content");
+    return { success: true as const, layout: next, changes };
+  } catch (err: unknown) {
+    return { success: false as const, error: toActionError(err) };
   }
 }

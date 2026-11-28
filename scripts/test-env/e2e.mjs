@@ -1166,6 +1166,36 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   await call("cms-actions.saveCms", [cur], { cookie: S.superadmin, path: "/admin/content" });
 }
 
+// ---------------------------------------------------------------- CLIENT EXCEL LAYOUT (Super Admin)
+{
+  const def = (await call("cms-actions.getExcelLayout", [], { cookie: S.superadmin, path: "/admin/content" })).value;
+  check("Excel layout loads (standard 5 sheets)", def?.sheets?.length === 5 && def.master.some((c) => c.id === "@labValues"));
+  const edited = {
+    sheets: def.sheets.map((s) => (s.id === "summary" ? { ...s, name: "Camp Summary" } : s.id === "lab" ? { ...s, on: false } : s)),
+    master: [
+      { id: "name", on: true, label: "Name of Employee" },
+      ...def.master.filter((c) => c.id !== "name").map((c) => (c.id === "phone" ? { ...c, on: false } : c)),
+    ],
+  };
+  const byNurse = await call("cms-actions.saveExcelLayout", [edited], { cookie: S.nurse, path: "/admin/content" });
+  check("Only Super Admin can change the Excel layout", refused(byNurse) || !byNurse.executed, byNurse.value?.error);
+  const saved = await call("cms-actions.saveExcelLayout", [edited], { cookie: S.superadmin, path: "/admin/content" });
+  check("Super Admin saves the Excel layout; changes listed", saved.value?.success === true && saved.value.changes.includes("Column Contact No: hidden") && saved.value.changes.includes("Column order changed"), JSON.stringify(saved.value?.changes ?? saved.value));
+
+  const ExcelJS = require("exceljs");
+  const xr = await fetch(baseUrl + "/api/reports/camp-excel?camp=cmp_testA", { headers: { Cookie: S.coordinator } });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await xr.arrayBuffer()));
+  const names = wb.worksheets.map((w) => w.name);
+  check("Excel follows the layout: renamed sheet, Lab sheet off", names.join(",") === "Camp Summary,Fitness_Categorized,Master_All_Data,Doctor_Examination", names.join(","));
+  const heads = wb.getWorksheet("Master_All_Data").getRow(3).values.filter(Boolean).map(String);
+  check("Master columns follow the layout (renamed first column, phone hidden, lab values kept)", heads[0] === "Name of Employee" && !heads.includes("Contact No") && heads.includes("Hb"), heads.slice(0, 6).join(","));
+  const hist = await call("cms-actions.getSettingsHistory", [{ group: "settings" }], { cookie: S.superadmin, path: "/admin/content" });
+  check("Excel layout change is in the change history", (hist.value ?? []).some((r) => r.action === "EXCEL_LAYOUT_UPDATED" && r.newState?.changes?.length));
+  // back to the standard layout
+  await call("cms-actions.saveExcelLayout", [def], { cookie: S.superadmin, path: "/admin/content" });
+}
+
 // ---------------------------------------------------------------- AUDIT TRAIL
 {
   const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.superadmin });
