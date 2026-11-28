@@ -1196,6 +1196,56 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   await call("cms-actions.saveExcelLayout", [def], { cookie: S.superadmin, path: "/admin/content" });
 }
 
+// ---------------------------------------------------------------- EMAIL REPORTS TO CLIENT + SECURE LINK
+{
+  await dbq("update clients set email='hr@clienta.example' where id='cli_testA'");
+  const panel = await call("email-actions.getCampEmailPanel", ["cmp_testA"], { cookie: S.coordinator, path: "/coordinator" });
+  const p = panel.value;
+  check("Email panel: recipients from Client Manager, counts, 'not set up' shown", p?.ok === true && p.recipients.includes("hr@clienta.example") && p.signed >= 1 && p.configured === false, JSON.stringify(p ?? null).slice(0, 200));
+  const byNurse = await call("email-actions.sendCampReportsEmail", [{ campId: "cmp_testA", kind: "FULL", recipients: ["x@y.example"] }], { cookie: S.nurse, path: "/coordinator" });
+  check("Only Coordinator / Super Admin can email reports", refused(byNurse) || !byNurse.executed, byNurse.value?.error);
+  const byHr = await call("email-actions.sendCampReportsEmail", [{ campId: "cmp_testA", kind: "FULL", recipients: ["x@y.example"] }], { cookie: S["hr-a"], path: "/coordinator" });
+  check("Client HR cannot send report emails", refused(byHr) || !byHr.executed, byHr.value?.error);
+  const badEmail = await call("email-actions.sendCampReportsEmail", [{ campId: "cmp_testA", kind: "FULL", recipients: ["not-an-email"] }], { cookie: S.coordinator, path: "/coordinator" });
+  check("Invalid email address is refused", refused(badEmail) && /valid email/.test(badEmail.value.error), badEmail.value?.error);
+
+  const sent = await call("email-actions.sendCampReportsEmail", [{ campId: "cmp_testA", kind: "FULL", recipients: ["hr@clienta.example", "safety@clienta.example"] }], { cookie: S.coordinator, path: "/coordinator" });
+  const link = sent.value?.link ?? "";
+  const token = link.split("/r/")[1] ?? "";
+  check("Email prepared + logged as 'not set up' (no mail settings) and a secure link is made", sent.value?.success === true && sent.value.status === "NOT_CONFIGURED" && token.length > 20, JSON.stringify(sent.value).slice(0, 200));
+  const ob = (await dbq("select status, recipients, body, attachments, link_id from email_outbox where id=$1", [sent.value?.emailId]))[0];
+  check("Email log keeps recipients + Excel attachment but never the working link", ob?.status === "NOT_CONFIGURED" && ob.recipients.length === 2 && ob.attachments[0]?.name?.endsWith(".xlsx") && !ob.body.includes(token) && ob.body.includes(ob.link_id), JSON.stringify(ob ?? null).slice(0, 200));
+  const lk = (await dbq("select token_hash from report_links where id=$1", [ob?.link_id]))[0];
+  check("Only a hash of the link token is stored", Boolean(lk) && lk.token_hash !== token && lk.token_hash.length === 64);
+
+  const page = await fetch(baseUrl + "/r/" + token, { redirect: "manual" });
+  const pageText = await page.text();
+  check("Client opens the link without logging in", page.status === 200 && pageText.includes("TEST Client A") && pageText.includes("Download all employee reports"), String(page.status));
+  const xl = await fetch(baseUrl + `/api/public/report-link/${token}/excel`);
+  check("…downloads the latest Excel without logging in", xl.status === 200 && /spreadsheetml/.test(xl.headers.get("content-type") || ""), String(xl.status));
+  const zr = await fetch(baseUrl + `/api/public/report-link/${token}/pdfs`);
+  const zbuf = Buffer.from(await zr.arrayBuffer());
+  const JSZip = require("jszip");
+  const z = zr.status === 200 ? await JSZip.loadAsync(zbuf) : null;
+  const signedN = (await dbq("select count(*)::int n from doctor_reviews r join employees e on e.id=r.employee_id where e.camp_id='cmp_testA' and r.is_signed"))[0].n;
+  check("…downloads a ZIP with one PDF per signed employee (built now)", z && Object.keys(z.files).length === signedN, `${zr.status} ${z ? Object.keys(z.files).length : 0} vs ${signedN}`);
+  const dl = (await dbq("select download_count from report_links where id=$1", [ob?.link_id]))[0];
+  check("Link downloads are counted and logged", dl?.download_count === 2);
+
+  const wrong = await fetch(baseUrl + "/r/" + "x".repeat(43));
+  check("A wrong link shows 'not valid' and gives no data", (await wrong.text()).includes("Link not valid"));
+  const wrongXl = await fetch(baseUrl + `/api/public/report-link/${"y".repeat(43)}/excel`);
+  check("…and its download is refused", wrongXl.status === 404);
+  const passAbuse = await fetch(baseUrl + "/print/summary?camp=cmp_testA", { redirect: "manual", headers: { Cookie: "ohc_print=forged.token.value" } });
+  check("A forged print pass does not open the summary page", passAbuse.status >= 300 && passAbuse.status < 400);
+
+  const upd = await call("email-actions.sendCampReportsEmail", [{ campId: "cmp_testA", kind: "UPDATE", recipients: ["hr@clienta.example"] }], { cookie: S.coordinator, path: "/coordinator" });
+  check("'Send update' with nothing newly signed is refused", refused(upd) && /No newly signed/.test(upd.value.error), upd.value?.error);
+  const rv = await call("email-actions.revokeReportLink", [{ linkId: ob?.link_id }], { cookie: S.coordinator, path: "/coordinator" });
+  const after = await fetch(baseUrl + `/api/public/report-link/${token}/excel`);
+  check("Stopping a link makes it stop working", rv.value?.success === true && after.status === 404, String(after.status));
+}
+
 // ---------------------------------------------------------------- AUDIT TRAIL
 {
   const logs = await call("admin-actions.getFilteredAuditLogs", [{ filterType: "ALL" }], { cookie: S.superadmin });

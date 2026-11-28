@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 28-11-2026 11:30 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 344 end-to-end checks + 268 unit tests – all passing (28-11-2026, latest code)
+**Last updated:** 28-11-2026 11:57 IST · branch `phase-1-security` · latest commit `(see below)`
+**Tests:** 360 end-to-end checks + 273 unit tests – all passing (28-11-2026, latest code)
 
 ## Done
 | Area | What works | Commit |
@@ -16,6 +16,8 @@
 | Added desks | Super Admin adds desks (fields, tab inside a desk, new role, pre/during/post camp) – on all reports | 9104da0, 0a3dc18 |
 | Samples | Super Admin adds samples (e.g. Stool) needed by lab tests; phlebotomy asks only when needed | 9164575 |
 | Lists & Content | Super Admin edits field doctor lists, fitness names, printed titles, desk names; one change history (who / when / before → after) for all settings, tests, clients, staff | this commit |
+| Excel layout | Super Admin: sheets on/off + names, Master columns show / hide / rename / order | b13e793 |
+| Email to client | Excel attached + secure link (always latest signed PDFs), "Send update", recipients from Client Manager, email log, link downloads counted, stop link | this commit |
 | Demo prep | DEMO client + camp + 15 fake employees on the test copy; DEMO001 fully signed (summary, card, combined PDF, Excel checked), DEMO002 ready to sign live; doctor test passwords reset via Staff page (`scripts/test-env/demo-seed.mjs`, `demo-flow.mjs`); short lab counts print lakh / thousand | e11ae60 |
 
 ## Pending
@@ -23,7 +25,7 @@
 2. **Before Vercel:** cloud file storage (keys needed) and a server PDF engine for the combined PDF.
 3. **Super Admin edits everything:** DONE (Lists & Content, with change history): lists, fitness names, printed texts, desk names, client Excel layout (sheets + Master columns). Urine items are edited in the Test Catalogue.
 4. Offline camp hub (poor-internet camps) – later.
-5. Email reports to clients – not started (owner's choice).
+5. Email: DONE in the app (Coordinator page). Before go-live: choose the sender (company mailbox SMTP or Resend) and set `APP_BASE_URL`.
 6. In-house X-ray / radiologist – later.
 
 ## To test (owner)

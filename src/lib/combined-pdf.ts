@@ -8,7 +8,8 @@ import { and, desc, eq } from "drizzle-orm";
 import { PDFDocument } from "pdf-lib";
 import type { Browser } from "puppeteer-core";
 import { db } from "@/db";
-import { diagnosticRecords, files, specialistSignoffs } from "@/db/schema";
+import JSZip from "jszip";
+import { diagnosticRecords, doctorReviews, employees, files, specialistSignoffs } from "@/db/schema";
 import { getStorage } from "@/lib/storage";
 
 const ORDER = ["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY", "VISION_SCREENING", "PATHOLOGY_LAB"];
@@ -121,4 +122,30 @@ export async function buildEmployeePdf(summary: Buffer, employeeId: string, camp
     }
   }
   return { pdf: Buffer.from(await out.save()), reports: list.length };
+}
+
+/**
+ * ZIP of one combined PDF per SIGNED employee of a camp. `cookieHeader` lets the browser open the
+ * print page: the staff member's session, or the server's own print pass (client report link).
+ */
+export async function buildCampZip(campId: string, baseUrl: string, cookieHeader: string): Promise<{ zip: Buffer; count: number }> {
+  const list = await db
+    .select({ id: employees.id, uhid: employees.uhid, name: employees.fullName })
+    .from(employees)
+    .innerJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
+    .where(and(eq(employees.campId, campId), eq(doctorReviews.isSigned, true)))
+    .orderBy(employees.uhid);
+  if (list.length === 0) return { zip: Buffer.alloc(0), count: 0 };
+  const zip = new JSZip();
+  const browser = await launchBrowser();
+  try {
+    for (const e of list) {
+      const summary = await summaryPdf(browser, baseUrl, cookieHeader, campId, e.id);
+      const { pdf } = await buildEmployeePdf(summary, e.id, campId);
+      zip.file(`${e.uhid}_${e.name.replace(/[^A-Za-z0-9]+/g, "_")}.pdf`.replace(/_+\.pdf$/, ".pdf"), pdf);
+    }
+  } finally {
+    await browser.close();
+  }
+  return { zip: await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }), count: list.length };
 }

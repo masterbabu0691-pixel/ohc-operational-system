@@ -1,6 +1,6 @@
 "use client";
 // src/components/coordinator/CampCompletionPanel.tsx — "Camp completed – data verified" sign-off.
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { completeCamp, getCampCompletion, reopenCampCompletion } from "@/actions/camp-completion-actions";
 
 type Data = NonNullable<Awaited<ReturnType<typeof getCampCompletion>>>;
@@ -18,7 +18,15 @@ export function CampCompletionPanel({ campId }: { campId: string }) {
   const [d, setD] = useState<Data | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const load = () => getCampCompletion(campId).then(setD);
+  // Ignore late answers for a camp that is no longer selected.
+  const current = useRef(campId);
+  current.current = campId;
+  const load = () => {
+    const asked = campId;
+    return getCampCompletion(asked).then((r) => {
+      if (current.current === asked) setD(r);
+    });
+  };
   useEffect(() => {
     if (campId) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps

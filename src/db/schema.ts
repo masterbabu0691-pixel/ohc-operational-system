@@ -719,3 +719,47 @@ export const specialistSignoffs = pgTable(
   },
   (t) => ({ uniq: uniqueIndex("specialist_signoffs_visit_station").on(t.employeeId, t.campId, t.station) })
 );
+
+// 0019: secure report download links for clients (token kept only as a SHA-256 hash).
+export const reportLinks = pgTable(
+  "report_links",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull().unique(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    createdById: text("created_by_id").notNull(),
+    createdByName: text("created_by_name").notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    revokedAt: timestamp("revoked_at"),
+    downloadCount: integer("download_count").default(0).notNull(),
+    lastDownloadAt: timestamp("last_download_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => ({ campIdx: index("report_links_camp_idx").on(t.campId) })
+);
+
+// 0019: every report email prepared / sent / failed.
+export const emailOutbox = pgTable(
+  "email_outbox",
+  {
+    id: text("id").primaryKey(),
+    campId: text("camp_id").references(() => camps.id),
+    kind: text("kind").notNull(), // FULL | UPDATE
+    recipients: jsonb("recipients").$type<string[]>().notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    attachments: jsonb("attachments").$type<{ name: string; bytes: number }[]>().default([]).notNull(),
+    linkId: text("link_id"),
+    status: text("status").notNull(), // SENT | FAILED | NOT_CONFIGURED
+    error: text("error"),
+    provider: text("provider"),
+    sentById: text("sent_by_id").notNull(),
+    sentByName: text("sent_by_name").notNull(),
+    signedCount: integer("signed_count"),
+    totalCount: integer("total_count"),
+    employeeIds: jsonb("employee_ids").$type<string[]>().default([]).notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    sentAt: timestamp("sent_at"),
+  },
+  (t) => ({ campIdx: index("email_outbox_camp_idx").on(t.campId) })
+);

@@ -172,6 +172,35 @@ export default function ContentPage() {
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
         <div>
+          <div className="text-sm font-black text-[#002642]">Report email to the client</div>
+          <div className="text-[11px] text-slate-500">
+            Used by “Email reports to client” on the Coordinator page. You can use: {"{client} {camp} {signed} {total} {pending} {link} {validTill}"} and, in the update email, {"{newList}"}.
+          </div>
+        </div>
+        <label className="block text-xs space-y-1">
+          <span className="font-semibold text-slate-600">Subject</span>
+          <input value={content.email.subject} onChange={(e) => set("email", { ...content.email, subject: e.target.value })} className={inputCls} />
+        </label>
+        <label className="block text-xs space-y-1">
+          <span className="font-semibold text-slate-600">Text</span>
+          <textarea rows={8} value={content.email.body} onChange={(e) => set("email", { ...content.email, body: e.target.value })} className={inputCls} />
+        </label>
+        <label className="block text-xs space-y-1">
+          <span className="font-semibold text-slate-600">Update email – subject</span>
+          <input value={content.email.updateSubject} onChange={(e) => set("email", { ...content.email, updateSubject: e.target.value })} className={inputCls} />
+        </label>
+        <label className="block text-xs space-y-1">
+          <span className="font-semibold text-slate-600">Update email – text</span>
+          <textarea rows={7} value={content.email.updateBody} onChange={(e) => set("email", { ...content.email, updateBody: e.target.value })} className={inputCls} />
+        </label>
+        <label className="block text-xs space-y-1 max-w-xs">
+          <span className="font-semibold text-slate-600">Download link works for (days, 1–90)</span>
+          <input type="number" min={1} max={90} value={content.email.linkDays} onChange={(e) => set("email", { ...content.email, linkDays: Number(e.target.value) })} className={inputCls} />
+        </label>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+        <div>
           <div className="text-sm font-black text-[#002642]">Desk names</div>
           <div className="text-[11px] text-slate-500">Name on reports, Excel, coordinator board and exit desk, and a short name for the health card.</div>
         </div>

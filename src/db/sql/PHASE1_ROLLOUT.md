@@ -244,3 +244,11 @@ Run `0007_phase3_field_history.sql` after 0006. It only adds four columns, is re
 ## 0018 – Samples added in settings (27-11-2026)
 - File: `0018_extra_samples.sql` (rollback: `0018_extra_samples.rollback.sql`). Additive, re-runnable: adds `employees.extra_samples` (jsonb, default `{}`).
 - After deploy: Super Admin → Desks & Samples → "Samples at Phlebotomy" to add Stool, Sputum, … and tick the lab tests that need them.
+
+## 0019 – Email reports to clients (28-11-2026)
+- File: `0019_report_email.sql` (rollback: `0019_report_email.rollback.sql`). Additive, re-runnable: tables `report_links` (secure client download links; only a SHA-256 of the token is stored) and `email_outbox` (email log).
+- Environment (choose ONE sender, before go-live):
+  - Company mailbox: `MAIL_SMTP_HOST`, `MAIL_SMTP_PORT` (587 or 465), `MAIL_SMTP_USER`, `MAIL_SMTP_PASS`, `MAIL_FROM`
+  - or Resend: `RESEND_API_KEY`, `MAIL_FROM`
+  - `APP_BASE_URL` = the public website address (used in the client's link), e.g. `https://ohc.vyorahealthcare.com`
+- Without mail settings, emails are prepared and logged as "not sent – email not set up" (the link can be shared manually).

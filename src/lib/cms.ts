@@ -31,6 +31,8 @@ export interface CmsContent {
   texts: { summaryTitle: string; cardTitle: string; cardSubtitle: string; ohcNote: string };
   /** station -> { label (reports, board), short (health card) } */
   stationNames: Record<string, { label: string; short: string }>;
+  /** Report email to the client. Placeholders: {client} {camp} {signed} {total} {pending} {link} {validTill} {newList} */
+  email: { subject: string; body: string; updateSubject: string; updateBody: string; linkDays: number };
 }
 
 export const DEFAULT_CMS: CmsContent = {
@@ -49,6 +51,38 @@ export const DEFAULT_CMS: CmsContent = {
     ohcNote: "For OHC Use Only",
   },
   stationNames: Object.fromEntries(NAMEABLE_STATIONS.map((s) => [s.station, { label: s.label, short: s.short }])),
+  email: {
+    subject: "Medical examination reports – {client} – {camp}",
+    body: [
+      "Dear Sir / Madam,",
+      "",
+      "Please find attached the camp report (Excel) for {camp}.",
+      "",
+      "Signed reports: {signed} of {total} employees ({pending} still pending).",
+      "",
+      "Download all employee reports (PDF) here – the link always gives the latest signed reports and works until {validTill}:",
+      "{link}",
+      "",
+      "Regards,",
+      "Vyora Healthcare Pvt. Ltd.",
+    ].join("\n"),
+    updateSubject: "Updated medical reports – {client} – {camp}",
+    updateBody: [
+      "Dear Sir / Madam,",
+      "",
+      "More reports for {camp} are now signed:",
+      "{newList}",
+      "",
+      "Signed reports: {signed} of {total} employees. The updated Excel is attached.",
+      "",
+      "Download all signed reports (PDF), valid until {validTill}:",
+      "{link}",
+      "",
+      "Regards,",
+      "Vyora Healthcare Pvt. Ltd.",
+    ].join("\n"),
+    linkDays: 7,
+  },
 };
 
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -85,6 +119,18 @@ export function normalizeCms(stored: unknown, legacy?: { pastHistory?: unknown; 
       cardSubtitle: clean(tx.cardSubtitle, 40) || DEFAULT_CMS.texts.cardSubtitle,
       ohcNote: clean(tx.ohcNote, 40) || DEFAULT_CMS.texts.ohcNote,
     },
+    email: (() => {
+      const em = (s.email && typeof s.email === "object" ? s.email : {}) as Record<string, unknown>;
+      const days = Math.round(Number(em.linkDays));
+      const body = (v: unknown, d: string) => String(v ?? "").replace(/\r\n/g, "\n").trim().slice(0, 4000) || d;
+      return {
+        subject: clean(em.subject, 150) || DEFAULT_CMS.email.subject,
+        body: body(em.body, DEFAULT_CMS.email.body),
+        updateSubject: clean(em.updateSubject, 150) || DEFAULT_CMS.email.updateSubject,
+        updateBody: body(em.updateBody, DEFAULT_CMS.email.updateBody),
+        linkDays: Number.isFinite(days) && days >= 1 && days <= 90 ? days : DEFAULT_CMS.email.linkDays,
+      };
+    })(),
     stationNames: Object.fromEntries(
       NAMEABLE_STATIONS.map((st) => [
         st.station,
@@ -124,9 +170,17 @@ export function cmsDiff(before: CmsContent, after: CmsContent): string[] {
   for (const k of Object.keys(after.texts) as (keyof CmsContent["texts"])[]) {
     if (before.texts[k] !== after.texts[k]) out.push(`Text ${k}: "${before.texts[k]}" → "${after.texts[k]}"`);
   }
+  for (const k of ["subject", "body", "updateSubject", "updateBody", "linkDays"] as const) {
+    if (String(before.email[k]) !== String(after.email[k])) out.push(k === "linkDays" ? `Email link valid: ${before.email.linkDays} → ${after.email.linkDays} days` : `Email ${k} changed`);
+  }
   for (const st of NAMEABLE_STATIONS) {
     const a = before.stationNames[st.station], b = after.stationNames[st.station];
     if (a?.label !== b?.label || a?.short !== b?.short) out.push(`Desk ${st.station}: "${a?.label}/${a?.short}" → "${b?.label}/${b?.short}"`);
   }
   return out;
+}
+
+/** Fills {placeholders} in an email template. */
+export function fillTemplate(t: string, vars: Record<string, string | number>): string {
+  return t.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
 }

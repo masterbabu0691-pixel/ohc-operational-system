@@ -2,7 +2,9 @@
 // A4 Medical Examination Report (summary) — one patient or a whole camp, ready to print.
 // Query: ?camp=<id>&ids=<id,id> (optional) &lh=1|0 (letterhead) &signed=1|0 (signed only)
 // "Letterhead OFF" = pre-printed paper: letterhead, signature and stamp left off, space kept blank.
-import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
+import { AuthError, assertCampAccess, getCurrentUser, requireUser } from "@/lib/authz";
+import { cookies } from "next/headers";
+import { PRINT_PASS_COOKIE, verifyPrintPass } from "@/lib/print-pass";
 import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES, isClientScoped } from "@/lib/policy";
 import { buildSummaries, type SummaryData, type SummaryRow } from "@/lib/summary-report";
@@ -28,6 +30,16 @@ export default async function PrintSummaryPage({ searchParams }: { searchParams:
   let site: SiteSettings | null = null;
   let stamp: StampConfig = { mode: "none", text: "", imageDataUrl: null };
   try {
+    // The server's own print pass (client report link): that camp, signed reports only, no login.
+    const passCamp = (await getCurrentUser()) ? null : await verifyPrintPass((await cookies()).get(PRINT_PASS_COOKIE)?.value);
+    if (passCamp) {
+      if (!campId || campId !== passCamp) throw new AuthError("FORBIDDEN", "This print pass is for another camp.");
+      data = await buildSummaries(campId, { employeeIds: ids.length ? ids : undefined, signedOnly: true });
+      site = await loadSiteSettings();
+      stamp = { mode: site.stampMode, text: site.stampText, imageDataUrl: await stampImageDataUrl(site) };
+      signedOnly = true;
+      return renderSummaries(data, letterhead, signedOnly, site, stamp);
+    }
     const user = await requireUser(PRINT_ROLES);
     if (!campId) throw new AuthError("FORBIDDEN", "Choose a camp to print.");
     await assertCampAccess(user, campId);
@@ -47,13 +59,17 @@ export default async function PrintSummaryPage({ searchParams }: { searchParams:
     return <div style={{ padding: 40, fontFamily: "Arial" }}>{msg}</div>;
   }
 
+  return renderSummaries(data, letterhead, signedOnly, site!, stamp);
+}
+
+function renderSummaries(data: SummaryData[], letterhead: boolean, signedOnly: boolean, site: SiteSettings, stamp: StampConfig) {
   return (
     <div className="print-root">
       <style>{CSS + SIGNATURE_BLOCK_CSS}</style>
       <PrintToolbar count={data.length} letterhead={letterhead} signedOnly={signedOnly} unsigned={data.filter((d) => !d.signed).length} />
       {data.length === 0 && <div className="empty">No reports to print{signedOnly ? " (no signed reports yet)" : ""}.</div>}
       {data.map((d) => (
-        <SummaryPage key={d.employeeId} d={d} letterhead={letterhead} site={site!} stamp={stamp} />
+        <SummaryPage key={d.employeeId} d={d} letterhead={letterhead} site={site} stamp={stamp} />
       ))}
     </div>
   );

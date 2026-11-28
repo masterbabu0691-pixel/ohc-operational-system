@@ -22,6 +22,20 @@ export async function middleware(request: NextRequest) {
   const secret = getJwtSecretKey();
   const token = request.cookies.get(SESSION_COOKIE)?.value;
 
+  // Client's secure report link (no login): the page / download routes check the link token themselves.
+  if (pathname.startsWith("/r/") || pathname.startsWith("/api/public/")) return NextResponse.next();
+
+  // The server's own 5-minute print pass (building PDFs for a report link): summary page only.
+  const printPass = request.cookies.get("ohc_print")?.value;
+  if (!token && printPass && pathname === "/print/summary") {
+    try {
+      const { payload } = await jwtVerify(printPass, secret, { algorithms: ["HS256"] });
+      if (payload.scope === "print-summary") return NextResponse.next();
+    } catch {
+      /* fall through to the login redirect */
+    }
+  }
+
   // API routes (e.g. /api/files) enforce their own role/camp checks; middleware only requires
   // a valid session and answers 401 instead of redirecting.
   if (pathname.startsWith("/api/")) {
