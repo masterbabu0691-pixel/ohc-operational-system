@@ -42,8 +42,41 @@ export interface AuthUser {
   registrationCouncil: string | null;
 }
 
+// Speed (owner 30-11-2026): the database is far away (~100 ms per question), and every screen call
+// used to ask it "who is this user?" and "which company owns this camp?" first. Both answers are kept
+// in this server's memory for a few seconds. Any change made here (role, desk, password, block, unlock,
+// signature, camp) forgets the entry at once; another server copy sees it within USER_TTL_MS.
+const USER_TTL_MS = 15_000;
+const CAMP_TTL_MS = 60_000;
+type UserRow = {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  assignedClientId: string | null;
+  assignedStation: Station | null;
+  extraStations: string[] | null;
+  isActive: boolean;
+  tokenVersion: number;
+  qualification: string | null;
+  registrationNumber: string | null;
+  registrationCouncil: string | null;
+};
+const userMemo = new Map<string, { row: UserRow | null; at: number }>();
+const campMemo = new Map<string, { camp: CampRef | null; at: number }>();
+/** Call after changing a user (role, desk, password, block/unlock, signature, sign-out of all devices). */
+export function forgetCachedUser(userId?: string | null) {
+  if (userId) userMemo.delete(userId);
+  else userMemo.clear();
+}
+/** Call after changing a camp. */
+export function forgetCachedCamp(campId?: string | null) {
+  if (campId) campMemo.delete(campId);
+  else campMemo.clear();
+}
+
 /**
- * Resolves the current user from the session cookie AND the database.
+ * Resolves the current user from the session cookie AND the database (kept in memory for 15 s).
  * Role/active status always come from the DB (never trusted from the token),
  * and a token_version mismatch revokes the session. Cached per request.
  */
@@ -51,6 +84,25 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
   const session = await getSession();
   if (!session) return null;
 
+  const memo = userMemo.get(session.userId);
+  const row = memo && Date.now() - memo.at < USER_TTL_MS ? memo.row : await loadUserRow(session.userId);
+  if (!row || !row.isActive || row.tokenVersion !== session.tv) return null;
+
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    assignedClientId: row.assignedClientId,
+    assignedStation: row.assignedStation,
+    extraStations: Array.isArray(row.extraStations) ? row.extraStations : [],
+    qualification: row.qualification,
+    registrationNumber: row.registrationNumber,
+    registrationCouncil: row.registrationCouncil,
+  };
+});
+
+async function loadUserRow(userId: string): Promise<UserRow | null> {
   const rows = await db
     .select({
       id: users.id,
@@ -67,25 +119,12 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
       registrationCouncil: users.registrationCouncil,
     })
     .from(users)
-    .where(eq(users.id, session.userId))
+    .where(eq(users.id, userId))
     .limit(1);
-
-  const row = rows[0];
-  if (!row || !row.isActive || row.tokenVersion !== session.tv) return null;
-
-  return {
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    role: row.role,
-    assignedClientId: row.assignedClientId,
-    assignedStation: row.assignedStation,
-    extraStations: Array.isArray(row.extraStations) ? row.extraStations : [],
-    qualification: row.qualification,
-    registrationNumber: row.registrationNumber,
-    registrationCouncil: row.registrationCouncil,
-  };
-});
+  const row = (rows[0] as UserRow | undefined) ?? null;
+  userMemo.set(userId, { row, at: Date.now() });
+  return row;
+}
 
 /** Requires an authenticated, active user, optionally restricted to roles. */
 export async function requireUser(allowed?: readonly Role[]): Promise<AuthUser> {
@@ -119,12 +158,17 @@ export interface CampRef {
 
 export async function assertCampAccess(user: AuthUser, campId: string | null | undefined): Promise<CampRef> {
   if (!campId) throw new AuthError("NOT_FOUND", "Camp not found.");
-  const rows = await db
-    .select({ id: camps.id, clientId: camps.clientId, status: camps.status })
-    .from(camps)
-    .where(eq(camps.id, campId))
-    .limit(1);
-  const camp = rows[0];
+  const memo = campMemo.get(campId);
+  let camp: CampRef | null | undefined = memo && Date.now() - memo.at < CAMP_TTL_MS ? memo.camp : undefined;
+  if (camp === undefined) {
+    const rows = await db
+      .select({ id: camps.id, clientId: camps.clientId, status: camps.status })
+      .from(camps)
+      .where(eq(camps.id, campId))
+      .limit(1);
+    camp = rows[0] ?? null;
+    if (camp) campMemo.set(campId, { camp, at: Date.now() }); // missing camps are never remembered
+  }
   if (!camp) throw new AuthError("NOT_FOUND", "Camp not found.");
   assertClientAccess(user, camp.clientId);
   return camp;

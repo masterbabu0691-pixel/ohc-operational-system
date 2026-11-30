@@ -24,7 +24,7 @@ import { eq, sql, and, desc, isNull, inArray, ilike, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
-import { assertCampAccess, requireUser } from "@/lib/authz";
+import { assertCampAccess, requireUser, forgetCachedUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import {
   ADMIN_ROLES,
@@ -241,6 +241,7 @@ export async function assignTechnicianDesks(input: { userId: string; assignedSta
     const assignedStation = await assertKnownStation(String(input.assignedStation || ""));
     const extraStations = await cleanExtraDesks(input.extraStations ?? [], assignedStation);
     await db.update(users).set({ assignedStation, extraStations }).where(eq(users.id, target.id));
+    forgetCachedUser(target.id);
     await writeAudit(actor, {
       action: "TECHNICIAN_DESKS_CHANGED",
       entityType: "USER",
@@ -384,6 +385,7 @@ export async function createOrUpdateUser(data: {
           ...(passwordChanged ? { failedAttempts: 0, lockedUntil: null } : {}),
         })
         .where(eq(users.id, existing.id));
+      forgetCachedUser(existing.id); // role / desk / active / password take effect at once
     } else {
       await db.insert(users).values({
         id: `usr_${nanoid(10)}`,
