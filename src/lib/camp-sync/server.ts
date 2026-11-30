@@ -51,13 +51,18 @@ export function defaultMainUrl() {
 }
 
 async function callMain<T>(mainUrl: string, action: string, body: unknown, token?: string, timeoutMs = 20_000): Promise<T> {
-  const res = await fetch(`${mainUrl.replace(/\/+$/, "")}/api/camp-sync/${action}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body ?? {}),
-    signal: AbortSignal.timeout(timeoutMs),
-    cache: "no-store",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${mainUrl.replace(/\/+$/, "")}/api/camp-sync/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body ?? {}),
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: "no-store",
+    });
+  } catch {
+    throw new Error(`Cannot reach the main system at ${mainUrl}. Check the address and that this computer has internet.`);
+  }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) throw new Error(data.error || `The main system answered ${res.status}.`);
   return data;
@@ -65,7 +70,7 @@ async function callMain<T>(mainUrl: string, action: string, body: unknown, token
 
 function friendly(e: unknown) {
   const m = e instanceof Error ? e.message : String(e);
-  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timeout|aborted|network/i.test(m)) return "No internet / main system not reachable.";
+  if (/Cannot reach the main system|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timeout|aborted|network/i.test(m)) return "No internet / main system not reachable.";
   return m;
 }
 
