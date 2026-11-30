@@ -1,31 +1,49 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 30-11-2026 19:20 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 386 end-to-end checks + 303 unit tests + 35-check camp server rehearsal + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
+**Last updated:** 30-11-2026 19:44 IST · branch `phase-1-security` · latest commit: see `git log -1`
+**Tests (30-11-2026):** 386 end-to-end checks + 307 unit tests + 35-check zero-internet camp rehearsal – all passing. Type check clean.
 
-## Done
-| Area | What works | Commit |
-|---|---|---|
-| Security | Secure login, lock-out, real sign-out, roles, audit log, client data isolation | Phase 1 |
-| Camp flow | Client Manager, packages, pre-registration, reception check-in / walk-in, VYOHC UHID, same person across companies | Phase 2 |
-| Desks | Nurse, Vision, Field Doctor (history, co-morbidities), Phlebotomy (barcode, handover), Lab (PDF reading, package-only tests, M/F ranges), X-ray / ECG / PFT / Audio (attach later, PFR), Exit desk, Coordinator board | Phase 3 |
-| Doctors | Office Doctor one-screen cockpit, "All Normal", normal templates, approved signatures, round stamp (upload only), specialist sign-off | 5b75a9e, 0195516 |
-| Reports | A4 summary, health card (A4 / CR80 / Epson, QR), 5-sheet client Excel, combined PDF per employee, camp ZIP, camp completion sign-off | 1b96579 |
-| Phones | Every page works on phones; typed text always black | 822e1ea → a92d0b1 |
-| Super Admin edits | Added desks, samples, Lists & Content, Excel layout – all with change history | 9104da0 → b13e793 |
-| Email / retry | Email reports to clients (Excel + secure link); desk saves kept on the device on network drops | fc7d33c, f33c8d4 |
-| Fast lists | Reception, Nurse, Field Doctor, Phlebotomy load one tab (first 100) + server search; LOAD data trimmed to 222 showcase people | cd4dcb9 |
-| Fix round 30-11 | Reception: double check-in blocked, "Edit details" (Reception 15 min / Coordinator until camp completed / Super Admin always, UHID never changes, logged). Phlebotomy: one Excel per handover batch (auto + Download), "not yet handed over" list. Diagnostics: name search, technician sees only own desk(s) (server-enforced), extra desks, Coordinator emergency desk change. Lab reading: result rows only, "(PLT)" / "Calculated" / "Serum …" fixed, blood group + Rh layouts; wrong-person check by printed "Patient Name" → red MISMATCH + "I checked, it's correct" (Lab + X-ray/ECG/PFT). Specialist: client/camp filter, search, report inside the page, Sign under it, Back/Next, ⚙ My signature | this commit (migration 0020) |
+## Done before 30-11
+Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) · all desks, lab reading, attach-later (Phase 3) · Office Doctor cockpit, signatures, round stamp (upload only), specialist sign-off · A4 summary, health card, 5-sheet client Excel, combined PDF, camp ZIP, camp completion · phone-friendly pages · continuous scanning · added desks / samples · Lists & Content + Excel layout (Super Admin, with history) · email to clients · keep-and-retry on network drops · fast lists (first 100 + search).
+
+## Done on 30-11-2026
+| Area | What was done |
+|---|---|
+| Reception | Double check-in blocked (two desks, same person: only the first counts). "Edit details": Reception 15 min · Coordinator until camp completed · Super Admin always; UHID never changes; logged |
+| Phlebotomy | One Excel per handover batch (auto + Download), batches list, "collected, not yet handed over" Excel |
+| Diagnostics | Name search; technician sees only own desk(s), enforced on the server; extra desks per technician; Coordinator can change desks in an emergency |
+| Lab reading | Tested on Healthians + 7 Dr Lal PathLabs reports: result rows only, "(PLT)", "Calculated", "Serum …", specimen after the name, scrambled-font PDFs, interim "Result/s to follow" (range never taken as result), Widal sub-rows, blood group + Rh; Zinc test added; "not found on report" hint |
+| Wrong-person report | Check by printed "Patient Name"; red MISMATCH + "I checked, it's correct" before saving (Lab + X-ray / ECG / PFT) |
+| Specialist | Client / camp filter, search, report opens in the page, Sign under it, Back / Next, ⚙ My signature |
+| Login | Attempts left shown; 5th wrong try locks that account for 30 min (shows until when); one locked account no longer blocks others; new light login page with logo + eye button |
+| Speed | User / camp checks kept in server memory → most screens ~300 ms → ~110 ms; Coordinator board 1.5–3.5 s → ~0.4 s |
+| Zero-internet camp | Camp server on a laptop (portable PostgreSQL 18.7, UTF-8, UTC): download a camp + UHID block (online camp view-only for camp-day desks; lab / office doctor / reports keep working); automatic sending every minute + "Send now" (only changes, safe to repeat, files in 3 MB pieces); "Camp finished" (unlock, unused UHIDs returned and issued first, laptop wiped); main-system notice + Super Admin Force unlock (laptop lost); one-click `Start Camp Server.cmd`; laptop + router guide `scripts/camp-server/README.md` |
+| Data | LOAD test data trimmed to 222 showcase people; migrations 0020 (check-in edit, extra desks), 0021 (Zinc), 0022 + 0023 (camp server, UHID blocks) |
 
 ## Pending
-1. Lab reading tested on 7 Dr Lal PathLabs + 2 Healthians reports (30-11): specimen after name, symbol-font PDFs, interim "Result/s to follow" (range never taken as result), Widal sub-rows, blood group A +ve, Zinc test added (migration 0021). New lab = Super Admin adds its test names in the Test Catalogue; screen lists tests "not found on the report".
-2. Faster lists for X-ray/ECG, Lab, MRD, Office Doctor, Coordinator; camp ZIP in parts (Vercel 300 s limit); load-test save errors to investigate.
-3. **Live rollout – at the END of the project.** Database updates **0001 → 0023**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
-4. Before Vercel: cloud file storage keys, server PDF engine, mail sender + `APP_BASE_URL`.
-5. **Zero-internet camp (in progress, owner 30-11):** DONE – portable PostgreSQL camp server; download a camp (coordinator's main login, UHID block, camp view-only online for camp-day desks; lab / office doctor / reports keep working); everything done at camp sent automatically every minute when internet is there (+ "Send now"), only changes, safe to repeat; report files in 3 MB parts; "Camp finished" = last send, unlock, unused UHIDs returned and issued first, camp server wiped (migrations 0022 + 0023). Rehearsal 35/35. ALSO DONE: main-system notice + Super Admin "Force unlock" (laptop lost), file pieces stored in file storage (Vercel-safe), clean start/stop (database no longer freezes when its window is closed), one-click `Start Camp Server.cmd`, laptop + router guide (`scripts/camp-server/README.md`). TO DO: copy older report files to the laptop on download, 1,500-person rehearsal, laptop + router.
+**Tomorrow – deployment (go-live)**
+1. Backup of the live database first; rollback files ready.
+2. Live database updates **0001 → 0023** in order (`src/db/sql/`, checklist `PHASE1_ROLLOUT.md`).
+3. Vercel + Neon in **one region (Mumbai)**; Neon "never sleep" (owner manages both).
+4. Settings on Vercel: `JWT_SECRET`, database URL, `APP_BASE_URL`, file storage.
+5. Cloud file storage (Vercel has no disk) and a server PDF engine for combined PDFs – **needed for uploads / PDFs online**.
+6. Smoke test on the live site, then switch users over.
+
+**Zero-internet camp – remaining**
+7. Copy older report files to the laptop on download; 1,500-person rehearsal; test on the real laptop + router; optional "Pause sending" switch.
+
+**After go-live**
+8. Save errors under load (10+ desks at once) → fix, then a full 5,000-person test day.
+9. Camp ZIP in parts (Vercel time limit); faster MRD + Lab lists.
+10. Email sender for client reports (not decided).
 
 ## To test (owner)
-- Reception edit timings, per-batch handover Excel, PFT-only technician login, wrong-person PDF, specialist viewer on phone.
+Reception edit timing · handover batch Excel · `diag` with one desk · wrong-person PDF · specialist viewer on phone · login lock · camp server (check-in → UHID from block → Send now → visible on demo → Camp finished).
 
-## Test copy
-`D:/ohc-manual-test` on `e1bd837` (migrations up to 0023 applied, 30-11 evening) – http://localhost:3000 (PC) and https://10.181.140.113:3443 (phones). **Camp server** on this PC: http://localhost:3200 / https://10.181.140.113:3444, runs from its own copy `D:/ohc-camp-server` (on 1748b48; data stays in the project's camp-data folder), main system = the demo on 3000. Never run the owner's camp server from the folder that is rebuilt for testing. Port 3100 = automatic-test server only.
+## Needed from owner
+Camp laptop (16 GB, SSD) + Wi-Fi router (battery / UPS) · email sender · a final Lal PathLabs CBC + urine report.
+
+## Running on this PC
+* Demo (test copy) `D:/ohc-manual-test` on `e1bd837`: http://localhost:3000 · phones https://10.181.140.113:3443
+* Camp server (own copy `D:/ohc-camp-server`, on `1748b48`): http://localhost:3200 · phones https://10.181.140.113:3444 – holds **LOAD TEST Site A** (press "Camp finished" when done testing)
+* Port 3100 = automatic-test server only (random passwords).
