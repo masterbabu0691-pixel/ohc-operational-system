@@ -22,7 +22,7 @@ import {
   systemSettings,
   users,
 } from "@/db/schema";
-import { eq, and, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, sql, or, ilike } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cleanTemplateFields } from "@/lib/templates";
 import { indiaDate, parseValidityMonths, validTill } from "@/lib/validity";
@@ -304,9 +304,25 @@ export async function receptionCheckIn(params: {
 // 2. UNIVERSAL STATION QUEUE + ARRIVAL TOGGLE + LOCK STATUS
 // =========================================================================
 
-export async function getStationEmployeesWithStatus(campId: string, station: StationType) {
+/**
+ * Desk list. With `opts` (the desk screens): only the chosen tab (waiting / done), matching the search,
+ * at most `limit` people – big camps load fast, search finds anyone. Without `opts`: everyone (other callers).
+ */
+export async function getStationEmployeesWithStatus(
+  campId: string,
+  station: StationType,
+  opts?: { tab?: "pending" | "completed"; search?: string; limit?: number }
+) {
   try {
     await requireStationRead(await assertStation(station), campId);
+    const listFilters = [eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")];
+    if (opts?.tab === "completed") listFilters.push(eq(stationChecklist.arrivalStatus, "COMPLETED"));
+    if (opts?.tab === "pending") listFilters.push(sql`coalesce(${stationChecklist.arrivalStatus}::text, 'PENDING') <> 'COMPLETED'`);
+    const term = String(opts?.search ?? "").trim();
+    if (term) {
+      const like = `%${term.replace(/[%_\\]/g, (m) => "\\" + m)}%`;
+      listFilters.push(or(ilike(employees.fullName, like), ilike(employees.empCode, like), ilike(employees.uhid, like), ilike(agencies.name, like))!);
+    }
     const rows = await db
       .select({
         id: employees.id,
@@ -362,8 +378,9 @@ export async function getStationEmployeesWithStatus(campId: string, station: Sta
           eq(stationChecklist.station, station)
         )
       )
-      .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")))
-      .orderBy(employees.fullName);
+      .where(and(...listFilters))
+      .orderBy(employees.fullName)
+      .limit(opts ? Math.min(Math.max(opts.limit ?? 100, 1), 500) : 100000);
 
     // Phlebotomy: the samples added in settings that each person's package needs (Stool, ...).
     const needed = station === "PHLEBOTOMY" ? await neededSamplesFor(campId, Array.from(new Set(rows.map((r) => r.id)))) : new Map<string, string[]>();
@@ -386,6 +403,26 @@ export async function getStationEmployeesWithStatus(campId: string, station: Sta
   } catch (err: unknown) {
     console.error("getStationEmployeesWithStatus error:", err);
     return [];
+  }
+}
+
+/** Waiting / done counts for a desk (one small query instead of the whole list). */
+export async function getStationCounts(campId: string, station: StationType) {
+  try {
+    await requireStationRead(await assertStation(station), campId);
+    const r = (
+      await db
+        .select({
+          total: sql<number>`count(*)::int`,
+          done: sql<number>`count(*) filter (where ${stationChecklist.arrivalStatus} = 'COMPLETED')::int`,
+        })
+        .from(employees)
+        .leftJoin(stationChecklist, and(eq(stationChecklist.employeeId, employees.id), eq(stationChecklist.campId, campId), eq(stationChecklist.station, station)))
+        .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")))
+    )[0];
+    return { waiting: (r?.total ?? 0) - (r?.done ?? 0), done: r?.done ?? 0 };
+  } catch {
+    return { waiting: 0, done: 0 };
   }
 }
 

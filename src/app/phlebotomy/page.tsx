@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
   getStationEmployeesWithStatus,
+  getStationCounts,
   toggleEmployeeArrivalAtStation,
   checkBarcodeAvailability,
   submitPhlebotomyCollection,
@@ -48,6 +49,8 @@ export default function PhlebotomyStationPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [mode, setMode] = useState<PhleboMode>("COLLECTION");
   const [queueTab, setQueueTab] = useState<"pending" | "completed">("pending");
+  // Big camps: only this tab + search (first 100) comes from the server; counts separately.
+  const [counts, setCounts] = useState({ waiting: 0, done: 0 });
 
   const [barcodeInput, setBarcodeInput] = useState("");
   const [bloodCollected, setBloodCollected] = useState(false);
@@ -152,7 +155,8 @@ export default function PhlebotomyStationPage() {
   const loadList = async () => {
     try {
     if (!selectedCampId) return;
-    const list = await getStationEmployeesWithStatus(selectedCampId, "PHLEBOTOMY");
+    const list = await getStationEmployeesWithStatus(selectedCampId, "PHLEBOTOMY", { tab: queueTab, search: searchQuery, limit: 100 });
+    setCounts(await getStationCounts(selectedCampId, "PHLEBOTOMY"));
     setEmployees(list);
     if (selectedEmp) {
       const updated = list.find((e) => e.id === selectedEmp.id);
@@ -167,6 +171,16 @@ export default function PhlebotomyStationPage() {
   useEffect(() => {
     loadList();
   }, [selectedCampId]);
+  // Tab change or search: ask the server again (search waits until typing stops).
+  useEffect(() => {
+    loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueTab]);
+  useEffect(() => {
+    const t = setTimeout(() => loadList(), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
 
   useEffect(() => {
     setScanLog([]);
@@ -845,10 +859,10 @@ export default function PhlebotomyStationPage() {
             <div className={`bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3 ${selectedEmp ? "hidden lg:block" : ""}`}>
               <div className="flex bg-slate-100 p-1 rounded-xl text-xs font-bold">
                 <button onClick={() => setQueueTab("pending")} className={`flex-1 py-1.5 rounded-lg ${queueTab === "pending" ? "bg-white text-[#002642] shadow-xs" : "text-slate-500"}`}>
-                  Waiting ({pendingList.length})
+                  Waiting ({counts.waiting})
                 </button>
                 <button onClick={() => setQueueTab("completed")} className={`flex-1 py-1.5 rounded-lg ${queueTab === "completed" ? "bg-white text-emerald-700 shadow-xs" : "text-slate-500"}`}>
-                  Secured ({completedList.length})
+                  Secured ({counts.done})
                 </button>
               </div>
 

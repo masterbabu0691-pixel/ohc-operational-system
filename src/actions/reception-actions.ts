@@ -3,7 +3,7 @@
 
 import { db, withTransaction } from "@/db";
 import { employees, camps, agencies, services, stationChecklist, persons, clientEmployees } from "@/db/schema";
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, sql, ne, or, ilike } from "drizzle-orm";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
 import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds, resolveIdentity } from "@/lib/visits";
@@ -26,11 +26,24 @@ import {
 const RECEPTION_LIST_ROLES = [...RECEPTION_ROLES, ...DOCTOR_ROLES, "AUDITOR" as const];
 
 // 1. Get employees strictly for the selected camp WITH Agency Name
-export async function getCampReceptionList(campId: string) {
+/**
+ * Reception list. With `opts` (the Reception screen): only the chosen tab, matching the search,
+ * at most `limit` people (big camps: the screen asks the server instead of downloading everyone).
+ * Without `opts`: the whole camp (other callers).
+ */
+export async function getCampReceptionList(campId: string, opts?: { tab?: "pending" | "checked_in"; search?: string; limit?: number }) {
   try {
     const user = await requireUser(RECEPTION_LIST_ROLES);
     await assertCampAccess(user, campId);
-    return await db
+    const filters = [eq(employees.campId, campId)];
+    if (opts?.tab === "checked_in") filters.push(eq(employees.checkInStatus, "CHECKED_IN"));
+    if (opts?.tab === "pending") filters.push(ne(employees.checkInStatus, "CHECKED_IN"));
+    const term = String(opts?.search ?? "").trim();
+    if (term) {
+      const like = `%${term.replace(/[%_\\]/g, (m) => "\\" + m)}%`;
+      filters.push(or(ilike(employees.fullName, like), ilike(employees.empCode, like), ilike(employees.uhid, like), ilike(agencies.name, like))!);
+    }
+    const base = db
       .select({
         id: employees.id,
         uhid: employees.uhid,
@@ -59,11 +72,34 @@ export async function getCampReceptionList(campId: string) {
       })
       .from(employees)
       .leftJoin(agencies, eq(employees.agencyId, agencies.id))
-      .where(eq(employees.campId, campId))
+      .where(and(...filters))
       .orderBy(employees.fullName);
+    return opts ? await base.limit(Math.min(Math.max(opts.limit ?? 100, 1), 500)) : await base;
   } catch (err: unknown) {
     console.error("Error fetching camp reception list:", err);
     return [];
+  }
+}
+
+/** Tab counts for the Reception screen (one small query instead of the whole list). */
+export async function getCampReceptionCounts(campId: string) {
+  try {
+    const user = await requireUser(RECEPTION_LIST_ROLES);
+    await assertCampAccess(user, campId);
+    const r = (
+      await db
+        .select({
+          total: sql<number>`count(*)::int`,
+          preRegistered: sql<number>`count(*) filter (where ${employees.checkInStatus} = 'PRE_REGISTERED')::int`,
+          otherSite: sql<number>`count(*) filter (where ${employees.checkInStatus} = 'ATTENDED_OTHER_SITE')::int`,
+          checkedIn: sql<number>`count(*) filter (where ${employees.checkInStatus} = 'CHECKED_IN')::int`,
+        })
+        .from(employees)
+        .where(eq(employees.campId, campId))
+    )[0];
+    return r ?? { total: 0, preRegistered: 0, otherSite: 0, checkedIn: 0 };
+  } catch {
+    return { total: 0, preRegistered: 0, otherSite: 0, checkedIn: 0 };
   }
 }
 

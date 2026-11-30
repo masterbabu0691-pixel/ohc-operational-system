@@ -7,6 +7,7 @@ import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
   getCampReceptionList,
+  getCampReceptionCounts,
   getCampPackageAndAgencies,
   registerWalkInEmployeeAndCheckIn,
 } from "@/actions/reception-actions";
@@ -32,6 +33,9 @@ import {
 import { BackButton } from "@/components/shared/BackButton";
 import { PossibleMatchesPanel } from "@/components/persons/PossibleMatchesPanel";
 
+// Big camps: the list shows at most this many people; search finds anyone.
+const LIST_LIMIT = 100;
+
 export default function ReceptionPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -41,6 +45,7 @@ export default function ReceptionPage() {
   const [allServices, setAllServices] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"pending" | "checked_in">("pending");
+  const [counts, setCounts] = useState({ total: 0, preRegistered: 0, otherSite: 0, checkedIn: 0 });
 
   // Check-In Form State (Pre-Registered)
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
@@ -85,11 +90,14 @@ export default function ReceptionPage() {
   const loadEmployees = async () => {
     try {
     if (!selectedCampId) return;
-    const [list, meta] = await Promise.all([
-      getCampReceptionList(selectedCampId),
+    // Only this tab + search, first 100 (big camps load fast); counts come separately.
+    const [list, meta, c] = await Promise.all([
+      getCampReceptionList(selectedCampId, { tab: activeTab, search: searchQuery, limit: LIST_LIMIT }),
       getCampPackageAndAgencies(selectedCampId),
+      getCampReceptionCounts(selectedCampId),
     ]);
     setEmployees(list);
+    setCounts(c);
     setCampAgencies(meta.agencies || []);
     setPackageServiceIds(meta.packageServiceIds || []);
     setAllServices(meta.allServices || []);
@@ -101,7 +109,14 @@ export default function ReceptionPage() {
 
   useEffect(() => {
     loadEmployees();
-  }, [selectedCampId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCampId, activeTab]);
+  // Search asks the server (all of a big camp is searchable), shortly after typing stops.
+  useEffect(() => {
+    const t = setTimeout(() => loadEmployees(), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
 
   const calcBmi = (hCm: string, wKg: string) => {
     const h = parseFloat(hCm) / 100;
@@ -339,10 +354,10 @@ export default function ReceptionPage() {
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              Pre-Registered ({employees.filter((e) => e.checkInStatus === "PRE_REGISTERED").length})
+              Pre-Registered ({counts.preRegistered})
               {employees.some((e) => e.checkInStatus === "ATTENDED_OTHER_SITE") && (
                 <span className="ml-1 font-normal text-slate-500">
-                  +{employees.filter((e) => e.checkInStatus === "ATTENDED_OTHER_SITE").length} at other site
+                  +{counts.otherSite} at other site
                 </span>
               )}
             </button>
@@ -354,7 +369,7 @@ export default function ReceptionPage() {
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              Checked In ({employees.filter((e) => e.checkInStatus === "CHECKED_IN").length})
+              Checked In ({counts.checkedIn})
             </button>
           </div>
         </div>

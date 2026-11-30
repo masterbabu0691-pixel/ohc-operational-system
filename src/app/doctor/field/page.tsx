@@ -7,6 +7,7 @@ import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
   getStationEmployeesWithStatus,
+  getStationCounts,
   toggleEmployeeArrivalAtStation,
   submitFieldDoctorExam,
   requestCorrectionUnlock,
@@ -54,6 +55,8 @@ export default function FieldDoctorPortal() {
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [queueTab, setQueueTab] = useState<"pending" | "completed">("pending");
+  // Big camps: only this tab + search (first 100) comes from the server; counts separately.
+  const [counts, setCounts] = useState({ waiting: 0, done: 0 });
 
   // Optional Vitals Re-write (BP, Pulse, SpO2 ONLY)
   const [rewriteVitals, setRewriteVitals] = useState(false);
@@ -94,7 +97,8 @@ export default function FieldDoctorPortal() {
   const loadList = async () => {
     try {
     if (!selectedCampId) return;
-    const list = await getStationEmployeesWithStatus(selectedCampId, "FIELD_DOCTOR_EXAM");
+    const list = await getStationEmployeesWithStatus(selectedCampId, "FIELD_DOCTOR_EXAM", { tab: queueTab, search: searchQuery, limit: 100 });
+    setCounts(await getStationCounts(selectedCampId, "FIELD_DOCTOR_EXAM"));
     setEmployees(list);
     if (selectedEmp) {
       const updated = list.find((e) => e.id === selectedEmp.id);
@@ -109,6 +113,16 @@ export default function FieldDoctorPortal() {
   useEffect(() => {
     loadList();
   }, [selectedCampId]);
+  // Tab change or search: ask the server again (search waits until typing stops).
+  useEffect(() => {
+    loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueTab]);
+  useEffect(() => {
+    const t = setTimeout(() => loadList(), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
 
   const handleSelectEmp = (emp: any) => {
     setSelectedEmp(emp);
@@ -253,13 +267,13 @@ export default function FieldDoctorPortal() {
                 onClick={() => setQueueTab("pending")}
                 className={`flex-1 py-1.5 rounded-lg transition ${queueTab === "pending" ? "bg-white text-[#002642] shadow-xs" : "text-slate-500"}`}
               >
-                Waiting ({pendingList.length})
+                Waiting ({counts.waiting})
               </button>
               <button
                 onClick={() => setQueueTab("completed")}
                 className={`flex-1 py-1.5 rounded-lg transition ${queueTab === "completed" ? "bg-white text-emerald-700 shadow-xs" : "text-slate-500"}`}
               >
-                Completed ({completedList.length})
+                Completed ({counts.done})
               </button>
             </div>
 

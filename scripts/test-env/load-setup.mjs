@@ -1,6 +1,6 @@
 // LOAD TEST part 1 (through the app's own actions, on the MANUAL TEST COPY only):
 //   specialists + approved signatures, SAMPLE round stamp uploaded by Super Admin, client with 50 agencies,
-//   camps (one of 5,000 + three sites 2,000 / 2,000 / 1,000), imports, and real check-ins (8 in parallel)
+//   camps (one of 5,000 + three sites 2,000 / 2,000 / 1,000), imports. The camp day itself: load-day.mjs.
 //   for 40% of each camp. Prints timings. Re-runnable: skips what exists.
 // Usage: node load-setup.mjs <manualCopyRoot> <credsFile> [baseUrl]
 import fs from "fs";
@@ -76,13 +76,15 @@ const SPECS = [
 ];
 const specialistDefaults = {};
 for (const s of SPECS) {
-  let u = (await q("select id, name, signature_file_id from users where email=$1", [s.email]))[0];
-  if (!u || (!creds[s.email] && !u.signature_file_id)) {
+  let u = (await q("select id, name, signature_file_id, qualification, registration_number, registration_council from users where email=$1", [s.email]))[0];
+  if (!u || !creds[s.email]) {
+    // New dummy specialist, or an existing test account whose password is unknown here:
+    // set a test password through the Staff-page action, keeping its details and signature.
     const pw = `Load-${crypto.randomInt(1000, 9999)}-${crypto.randomBytes(3).toString("hex")}`;
-    const r = await call("admin-actions.createOrUpdateUser", [{ name: u?.name || s.name, email: s.email, password: pw, role: "SPECIALIST_DOCTOR", isActive: true, specialty: s.specialty, qualification: "MD (dummy)", registrationNumber: `LOAD-${s.station.slice(0, 4)}-${crypto.randomInt(100, 999)}`, registrationCouncil: "Dummy Council" }], SA, "/admin/users");
+    const r = await call("admin-actions.createOrUpdateUser", [{ name: u?.name || s.name, email: s.email, password: pw, role: "SPECIALIST_DOCTOR", isActive: true, specialty: s.specialty, qualification: u?.qualification || "MD (dummy)", registrationNumber: u?.registration_number || `LOAD-${s.station.slice(0, 4)}-${crypto.randomInt(100, 999)}`, registrationCouncil: u?.registration_council || "Dummy Council" }], SA, "/admin/users");
     if (r.value?.success) creds[s.email] = { password: pw };
     else console.log("specialist", s.email, r.value?.error);
-    u = (await q("select id, name, signature_file_id from users where email=$1", [s.email]))[0];
+    u = (await q("select id, name, signature_file_id, qualification, registration_number, registration_council from users where email=$1", [s.email]))[0];
   }
   if (!u.signature_file_id && creds[s.email]) {
     const sp = await login(s.email, creds[s.email].password);
@@ -154,28 +156,7 @@ for (const c of CAMPS) {
   camps.push({ ...c, id: camp.id });
 }
 
-// ---------- real check-ins (40% of each camp), 8 desks in parallel
-const RC = await login("reception@test.vyora.local", creds["reception@test.vyora.local"].password);
-for (const c of camps) {
-  const todo = await q("select id from employees where camp_id=$1 and check_in_status='PRE_REGISTERED' order by emp_code limit $2", [c.id, Math.round(c.n * 0.4) - (await q("select count(*)::int n from employees where camp_id=$1 and check_in_status='CHECKED_IN'", [c.id]))[0].n]);
-  if (todo.length <= 0) continue;
-  const t = t0();
-  let i = 0, ok = 0, fail = 0;
-  const lat = [];
-  const worker = async () => {
-    while (i < todo.length) {
-      const e = todo[i++];
-      const s = Date.now();
-      const r = await call("clinical-actions.receptionCheckIn", [{ employeeId: e.id, campId: c.id, heightCm: String(150 + (ok % 40)), weightKg: String(50 + (ok % 45)) }], RC, "/reception");
-      lat.push(Date.now() - s);
-      if (r.value?.success) ok++;
-      else fail++;
-    }
-  };
-  await Promise.all(Array.from({ length: 8 }, worker));
-  lat.sort((a, b) => a - b);
-  timings.push([`${c.name}: ${todo.length} check-ins, 8 desks at once`, `${secs(t)} (ok ${ok}, failed ${fail}; per check-in median ${lat[Math.floor(lat.length / 2)]} ms, slowest 5% ${lat[Math.floor(lat.length * 0.95)]} ms)`]);
-}
+// Check-ins and all desks: see load-day.mjs (camp-day simulation).
 console.log("\nTIMINGS");
 for (const [k, v] of timings) console.log(` - ${k}: ${v}`);
 console.log("camps:", JSON.stringify(camps.map((c) => ({ id: c.id, name: c.name, n: c.n }))));

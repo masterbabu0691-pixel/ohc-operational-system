@@ -7,6 +7,7 @@ import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
   getStationEmployeesWithStatus,
+  getStationCounts,
   toggleEmployeeArrivalAtStation,
   submitNurseVitals,
   submitVisionScreening,
@@ -50,6 +51,8 @@ export default function NurseStationPage() {
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [queueTab, setQueueTab] = useState<"pending" | "completed">("pending");
+  // Big camps: only this tab + search (first 100) comes from the server; counts separately.
+  const [counts, setCounts] = useState({ waiting: 0, done: 0 });
 
   // Blank vitals with grey placeholders; Vision & Color Vision stay defaults
   const [bpSystolic, setBpSystolic] = useState("");
@@ -81,7 +84,8 @@ export default function NurseStationPage() {
   const loadList = async () => {
     try {
     if (!selectedCampId) return;
-    const list = await getStationEmployeesWithStatus(selectedCampId, station);
+    const list = await getStationEmployeesWithStatus(selectedCampId, station, { tab: queueTab, search: searchQuery, limit: 100 });
+    setCounts(await getStationCounts(selectedCampId, station));
     // Vision desk: only employees whose package includes vision (they have a Vision station).
     setEmployees(desk === "VISION" ? list.filter((e) => e.checklistId) : list);
     if (selectedEmp) {
@@ -98,6 +102,16 @@ export default function NurseStationPage() {
     setSelectedEmp(null);
     loadList();
   }, [selectedCampId, desk]);
+  // Tab change or search: ask the server again (search waits until typing stops).
+  useEffect(() => {
+    loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueTab]);
+  useEffect(() => {
+    const t = setTimeout(() => loadList(), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
 
   const handleSelectEmployee = (emp: any) => {
     setSelectedEmp(emp);
@@ -253,13 +267,13 @@ export default function NurseStationPage() {
                 onClick={() => setQueueTab("pending")}
                 className={`flex-1 py-1.5 rounded-lg transition ${queueTab === "pending" ? "bg-white text-[#002642] shadow-xs" : "text-slate-500"}`}
               >
-                Waiting ({pendingList.length})
+                Waiting ({counts.waiting})
               </button>
               <button
                 onClick={() => setQueueTab("completed")}
                 className={`flex-1 py-1.5 rounded-lg transition ${queueTab === "completed" ? "bg-white text-emerald-700 shadow-xs" : "text-slate-500"}`}
               >
-                Completed ({completedList.length})
+                Completed ({counts.done})
               </button>
             </div>
 
