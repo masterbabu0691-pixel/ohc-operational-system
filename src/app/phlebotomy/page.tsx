@@ -1,6 +1,7 @@
 // src/app/phlebotomy/page.tsx
 "use client";
 
+import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef } from "react";
@@ -821,6 +822,7 @@ export default function PhlebotomyStationPage() {
 
       <div className="max-w-6xl mx-auto space-y-5">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
+        {selectedCampId && <CampServerNotice campId={selectedCampId} />}
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>

@@ -11,7 +11,7 @@ const require = createRequire(root + "/package.json");
 const creds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
 const env = (f) => Object.fromEntries(fs.readFileSync(f, "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; }));
 const mainDb = sqlClient(require, env(root + "/.env.ci").DATABASE_URL);
-const campDb = sqlClient(require, env(root + "/.env.camp").DATABASE_URL);
+const campDb = sqlClient(require, env(root + "/" + (process.env.CAMP_ENV || ".env.camp")).DATABASE_URL);
 const manifest = JSON.parse(fs.readFileSync(root + "/.next/server/server-reference-manifest.json", "utf8"));
 const ids = {};
 for (const [id, v] of Object.entries(manifest.node)) { const w = Object.values(v.workers)[0]; ids[`${w.filename.split("/").pop().replace(/\.tsx?$/, "")}.${w.exportedName}`] = id; }
@@ -78,9 +78,15 @@ const form = new FormData();
 form.append("file", new Blob([pdf]), "xray-camp.pdf");
 for (const [k, v] of Object.entries({ kind: "DIAGNOSTIC_REPORT", station: "CHEST_XRAY", campId: "cmp_testA", employeeId: pre.id })) form.append(k, v);
 const up = await (await fetch(campUrl + "/api/files", { method: "POST", body: form, headers: { Cookie: DG, Origin: campUrl } })).json().catch(() => ({}));
+// a 7 MB report (sent to the main system in 3 MB pieces)
+const big = Buffer.concat([Buffer.from("%PDF-1.4" + String.fromCharCode(10)), Buffer.alloc(7 * 1024 * 1024, 0x20), Buffer.from(String.fromCharCode(10) + "%%EOF" + String.fromCharCode(10))]);
+const form2 = new FormData();
+form2.append("file", new Blob([big]), "xray-big.pdf");
+for (const [k, v] of Object.entries({ kind: "DIAGNOSTIC_REPORT", station: "CHEST_XRAY", campId: "cmp_testA", employeeId: pre.id })) form2.append(k, v);
+const upBig = await (await fetch(campUrl + "/api/files", { method: "POST", body: form2, headers: { Cookie: DG, Origin: campUrl } })).json().catch(() => ({}));
 await call(campUrl, "diagnostic-actions.markDiagnosticArrived", [pre.id, "cmp_testA", "CHEST_XRAY"], DG, "/diagnostics");
-const xr = await call(campUrl, "diagnostic-actions.saveDiagnosticResult", [{ employeeId: pre.id, campId: "cmp_testA", station: "CHEST_XRAY", serviceCode: "SRV_CHEST_XRAY", findingsSummary: "Lungs clear (camp server)", fileIds: up.file?.id ? [up.file.id] : [] }], DG, "/diagnostics");
-check("X-ray report + file saved on the camp server", Boolean(up.file?.id) && xr.value?.success === true, JSON.stringify([up, xr.value]));
+const xr = await call(campUrl, "diagnostic-actions.saveDiagnosticResult", [{ employeeId: pre.id, campId: "cmp_testA", station: "CHEST_XRAY", serviceCode: "SRV_CHEST_XRAY", findingsSummary: "Lungs clear (camp server)", fileIds: [up.file?.id, upBig.file?.id].filter(Boolean) }], DG, "/diagnostics");
+check("X-ray report + files (one of 7 MB) saved on the camp server", Boolean(up.file?.id) && Boolean(upBig.file?.id) && xr.value?.success === true, JSON.stringify([up, upBig, xr.value]));
 
 // ------------------------------------------------------------------ 4. send to the main system
 const CO = await login(campUrl, coordEmail);
@@ -96,6 +102,13 @@ check("Main system: walk-in arrived (visit + person, same UHID)", Boolean(mw) &&
 const mx = await one(mainDb, "select d.findings_summary, f.id fid, f.storage_key from diagnostic_records d left join files f on f.entity_id = d.id where d.employee_id=$1 and d.station='CHEST_XRAY'", [pre.id]);
 const ciDir = process.env.CI_STORAGE_DIR;
 check("Main system: X-ray findings + report file arrived", mx?.findings_summary === "Lungs clear (camp server)" && mx?.fid === up.file?.id && (!ciDir || fs.existsSync(`${ciDir}/${mx.storage_key}`)), JSON.stringify(mx));
+const mb = await one(mainDb, "select storage_key, size_bytes from files where id=$1", [upBig.file?.id]);
+const leftoverPieces = ciDir && fs.existsSync(`${ciDir}/sync-parts`)
+  ? fs.readdirSync(`${ciDir}/sync-parts`, { recursive: true }).filter((f) => fs.statSync(`${ciDir}/sync-parts/${f}`).isFile()).length
+  : 0;
+check("Main system: the 7 MB report arrived complete (sent in pieces, checked, pieces cleaned up)",
+  Boolean(mb) && (!ciDir || (fs.statSync(`${ciDir}/${mb.storage_key}`).size === big.length && leftoverPieces === 0)),
+  JSON.stringify({ mb, leftoverPieces }));
 const ma = await one(mainDb, "select count(*)::int n from audit_logs where new_state->>'via' = 'camp server'");
 check("Main system: the camp server's activity log arrived", Number(ma?.n) > 0, JSON.stringify(ma));
 const s2 = await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
@@ -119,6 +132,26 @@ if (pre2) {
   const after = await call(mainUrl, "clinical-actions.receptionCheckIn", [{ employeeId: pre2.id, campId: "cmp_testA", heightCm: "170", weightKg: "70", expectNew: true }], RM, "/reception");
   check("Main system: check-in works again, using a RETURNED UHID first", after.value?.success === true && Number(String(after.value.uhid).split("-")[2]) === usedMax + 1, JSON.stringify(after.value));
 } else check("Main system: another pre-registered person to check in", false, "none left in cmp_testA");
+
+// ------------------------------------------------------------------ 6. laptop lost: Super Admin force unlock
+const dl2 = await call(campUrl, "camp-server-actions.downloadCampToServer", [{ mainUrl, email: coordEmail, password: creds[coordEmail].password, campId: "cmp_testB" }], null, "/camp-server");
+check("Another camp can be moved to the (now empty) camp server", dl2.value?.success === true, JSON.stringify(dl2.value));
+const SAm = await login(mainUrl, "superadmin@test.vyora.local");
+const COm = await login(mainUrl, coordEmail);
+const info = await call(mainUrl, "camp-link-actions.getCampOfflineInfo", ["cmp_testB"], COm, "/coordinator");
+check("Main system shows the 'running on the camp server' notice", Boolean(info.value?.since) && info.value?.canForceUnlock === false, JSON.stringify(info.value));
+const coordUnlock = await call(mainUrl, "camp-link-actions.forceUnlockCamp", ["cmp_testB", "test"], COm, "/coordinator");
+check("A coordinator cannot force-unlock", coordUnlock.value?.success === false, JSON.stringify(coordUnlock.value));
+const noReason = await call(mainUrl, "camp-link-actions.forceUnlockCamp", ["cmp_testB", ""], SAm, "/coordinator");
+check("Force unlock needs a reason", noReason.value?.success === false);
+const saUnlock = await call(mainUrl, "camp-link-actions.forceUnlockCamp", ["cmp_testB", "Laptop broken (test)"], SAm, "/coordinator");
+const mcB = await one(mainDb, "select offline_link_id from camps where id='cmp_testB'");
+check("Super Admin force unlock opens the camp again online", saUnlock.value?.success === true && mcB && !mcB.offline_link_id, JSON.stringify(saUnlock.value));
+const CO2 = await login(campUrl, coordEmail);
+const preB = await one(campDb, "select id from employees where camp_id='cmp_testB' and check_in_status='PRE_REGISTERED' limit 1");
+if (preB) await call(campUrl, "clinical-actions.receptionCheckIn", [{ employeeId: preB.id, campId: "cmp_testB", heightCm: "170", weightKg: "70", expectNew: true }], CO2, "/reception");
+const lost = await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO2, "/camp-server");
+check("The unlocked (lost) camp server can no longer send", lost.value?.success === false && /unlinked|finished/i.test(lost.value?.error || ""), JSON.stringify(lost.value));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

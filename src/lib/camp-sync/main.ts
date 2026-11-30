@@ -218,40 +218,57 @@ export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTa
 
 // ---------------------------------------------------------------- files (parts of up to 3 MB)
 export const FILE_PART_BYTES = 3 * 1024 * 1024;
-const partBuffers = new Map<string, { parts: Buffer[]; at: number }>();
 
 /**
- * Stores one part of a report file; on the last part the file is checked (size, SHA-256), stored and its
- * row written. Parts are kept in memory for 30 minutes (a camp server sends them one after another).
+ * Stores one piece of a report file in file storage (works with several online servers and survives a
+ * restart); on the last piece the file is joined, checked (size, SHA-256), stored and its row written.
  */
 export async function receiveFilePart(link: LinkRow, meta: Row, part: number, parts: number, bytes: Buffer) {
   if (meta.camp_id !== link.campId) throw new SyncError(403, "This file belongs to another camp.");
   const fileId = String(meta.id || "");
   if (!/^[A-Za-z0-9_-]{5,64}$/.test(fileId)) throw new SyncError(400, "Bad file id.");
+  if (!Number.isInteger(part) || !Number.isInteger(parts) || parts < 1 || parts > 10 || part < 0 || part >= parts) {
+    throw new SyncError(400, "Bad file piece number.");
+  }
   const already = (await db.select({ id: files.id }).from(files).where(eq(files.id, fileId)).limit(1))[0];
   if (already) {
     await withTransaction((tx) => upsertRows(tx, "files", [meta]));
     return { stored: false, done: true };
   }
-  const key = `${link.id}:${fileId}`;
-  const now = Date.now();
-  for (const [k, v] of partBuffers) if (now - v.at > 30 * 60_000) partBuffers.delete(k);
-  const entry = partBuffers.get(key) ?? { parts: [], at: now };
-  entry.parts[part] = bytes;
-  entry.at = now;
-  partBuffers.set(key, entry);
-  if (part < parts - 1) return { stored: false, done: false };
-
-  const all = Buffer.concat(entry.parts.slice(0, parts).map((b) => b ?? Buffer.alloc(0)));
-  partBuffers.delete(key);
+  const storage = getStorage();
+  const pieceKey = (n: number) => `sync-parts/${link.id}/${fileId}/${n}`;
+  if (parts > 1) {
+    try {
+      await storage.put(pieceKey(part), bytes);
+    } catch (e) {
+      if (!/EEXIST/.test(String(e))) throw e; // the same piece arrived again
+    }
+    if (part < parts - 1) return { stored: false, done: false };
+  }
+  let all = bytes;
+  if (parts > 1) {
+    const pieces: Buffer[] = [];
+    for (let n = 0; n < parts; n++) {
+      try {
+        pieces.push(await storage.get(pieceKey(n)));
+      } catch {
+        throw new SyncError(409, "A piece of this file is missing; it will be sent again.");
+      }
+    }
+    all = Buffer.concat(pieces);
+  }
   if (all.length > MAX_UPLOAD_BYTES) throw new SyncError(413, "File too large.");
-  if (meta.sha256 && sha256Hex(all) !== meta.sha256) throw new SyncError(422, "File arrived damaged; it will be sent again.");
+  if (meta.sha256 && sha256Hex(all) !== meta.sha256) {
+    for (let n = 0; n < parts; n++) await storage.remove(pieceKey(n)).catch(() => {});
+    throw new SyncError(422, "File arrived damaged; it will be sent again.");
+  }
   try {
-    await getStorage().put(String(meta.storage_key), all);
+    await storage.put(String(meta.storage_key), all);
   } catch (e) {
-    if (!/EEXIST/.test(String(e))) throw e; // the same file was stored by an earlier attempt
+    if (!/EEXIST/.test(String(e))) throw e; // stored by an earlier attempt
   }
   await withTransaction((tx) => upsertRows(tx, "files", [meta]));
+  for (let n = 0; n < parts && parts > 1; n++) await storage.remove(pieceKey(n)).catch(() => {});
   return { stored: true, done: true };
 }
 

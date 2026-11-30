@@ -2,7 +2,8 @@
 // this project folder (camp-data/pg) — no Windows install. Same version as the online database.
 //
 //   node scripts/camp-server/local-db.mjs setup   first time: create the database files + .env.camp (password)
-//   node scripts/camp-server/local-db.mjs start   run the database (keep running; Ctrl+C stops it cleanly)
+//   node scripts/camp-server/local-db.mjs start   start the database in the background (returns when ready)
+//   node scripts/camp-server/local-db.mjs stop    clean stop (from another window)
 //
 // Only this computer can reach it (127.0.0.1); phones/tablets talk to the app, never to the database.
 // (The library is used only to create the files; PostgreSQL itself is started directly — the library's own
@@ -16,11 +17,15 @@ import { fileURLToPath } from "url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(path.join(root, "package.json"));
-const dataDir = path.join(root, "camp-data", "pg");
-const logFile = path.join(root, "camp-data", "postgres.log");
-const envFile = path.join(root, ".env.camp");
+// A second, separate camp server can run beside the real one (automatic tests):
+//   CAMP_INSTANCE=test -> folder camp-data-test, settings .env.camp-test, port 5545.
+const INSTANCE = (process.env.CAMP_INSTANCE || "").replace(/[^a-z0-9]/gi, "");
+const dataRoot = path.join(root, INSTANCE ? `camp-data-${INSTANCE}` : "camp-data");
+const dataDir = path.join(dataRoot, "pg");
+const logFile = path.join(dataRoot, "postgres.log");
+const envFile = path.join(root, INSTANCE ? `.env.camp-${INSTANCE}` : ".env.camp");
 const binDir = path.join(root, "node_modules", "@embedded-postgres", "windows-x64", "native", "bin");
-const PORT = 5544;
+const PORT = INSTANCE ? 5545 : 5544;
 const DB_NAME = "vyora_camp";
 
 function readEnv() {
@@ -46,26 +51,30 @@ async function alreadyRunning(url) {
   }
 }
 
-/** Starts postgres.exe and resolves once it accepts connections. */
-function startPostgres() {
+/**
+ * Starts postgres.exe on its own in the background and resolves once it answers.
+ * Its log goes straight into the log file (never into a pipe: a pipe nobody empties makes PostgreSQL freeze
+ * on its next log line), and it keeps running if the window that started it is closed — stop it with "stop".
+ */
+async function startPostgres(url) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const out = fs.openSync(logFile, "a");
   const child = spawn(
     path.join(binDir, "postgres.exe"),
     // timezone=UTC: same as the online database (times are stored as UTC wall-clock values).
     ["-D", dataDir, "-p", String(PORT), "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=60", "-c", "timezone=UTC"],
-    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+    { stdio: ["ignore", out, out], windowsHide: true, detached: true }
   );
-  return new Promise((resolve, reject) => {
-    const onData = (buf) => {
-      fs.writeSync(out, buf);
-      if (String(buf).includes("ready to accept connections")) resolve(child);
-    };
-    child.stdout.on("data", onData);
-    child.stderr.on("data", onData);
-    child.on("exit", (code) => reject(new Error(`postgres stopped (code ${code}); see camp-data/postgres.log`)));
-    setTimeout(() => reject(new Error("postgres did not start within 120 s; see camp-data/postgres.log")), 120_000);
-  });
+  let exited = null;
+  child.on("exit", (code) => (exited = code ?? -1));
+  child.unref();
+  const until = Date.now() + 120_000;
+  while (Date.now() < until) {
+    if (exited !== null) throw new Error(`postgres stopped (code ${exited}); see ${path.relative(root, logFile)}`);
+    if (await alreadyRunning(url)) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new Error(`postgres did not start within 120 s; see ${path.relative(root, logFile)}`);
 }
 
 /** Clean stop (like Ctrl+C in a normal install): fast shutdown via pg_ctl. */
@@ -111,10 +120,11 @@ if (cmd === "setup") {
       initdbFlags: ["--encoding=UTF8", "--no-locale"], onLog: () => {} });
     fs.mkdirSync(path.dirname(dataDir), { recursive: true });
     await init.initialise();
-    console.log("database files created in camp-data/pg");
+    console.log(`database files created in ${path.relative(root, dataDir)}`);
   }
-  const wasRunning = await alreadyRunning(env.DATABASE_URL.replace(`/${DB_NAME}`, "/postgres"));
-  const child = wasRunning ? null : await startPostgres();
+  const adminUrl = env.DATABASE_URL.replace(`/${DB_NAME}`, "/postgres");
+  const wasRunning = await alreadyRunning(adminUrl);
+  if (!wasRunning) await startPostgres(adminUrl);
   const { Client } = require("pg");
   const admin = new Client({ connectionString: env.DATABASE_URL.replace(`/${DB_NAME}`, "/postgres") });
   await admin.connect();
@@ -122,25 +132,24 @@ if (cmd === "setup") {
   if (!exists) await admin.query(`create database ${DB_NAME}`);
   console.log(exists ? `database "${DB_NAME}" already exists` : `database "${DB_NAME}" created`);
   await admin.end();
-  if (child) {
-    await stopPostgres();
-    child.kill();
-  }
+  if (!wasRunning) await stopPostgres();
   console.log("setup done. Start it with: node scripts/camp-server/local-db.mjs start");
 } else if (cmd === "start") {
   if (await alreadyRunning(env.DATABASE_URL)) {
     console.log(`camp database is already running on 127.0.0.1:${PORT}`);
     process.exit(0);
   }
-  const child = await startPostgres();
-  console.log(`camp database running on 127.0.0.1:${PORT} (Ctrl+C to stop)`);
-  const stop = async () => {
+  await startPostgres(env.DATABASE_URL.replace(`/${DB_NAME}`, "/postgres"));
+  console.log(`camp database running on 127.0.0.1:${PORT} (stop it with: node scripts/camp-server/local-db.mjs stop)`);
+  process.exit(0);
+} else if (cmd === "stop") {
+  // Clean stop (finishes writing, like shutting down a normal database).
+  if (!(await alreadyRunning(env.DATABASE_URL))) {
+    console.log("camp database is not running");
+  } else {
     await stopPostgres();
-    process.exit(0);
-  };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  child.on("exit", () => process.exit(0));
+    console.log(`camp database stopped cleanly`);
+  }
 } else {
-  console.log("usage: node scripts/camp-server/local-db.mjs setup|start");
+  console.log("usage: node scripts/camp-server/local-db.mjs setup|start|stop");
 }

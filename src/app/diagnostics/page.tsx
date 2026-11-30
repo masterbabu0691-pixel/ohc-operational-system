@@ -1,6 +1,7 @@
 // src/app/diagnostics/page.tsx
 "use client";
 
+import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { IdentityCheckBanner } from "@/components/shared/IdentityCheckBanner";
 import { checkPdfIdentityMatch, readLabReportText } from "@/lib/lab-reader";
 import { runOrQueue } from "@/lib/save-queue";
@@ -469,6 +470,7 @@ function DiagnosticsContent() {
     <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 md:p-8 space-y-6">
       <div className="max-w-7xl mx-auto space-y-6">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
+        {selectedCampId && <CampServerNotice campId={selectedCampId} />}
 
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-200 pb-4">
           <div>

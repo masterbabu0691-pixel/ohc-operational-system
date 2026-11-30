@@ -7,9 +7,9 @@
 set -e
 CREDS="$1"; MIGS="$2"; P="$(pwd)"
 echo "--- camp server: empty + tables"
-TEST_ENV_FILE=.env.camp node scripts/test-env/rebuild-test-schema.mjs "$P" | tail -1
-( set -a; . ./.env.camp; set +a; npx drizzle-kit push --force 2>&1 | tail -1 )
-TEST_ENV_FILE=.env.camp node scripts/test-env/apply-sql.mjs "$P" whole src/db/sql/0023_uhid_blocks.sql | tail -1
+TEST_ENV_FILE="${CAMP_ENV:-.env.camp}" node scripts/test-env/rebuild-test-schema.mjs "$P" | tail -1
+( set -a; . "./${CAMP_ENV:-.env.camp}"; set +a; npx drizzle-kit push --force 2>&1 | tail -1 )
+TEST_ENV_FILE="${CAMP_ENV:-.env.camp}" node scripts/test-env/apply-sql.mjs "$P" whole src/db/sql/0023_uhid_blocks.sql | tail -1
 echo "--- main test database: fresh + migrations"
 export TEST_ENV_FILE=.env.ci
 node scripts/test-env/reset-test.mjs "$P" | tail -1

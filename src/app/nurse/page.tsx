@@ -1,6 +1,7 @@
 // src/app/nurse/page.tsx
 "use client";
 
+import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect } from "react";
@@ -221,6 +222,7 @@ export default function NurseStationPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 space-y-5">
       <div className="max-w-6xl mx-auto space-y-4 sm:space-y-5">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
+        {selectedCampId && <CampServerNotice campId={selectedCampId} />}
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>

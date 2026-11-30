@@ -14,6 +14,8 @@ import path from "path";
 export interface StorageDriver {
   put(key: string, bytes: Buffer): Promise<void>;
   get(key: string): Promise<Buffer>;
+  /** Removes a temporary object (only used for file pieces arriving from a camp server). */
+  remove(key: string): Promise<void>;
 }
 
 const SAFE_KEY = /^[a-z0-9/_-]+$/i;
@@ -34,6 +36,9 @@ class LocalDiskStorage implements StorageDriver {
   }
   async get(key: string) {
     return fs.readFile(this.resolve(key));
+  }
+  async remove(key: string) {
+    await fs.rm(this.resolve(key), { force: true });
   }
 }
 

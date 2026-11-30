@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 30-11-2026 19:00 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 386 end-to-end checks + 303 unit tests + 28-check camp server rehearsal + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
+**Last updated:** 30-11-2026 19:20 IST · branch `phase-1-security` · latest commit `(see below)`
+**Tests:** 386 end-to-end checks + 303 unit tests + 35-check camp server rehearsal + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
 
 ## Done
 | Area | What works | Commit |
@@ -22,7 +22,7 @@
 2. Faster lists for X-ray/ECG, Lab, MRD, Office Doctor, Coordinator; camp ZIP in parts (Vercel 300 s limit); load-test save errors to investigate.
 3. **Live rollout – at the END of the project.** Database updates **0001 → 0023**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
 4. Before Vercel: cloud file storage keys, server PDF engine, mail sender + `APP_BASE_URL`.
-5. **Zero-internet camp (in progress, owner 30-11):** DONE – portable PostgreSQL camp server; download a camp (coordinator's main login, UHID block, camp view-only online for camp-day desks; lab / office doctor / reports keep working); everything done at camp sent automatically every minute when internet is there (+ "Send now"), only changes, safe to repeat; report files in 3 MB parts; "Camp finished" = last send, unlock, unused UHIDs returned and issued first, camp server wiped (migrations 0022 + 0023). Rehearsal 28/28. TO DO: main-system banner + Super Admin "force unlock" (laptop lost), file parts stored (not in memory) for Vercel, clean stop on Windows, laptop + router.
+5. **Zero-internet camp (in progress, owner 30-11):** DONE – portable PostgreSQL camp server; download a camp (coordinator's main login, UHID block, camp view-only online for camp-day desks; lab / office doctor / reports keep working); everything done at camp sent automatically every minute when internet is there (+ "Send now"), only changes, safe to repeat; report files in 3 MB parts; "Camp finished" = last send, unlock, unused UHIDs returned and issued first, camp server wiped (migrations 0022 + 0023). Rehearsal 35/35. ALSO DONE: main-system notice + Super Admin "Force unlock" (laptop lost), file pieces stored in file storage (Vercel-safe), clean start/stop (database no longer freezes when its window is closed), one-click `Start Camp Server.cmd`, laptop + router guide (`scripts/camp-server/README.md`). TO DO: copy older report files to the laptop on download, 1,500-person rehearsal, laptop + router.
 
 ## To test (owner)
 - Reception edit timings, per-batch handover Excel, PFT-only technician login, wrong-person PDF, specialist viewer on phone.
