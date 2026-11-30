@@ -15,7 +15,10 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const NUMERIC_VALUE = /^[<>≤≥]?\s*\d[\d,]*(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?/;
 const SKIP_LINE = /^(Method|Machine|Bio\.|Reference|Ref\.|Note|Sample|Specimen|Interpretation)/i;
 // Result words a numeric test may still print instead of a number.
-const RESULT_WORD = /^(nil|negative|positive|absent|present|trace|normal|reactive|non[- ]reactive|[0-9]?\+{1,4})$/i;
+const RESULT_WORD = /^(nil|negative|positive|absent|present|trace|normal|reactive|non[- ]?reactive|no agglutination|agglutination[\w\s:<>=/.]*|[0-9]?\+{1,4})$/i;
+// Specimen / method words printed right after a test name ("ALT (SGPT), SERUM  35", "ZINC, SERUM / PLASMA  2.30").
+// A "/" is skipped only before a specimen word ("/ PLASMA"), never in "HDL / LDL Ratio".
+const AFTER_NAME = /^(?:[\s,:=\-–]+|\([^)]*\)|\/\s*(?=(?:SERUM|PLASMA|WHOLE\s+BLOOD|BLOOD|URINE)\b)|(?:SERUM|PLASMA|WHOLE\s+BLOOD|BLOOD|URINE|EDTA|FLUORIDE)\b)+/i;
 // What may come before the test name on a result row: serial no., bullet, and a specimen word
 // ("Serum HDL Cholesterol", "Urine Protein").
 const ROW_PREFIX = /^[\s\d.)\]\-•*#]{0,6}(?:(?:SERUM|PLASMA|URINE|URINARY|S\.|SR\.)\s+)?$/;
@@ -43,8 +46,18 @@ type ParseParam = {
  *    "Calculated" are skipped), or on one of the next short lines.
  * Blood group (with Rh) is also returned, as bloodGroup, when printed.
  */
+/** "Result/s to follow" (Lal PathLabs interim report): some results are not on this report yet. */
+export function pendingResultsNote(raw: string): string {
+  const m = raw.match(/Result\/?s?\s+to\s+follow\s*:?\s*\n?([^\n]{0,120})/i);
+  if (!m) return "";
+  const what = (m[1] || "").trim();
+  return `This report says "Result/s to follow"${what ? `: ${what}` : ""}. Those results are not ready yet – upload the final report later.`;
+}
+
 export function parseLabTextWithAliases(raw: string, params: ParseParam[]) {
   const result: Record<string, string> = {};
+  // Interim report: rows that print only the normal range (no result yet) must stay empty.
+  const interim = /Result\/?s?\s+to\s+follow/i.test(raw);
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const urineStart = lines.findIndex((l) => /\bURINE\b/i.test(l));
 
@@ -80,11 +93,11 @@ export function parseLabTextWithAliases(raw: string, params: ParseParam[]) {
   const owners = lines.map((_, i) => ownerOf(i));
 
   const valueFrom = (text: string, p: ParseParam): string | null => {
-    const rest = text
-      .replace(/^[\s:=\-–]+/, "")
-      .replace(/^(\([^)]*\)\s*)+/, "") // "(PLT)  344" / "(Glycosylated Hemoglobin)  6.80"
-      .replace(/^[\s:=\-–]+/, "");
+    // "(PLT)  344" / "(Glycosylated Hemoglobin)  6.80" / ", SERUM  35" / "(R), PLASMA  70.00"
+    const rest = text.replace(AFTER_NAME, "");
     const chunks = rest.split(/\s{2,}|\t/).map((c) => c.trim()).filter(Boolean);
+    // On an interim report a row with a single column is the normal range, not a result.
+    if (interim && chunks.length === 1) return null;
     const numeric = Boolean(p.normalMin || p.normalMax || p.normalMinFemale || p.normalMaxFemale);
     if (numeric) {
       // The first number among the next two columns ("Calculated  83.20" -> 83.20).
@@ -109,11 +122,35 @@ export function parseLabTextWithAliases(raw: string, params: ParseParam[]) {
     const own = owners[i];
     if (!own || result[own.p.canonicalKey]) continue;
     let v = valueFrom(lines[i].slice(own.end), own.p);
-    for (let j = i + 1; !v && j <= Math.min(i + 4, lines.length - 1); j++) {
+    // A heading with sub-rows (Widal: "Salmonella Typhi-O Antigen  No Agglutination", …):
+    // one value when all sub-rows agree, otherwise each sub-row's result.
+    const sub: [string, string][] = [];
+    const isNumeric = Boolean(own.p.normalMin || own.p.normalMax || own.p.normalMinFemale || own.p.normalMaxFemale);
+    // Interim report: never borrow from the next lines (they are other tests' ranges).
+    for (let j = i + 1; !v && !interim && j <= Math.min(i + 12, lines.length - 1); j++) {
       if (owners[j] || mentions[j]) break; // another test's line: stop
-      if (SKIP_LINE.test(lines[j])) continue;
-      if (lines[j].length > 60) break; // a paragraph, not a value
+      if (SKIP_LINE.test(lines[j]) || /^\([^)]*\)$/.test(lines[j])) continue; // method lines
+      if (lines[j].length > 90) break; // a paragraph, not a value
+      const cols = lines[j].split(/\s{2,}|\t/).map((c) => c.trim()).filter(Boolean);
+      const firstIsValue = NUMERIC_VALUE.test(cols[0] ?? "") || RESULT_WORD.test(cols[0] ?? "");
+      if (!firstIsValue && cols.length >= 2) {
+        // "Label  Result" = a sub-row (Widal antigens) for a text test; otherwise another test's row.
+        if (!isNumeric && RESULT_WORD.test(cols[1])) {
+          sub.push([cols[0], cols[1]]);
+          continue;
+        }
+        break;
+      }
+      if (sub.length) break;
+      if (lines[j].length > 60 || j > i + 4) break;
       v = valueFrom(lines[j], own.p);
+    }
+    if (!v && sub.length) {
+      const vals = Array.from(new Set(sub.map(([, x]) => x)));
+      // Different results: list only the positive ones (short labels), so nothing important is cut off.
+      const short = (k: string) => k.replace(/\b(salmonella|antigen)\b/gi, "").replace(/\s+/g, " ").trim();
+      const positive = sub.filter(([, x]) => !/^(no agglutination|negative|nil|absent|non[- ]?reactive|normal)$/i.test(x));
+      v = vals.length === 1 ? vals[0] : positive.map(([k, x]) => `${short(k)}: ${x}`).join("; ").slice(0, 60);
     }
     if (v) result[own.p.canonicalKey] = v;
   }
@@ -237,6 +274,19 @@ export function checkPdfIdentityMatch(
   };
 }
 
+/** Some lab PDFs store letters in a symbol font range (U+F020–U+F0FF = letter + 0xF000): shift them back. */
+export function fixSymbolFontText(s: string): string {
+  return s.replace(/[-]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xf000));
+}
+
+/** Share of a page's characters that are readable (letters, digits, punctuation, spaces). */
+function readableShare(s: string): number {
+  const t = s.replace(/\s/g, "");
+  if (!t.length) return 0;
+  const ok = t.match(/[A-Za-z0-9.,:;()/%+\-<>=*#&'"[\]µμ°^_|]/g)?.length ?? 0;
+  return ok / t.length;
+}
+
 /** Rebuilds visual lines from pdf.js text items (same height = same line, left to right). */
 export function itemsToLines(items: { str: string; transform: number[] }[]): string {
   const rows: { y: number; parts: { x: number; s: string }[] }[] = [];
@@ -249,7 +299,7 @@ export function itemsToLines(items: { str: string; transform: number[] }[]): str
       row = { y, parts: [] };
       rows.push(row);
     }
-    row.parts.push({ x, s: it.str });
+    row.parts.push({ x, s: fixSymbolFontText(it.str) });
   }
   rows.sort((a, b) => b.y - a.y);
   return rows
@@ -293,8 +343,8 @@ export async function readLabReportText(file: File, onProgress: ReadProgress): P
       const page = await pdf.getPage(n);
       const content = await page.getTextContent();
       let pageText = itemsToLines(content.items as { str: string; transform: number[] }[]);
-      if (pageText.replace(/\s/g, "").length < MIN_TEXT_CHARS_PER_PAGE) {
-        // No real text on this page: it is a scan, so read it with OCR.
+      if (pageText.replace(/\s/g, "").length < MIN_TEXT_CHARS_PER_PAGE || readableShare(pageText) < 0.6) {
+        // No real (readable) text on this page: it is a scan or a scrambled font, so read it with OCR.
         onProgress(`Scanning page ${n} of ${pdf.numPages} (scanned page, slower)...`);
         const viewport = page.getViewport({ scale: 2.0 });
         const canvas = document.createElement("canvas");

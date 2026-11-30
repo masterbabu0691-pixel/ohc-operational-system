@@ -9,7 +9,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getLabParameterAliases, getLabQueue } from "@/actions/diagnostic-actions";
-import { checkPdfIdentityMatch, parseLabTextWithAliases, readLabReportText } from "@/lib/lab-reader";
+import { checkPdfIdentityMatch, parseLabTextWithAliases, pendingResultsNote, readLabReportText } from "@/lib/lab-reader";
 import { fileUrl, uploadClinicalFile } from "@/lib/upload-client";
 import type { LabParameter } from "@/lib/lab-params";
 
@@ -25,6 +25,10 @@ export type LabReadJob = {
   bloodGroup?: string;
   mismatch: boolean;
   mismatchNote: string;
+  /** e.g. "Result/s to follow" on an interim report. */
+  notice?: string;
+  /** This patient's tests that were not found on the report (type them, or add the lab's name in the Test Catalogue). */
+  notFound?: string[];
   error?: string;
 };
 
@@ -85,6 +89,8 @@ export function LabReadingProvider({ children }: { children: React.ReactNode }) 
       const parsed = parseLabTextWithAliases(text, library);
       const values: Record<string, string> = {};
       for (const k of fieldKeys) if (parsed[k]) values[k] = parsed[k];
+      const label = (k: string) => library.find((p) => p.canonicalKey === k)?.displayLabel || k;
+      const notFound = fieldKeys.filter((k) => !values[k]).map(label);
       const idCheck = checkPdfIdentityMatch(text, patient);
       setJobs((prev) => ({
         ...prev,
@@ -100,6 +106,8 @@ export function LabReadingProvider({ children }: { children: React.ReactNode }) 
           bloodGroup: parsed.bloodGroup,
           mismatch: idCheck.mismatch,
           mismatchNote: idCheck.note,
+          notice: pendingResultsNote(text),
+          notFound,
         },
       }));
     },

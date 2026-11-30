@@ -76,13 +76,14 @@ export const STANDARD_LAB_PARAMETERS: LabParameter[] = [
   P("vldl", "VLDL Cholesterol", "Blood Test", "mg/dL", { max: "30" }, ["VLDL CHOLESTEROL", "CHOLESTEROL, VLDL", "VLDL"]),
   P("tcHdlRatio", "Total Cholesterol / HDL Ratio", "Blood Test", "", { max: "5.0" }, ["TOTAL CHOLESTEROL/HDL RATIO", "TC/HDL RATIO", "CHOL/HDL RATIO", "TC/HDL"]),
   // --- Serology
+  P("zinc", "Zinc (Serum)", "Blood Test", "µg/dL", { min: "75", max: "291" }, ["ZINC, SERUM / PLASMA", "ZINC, SERUM", "SERUM ZINC", "S. ZINC", "ZINC"]),
   P("widal", "Widal Test", "Blood Test", "", { text: "Negative,Non reactive,Non-reactive" }, ["WIDAL PROFILE", "WIDAL TEST", "WIDAL"]),
   // --- Urine routine & microscopy
   P("urineColour", "Urine Colour", "Urine Test", "", { text: "Pale yellow,Yellow,Straw,Light yellow" }, ["COLOUR", "COLOR"]),
   P("urineAppearance", "Urine Appearance", "Urine Test", "", { text: "Clear" }, ["APPEARANCE", "TRANSPARENCY", "CLARITY"]),
   P("urinePh", "Urine pH", "Urine Test", "", { min: "4.6", max: "8.0" }, ["REACTION (PH)", "PH"]),
   P("urineSg", "Specific Gravity", "Urine Test", "", { min: "1.005", max: "1.030" }, ["SPECIFIC GRAVITY", "SP. GRAVITY", "SP.GRAVITY"]),
-  P("urineAlbumin", "Urine Albumin / Protein", "Urine Test", "", { text: NIL }, ["ALBUMIN", "PROTEIN"]),
+  P("urineAlbumin", "Urine Albumin / Protein", "Urine Test", "", { text: NIL }, ["ALBUMIN", "PROTEINS", "PROTEIN"]),
   P("urineSugar", "Urine Sugar", "Urine Test", "", { text: NIL }, ["SUGAR", "GLUCOSE"]),
   P("urineKetones", "Ketone Bodies", "Urine Test", "", { text: NIL }, ["KETONE BODIES", "KETONES", "ACETONE"]),
   P("urineBilirubin", "Urine Bilirubin", "Urine Test", "", { text: NIL }, ["BILE PIGMENTS", "BILIRUBIN"]),
@@ -111,6 +112,7 @@ export const STANDARD_LAB_TESTS: { code: string; name: string; subCategory: LabG
   { code: "SRV_CREATININE", name: "Serum Creatinine", subCategory: "Blood Test", fields: ["creatinine"] },
   { code: "SRV_UREA", name: "Blood Urea", subCategory: "Blood Test", fields: ["urea"] },
   { code: "SRV_URIC_ACID", name: "Serum Uric Acid", subCategory: "Blood Test", fields: ["uricAcid"] },
+  { code: "SRV_ZINC", name: "Zinc (Serum)", subCategory: "Blood Test", fields: ["zinc"] },
   { code: "SRV_WIDAL", name: "Widal Test", subCategory: "Blood Test", fields: ["widal"] },
   { code: "SRV_URINE_RM", name: "Urine Routine & Microscopy", subCategory: "Urine Test", fields: URINE_KEYS },
 ];

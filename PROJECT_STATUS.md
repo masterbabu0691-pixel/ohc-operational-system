@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
 **Last updated:** 30-11-2026 13:20 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 381 end-to-end checks + 292 unit tests + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
+**Tests:** 381 end-to-end checks + 298 unit tests + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
 
 ## Done
 | Area | What works | Commit |
@@ -18,9 +18,9 @@
 | Fix round 30-11 | Reception: double check-in blocked, "Edit details" (Reception 15 min / Coordinator until camp completed / Super Admin always, UHID never changes, logged). Phlebotomy: one Excel per handover batch (auto + Download), "not yet handed over" list. Diagnostics: name search, technician sees only own desk(s) (server-enforced), extra desks, Coordinator emergency desk change. Lab reading: result rows only, "(PLT)" / "Calculated" / "Serum …" fixed, blood group + Rh layouts; wrong-person check by printed "Patient Name" → red MISMATCH + "I checked, it's correct" (Lab + X-ray/ECG/PFT). Specialist: client/camp filter, search, report inside the page, Sign under it, Back/Next, ⚙ My signature | this commit (migration 0020) |
 
 ## Pending
-1. **Dr Lal PathLabs report sample** needed to tune the reader for the upcoming camp (owner to share 1–2 real PDFs).
+1. Lab reading tested on 7 Dr Lal PathLabs + 2 Healthians reports (30-11): specimen after name, symbol-font PDFs, interim "Result/s to follow" (range never taken as result), Widal sub-rows, blood group A +ve, Zinc test added (migration 0021). New lab = Super Admin adds its test names in the Test Catalogue; screen lists tests "not found on the report".
 2. Faster lists for X-ray/ECG, Lab, MRD, Office Doctor, Coordinator; camp ZIP in parts (Vercel 300 s limit); load-test save errors to investigate.
-3. **Live rollout – at the END of the project.** Database updates **0001 → 0020**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
+3. **Live rollout – at the END of the project.** Database updates **0001 → 0021**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
 4. Before Vercel: cloud file storage keys, server PDF engine, mail sender + `APP_BASE_URL`.
 5. Offline camp hub: ON HOLD (try dual-SIM 4G router + extenders first).
 

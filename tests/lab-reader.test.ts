@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkPdfIdentityMatch, itemsToLines, parseLabTextWithAliases } from "@/lib/lab-reader";
+import { checkPdfIdentityMatch, fixSymbolFontText, itemsToLines, parseLabTextWithAliases, pendingResultsNote } from "@/lib/lab-reader";
 
 /** Builds a tiny text PDF (like a lab's soft copy) with one line of text per entry. Fake data only. */
 function makeTextPdf(lines: { x: number; y: number; s: string }[]): Uint8Array {
@@ -87,6 +87,16 @@ describe("lab report reader", () => {
     expect(checkPdfIdentityMatch("Report for Trait study", { fullName: "Ravi Rai" }).mismatch).toBe(true);
     expect(checkPdfIdentityMatch("RAVI RAI 40Y", { fullName: "Ravi Rai" }).mismatch).toBe(false);
     expect(checkPdfIdentityMatch("ID VYOHC-2026-000001", { fullName: "Ravi Rai", uhid: "VYOHC-2026-000001" }).mismatch).toBe(false);
+  });
+
+  it("reads PDFs whose letters are stored in a symbol font (Lal PathLabs)", () => {
+    const shifted = Array.from("Name  :  DUMMY").map((c) => (c === " " ? " " : String.fromCharCode(c.charCodeAt(0) + 0xf000))).join("");
+    expect(fixSymbolFontText(shifted)).toBe("Name  :  DUMMY");
+  });
+
+  it("warns when the report says results are still to follow", () => {
+    expect(pendingResultsNote("…\nResult/s to follow:\nURINE EXAMINATION, ROUTINE")).toContain("URINE EXAMINATION, ROUTINE");
+    expect(pendingResultsNote("Haemoglobin 13.0")).toBe("");
   });
 
   it("finds a value on the next line when the PDF splits label and value", () => {

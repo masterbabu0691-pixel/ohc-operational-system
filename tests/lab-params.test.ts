@@ -162,6 +162,36 @@ describe("reading values from report text", () => {
     expect(bg("Blood Group  B+")).toBe("B +ve");
   });
 
+  // Dr Lal PathLabs layouts (sample reports, 30-11-2026), fake values.
+  it("Lal PathLabs: specimen printed after the test name", () => {
+    expect(parseLabTextWithAliases("ALT (SGPT), SERUM  35  U/L  10.00 - 49.00", lib).sgpt).toBe("35");
+    expect(parseLabTextWithAliases("GLUCOSE, RANDOM (R), PLASMA  70.00  mg/dL  70.00 - 140.00", lib).rbs).toBe("70.00");
+    expect(parseLabTextWithAliases("ZINC, SERUM / PLASMA  2.30  ug/dL  75.00 - 291.00", lib).zinc).toBe("2.30");
+    const cre = ["CREATININE, SERUM", "(Compensated Jaffe's reaction, IDMS traceable)", "Creatinine  1.60  mg/dL  0.55 - 1.02", "GFR Estimated  45.33  mL/min/1.73m2  <90"].join("\n");
+    expect(parseLabTextWithAliases(cre, lib).creatinine).toBe("1.60");
+  });
+
+  it("interim report ('Result/s to follow'): the normal-range column is never taken as a result", () => {
+    const text = ["Test Name  Results  Units  Bio. Ref. Interval", "Colour  Pale yellow", "(Visual Examination)", "Specific Gravity  1.001 - 1.030", "pH  5.0 - 8.0", "Proteins  Negative", "Pus Cells  0-5 WBC / hpf", "Result/s to follow:", "URINE EXAMINATION, ROUTINE; URINE, R/E"].join("\n");
+    const r = parseLabTextWithAliases(text, lib);
+    expect(r.urineSg).toBeUndefined();
+    expect(r.urinePh).toBeUndefined();
+    expect(r.urineColour).toBeUndefined();
+    expect(r.urinePusCells).toBeUndefined();
+  });
+
+  it("a next-line value is never another test's row", () => {
+    const text = ["URINE ROUTINE", "pH", "(Double Indicator)", "Proteins  Negative"].join("\n");
+    expect(parseLabTextWithAliases(text, lib).urinePh).toBeUndefined();
+  });
+
+  it("Widal heading with antigen sub-rows", () => {
+    const same = ["WIDAL Test (Slide Method)", "Salmonella Typhi-O Antigen  No Agglutination  Titre  <1:80", "Method: Slide agglutination method", "Salmonella Typhi-H Antigen  No Agglutination  Titre  <1:80"].join("\n");
+    expect(parseLabTextWithAliases(same, lib).widal).toBe("No Agglutination");
+    const mixed = ["WIDAL Test", "Salmonella Typhi-O Antigen  No Agglutination", "Salmonella Typhi-H Antigen  Agglutination 1:160"].join("\n");
+    expect(parseLabTextWithAliases(mixed, lib).widal).toBe("Typhi-H: Agglutination 1:160");
+  });
+
   it("leaves a parameter empty when the report does not contain it", () => {
     expect(parseLabTextWithAliases("Haemoglobin  13.2", lib).sgpt).toBeUndefined();
   });
