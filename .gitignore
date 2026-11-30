@@ -49,3 +49,6 @@ storage-data/
 
 # copied from node_modules at build time (scripts/copy-pdf-worker.mjs)
 /public/vendor/
+
+# Camp server (zero-internet camps): local database files – never commit
+camp-data/

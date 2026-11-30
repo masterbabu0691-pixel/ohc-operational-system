@@ -1,3 +1,4 @@
+import { sqlClient } from "./dbclient.mjs";
 // Applies SQL files to the TEST database only (connection taken from .env.branch).
 // Usage: node apply-sql.mjs <projectRoot> <mode> [sqlFile...]
 //   mode = "whole"  -> each file sent as ONE statement (for function bodies)
@@ -21,7 +22,7 @@ if (host(test.DATABASE_URL) === host(live.DIRECT_URL || live.DATABASE_URL)) {
   console.error("REFUSING: .env.branch points at the live database host.");
   process.exit(2);
 }
-const sql = neon(test.DATABASE_URL);
+const sql = sqlClient(require, test.DATABASE_URL);
 
 const stripComments = (t) => t.split(/\r?\n/).filter((l) => !/^\s*--/.test(l)).join("\n");
 

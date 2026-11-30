@@ -1,3 +1,4 @@
+import { sqlClient } from "./dbclient.mjs";
 // Empties the TEST database completely (drops and recreates the public schema) so it can be
 // rebuilt with a chosen schema. Refuses to run against the live database host.
 // Usage: node rebuild-test-schema.mjs <projectRoot>
@@ -18,7 +19,7 @@ if (h(test.DATABASE_URL) === h(live.DIRECT_URL || live.DATABASE_URL)) {
   console.error("REFUSING: .env.branch points at the live database host.");
   process.exit(2);
 }
-const sql = neon(test.DATABASE_URL);
+const sql = sqlClient(require, test.DATABASE_URL);
 await sql.query("DROP SCHEMA public CASCADE");
 await sql.query("CREATE SCHEMA public");
 await sql.query("GRANT ALL ON SCHEMA public TO public");

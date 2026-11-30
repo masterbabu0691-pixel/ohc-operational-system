@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 30-11-2026 13:20 IST · branch `phase-1-security` · latest commit `(see below)`
+**Last updated:** 30-11-2026 17:00 IST · branch `phase-1-security` · latest commit `(see below)`
 **Tests:** 381 end-to-end checks + 298 unit tests + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
 
 ## Done
@@ -22,7 +22,7 @@
 2. Faster lists for X-ray/ECG, Lab, MRD, Office Doctor, Coordinator; camp ZIP in parts (Vercel 300 s limit); load-test save errors to investigate.
 3. **Live rollout – at the END of the project.** Database updates **0001 → 0021**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
 4. Before Vercel: cloud file storage keys, server PDF engine, mail sender + `APP_BASE_URL`.
-5. Offline camp hub: ON HOLD (try dual-SIM 4G router + extenders first).
+5. **Zero-internet camp (in progress, owner 30-11):** step 1 DONE – whole system runs on a portable PostgreSQL 18.7 on this PC (UTF-8, UTC; `scripts/camp-server/local-db.mjs`), all 386 checks pass locally in ~70 s. Next: camp download + UHID block, phones via Wi-Fi, automatic sending + view-only online camp + "Camp finished", unused UHIDs returned, rehearsal. Laptop (16 GB) + router to buy.
 
 ## To test (owner)
 - Reception edit timings, per-batch handover Excel, PFT-only technician login, wrong-person PDF, specialist viewer on phone.

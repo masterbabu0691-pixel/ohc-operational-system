@@ -31,7 +31,7 @@ vi.mock("@/db", () => {
 });
 
 import { users, camps, employees } from "@/db/schema";
-import { AuthError, assertCampAccess, assertEmployeeInCamp, requireUser } from "@/lib/authz";
+import { AuthError, assertCampAccess, assertEmployeeInCamp, forgetCachedCamp, forgetCachedUser, requireUser } from "@/lib/authz";
 
 function userRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -51,6 +51,9 @@ function userRow(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  // Each case uses different fake rows: clear the short-lived user / camp memory.
+  forgetCachedUser();
+  forgetCachedCamp();
   state.session = { userId: "usr_1", role: "NURSE", tv: 0, name: "Test User", email: "t@example.com" };
   state.rows = new Map();
   state.rows.set(users, [userRow()]);

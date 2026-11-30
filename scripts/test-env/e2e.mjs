@@ -1,3 +1,4 @@
+import { sqlClient } from "./dbclient.mjs";
 // End-to-end Phase 1 + 2 acceptance test against the running app (TEST database only).
 // Calls real server actions over HTTP the same way the browser does.
 import fs from "fs";
@@ -22,7 +23,7 @@ if (hostOf(testEnv.DATABASE_URL) === hostOf(liveEnv.DIRECT_URL || liveEnv.DATABA
   console.error("REFUSING: .env.branch points at the live database host.");
   process.exit(2);
 }
-const testSql = neon(testEnv.DATABASE_URL);
+const testSql = sqlClient(require, testEnv.DATABASE_URL);
 // Retries a brief internet drop (DNS / connection reset) instead of crashing the whole run.
 const dbq = async (text, params = []) => {
   for (let i = 0; ; i++) {
@@ -630,6 +631,8 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const aq = await call("diagnostic-actions.getStationQueue", ["cmp_testA", "AUDIOMETRY"], { cookie: S.diag, path: "/diagnostics" });
   check("…and still not Audiometry", Array.isArray(aq.value) && aq.value.length === 0);
   await dbq("update users set assigned_station=null, extra_stations='[]' where id='usr_t_diag'");
+  // A direct database change (not through the Staff page) is seen by the server after its 15 s user memory.
+  await new Promise((r) => setTimeout(r, 16000));
   await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA2", "cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
   const later = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "CHEST_XRAY", serviceCode: "SRV_CHEST_XRAY", findingsSummary: "", attachLater: true }], { cookie: S.diag, path: "/diagnostics" });
   check("X-ray desk: 'Done – attach report later' saves without findings", later.value?.success === true, later.value?.error);

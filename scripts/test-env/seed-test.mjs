@@ -1,3 +1,4 @@
+import { sqlClient } from "./dbclient.mjs";
 // Seeds the TEST database (.env.branch) with clearly-labelled test data.
 // Refuses to run against the live database host. Writes test passwords to a scratchpad file.
 import { createRequire } from "module";
@@ -20,7 +21,7 @@ if (host(test.DATABASE_URL) === host(live.DIRECT_URL || live.DATABASE_URL)) {
   console.error("REFUSING: .env.branch points at the live database host.");
   process.exit(2);
 }
-const sql = neon(test.DATABASE_URL);
+const sql = sqlClient(require, test.DATABASE_URL);
 const q = (text, params = []) => sql.query(text, params);
 
 // --- Services (same catalogue as src/db/seed.ts)

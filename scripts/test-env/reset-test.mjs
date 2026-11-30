@@ -1,3 +1,4 @@
+import { sqlClient } from "./dbclient.mjs";
 import { createRequire } from "module"; import fs from "fs";
 const [root] = process.argv.slice(2);
 const require = createRequire(root + "/package.json"); const { neon } = require("@neondatabase/serverless");
@@ -5,7 +6,7 @@ const env = (f) => Object.fromEntries(fs.readFileSync(f, "utf8").split(/\r?\n/).
 const live = env(root + "/.env.local"), test = env(root + "/" + (process.env.TEST_ENV_FILE || ".env.branch"));
 const h = (u) => new URL(u).hostname.split(".")[0].replace("-pooler", "");
 if (h(test.DATABASE_URL) === h(live.DIRECT_URL || live.DATABASE_URL)) { console.error("REFUSING: live host"); process.exit(2); }
-const sql = neon(test.DATABASE_URL);
+const sql = sqlClient(require, test.DATABASE_URL);
 // Extra guard: only reset a database that clearly holds test data — seeded test clients,
 // clients created by the test scripts (names starting "TEST "), or the anonymised live copy.
 const anonymised = await sql
