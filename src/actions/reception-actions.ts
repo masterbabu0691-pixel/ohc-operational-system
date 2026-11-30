@@ -9,7 +9,7 @@ import { stationsForServiceStations } from "@/lib/station-routing";
 import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds, resolveIdentity } from "@/lib/visits";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
-import { assertCampAccess, requireUser } from "@/lib/authz";
+import { assertCampAccess, requireUser, assertCampWritable } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { COORDINATOR_ROLES, DOCTOR_ROLES, RECEPTION_ROLES, checkInEditDecision } from "@/lib/policy";
@@ -166,6 +166,8 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
     const camp = await assertCampAccess(actor, input.campId);
+    // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
+    await assertCampWritable(camp);
     const clientId = camp.clientId;
 
     const fullName = requireText(input.fullName, "Full name");
@@ -344,7 +346,8 @@ export async function editCheckedInDetails(input: {
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
-    await assertCampAccess(actor, input.campId);
+    // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
+    await assertCampWritable(await assertCampAccess(actor, input.campId));
     const reason = requireText(input.reason, "Reason for the change");
     const fullName = requireText(input.fullName, "Full name");
     const ageRaw = optionalNumber(input.age ?? null, "Age", CLINICAL_RANGES.age);

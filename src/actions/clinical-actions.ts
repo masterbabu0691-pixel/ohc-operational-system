@@ -36,8 +36,7 @@ import {
   requireStationRead,
   requireStationWrite,
   requireUser,
-  AuthError,
-} from "@/lib/authz";
+  AuthError, assertCampWritable } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
@@ -130,7 +129,9 @@ export async function receptionCheckIn(params: {
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
-    await assertEmployeeInCamp(actor, params.employeeId, params.campId);
+    const { camp: ciCamp } = await assertEmployeeInCamp(actor, params.employeeId, params.campId);
+    // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
+    await assertCampWritable(ciCamp);
     let validityMonths: number | null | undefined;
     if (params.validityMonths !== undefined) {
       try {

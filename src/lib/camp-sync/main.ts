@@ -1,0 +1,287 @@
+// MAIN SYSTEM side of zero-internet camps (owner decisions 30-11-2026).
+//  link     – a coordinator / Super Admin hands a camp to a camp server: secret key (hash stored), UHID block,
+//             camp becomes view-only online for camp-day desks.
+//  download – the camp server fetches the camp page by page (online replies are limited to ~4.5 MB).
+//  upload   – the camp server sends back changed rows (only rows of that camp are accepted).
+//  file     – report files, in parts of up to 3 MB.
+//  finish   – "Camp finished": last data in, camp unlocked, unused UHIDs returned (issued first afterwards).
+import crypto from "crypto";
+import bcrypt from "bcryptjs";
+import { nanoid } from "nanoid";
+import { eq, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { campOfflineLinks, camps, files, users, uhidSpareRanges } from "@/db/schema";
+import { writeAudit } from "@/lib/audit";
+import { forgetCachedCamp } from "@/lib/authz";
+import { canAccessClient } from "@/lib/policy";
+import { getStorage, sha256Hex, MAX_UPLOAD_BYTES } from "@/lib/storage";
+import { UPLOAD_TABLES, campScope, rows, uhidNumber, upsertRows, withTransaction, type Row, type UploadTable } from "./core";
+
+export const SYNC_PAGE = 2000;
+const LINK_ROLES = new Set(["SUPER_ADMIN", "CAMP_COORDINATOR"]);
+const hash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
+
+export class SyncError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+type LinkRow = typeof campOfflineLinks.$inferSelect;
+
+/** Coordinator / Super Admin credentials of the MAIN system (same lock-out rule as the login page). */
+export async function verifyLinker(email: string, password: string) {
+  const u = (await db.select().from(users).where(eq(users.email, String(email || "").toLowerCase().trim())).limit(1))[0];
+  if (!u || !u.isActive) throw new SyncError(401, "Wrong email or password.");
+  if (u.lockedUntil && u.lockedUntil > new Date()) throw new SyncError(401, "This account is locked. Try again later or ask the Super Admin.");
+  if (!(await bcrypt.compare(String(password || ""), u.passwordHash))) {
+    const attempts = (u.failedAttempts ?? 0) + 1;
+    await db
+      .update(users)
+      .set(attempts >= 5 ? { failedAttempts: attempts, lockedUntil: new Date(Date.now() + 30 * 60_000) } : { failedAttempts: attempts })
+      .where(eq(users.id, u.id));
+    throw new SyncError(401, "Wrong email or password.");
+  }
+  if (!LINK_ROLES.has(u.role)) throw new SyncError(403, "Only the Camp Coordinator or Super Admin can move a camp to a camp server.");
+  return u;
+}
+
+/** Camps this person may move to a camp server (active, not completed, not already on a camp server). */
+export async function linkableCamps(u: { role: string; assignedClientId: string | null }) {
+  const list = await rows<{ id: string; name: string; client_id: string; client_name: string; offline_link_id: string | null; completed_at: string | null; status: string }>(
+    sql`select c.id, c.name, c.client_id, k.name as client_name, c.offline_link_id, c.completed_at, c.status
+        from camps c join clients k on k.id = c.client_id where c.status <> 'ARCHIVED_DEMO' order by c.created_at desc`
+  );
+  return list
+    .filter((c) => canAccessClient(u as never, c.client_id))
+    .map((c) => ({ id: c.id, name: c.name, clientName: c.client_name, available: !c.offline_link_id && !c.completed_at, onCampServer: Boolean(c.offline_link_id) }));
+}
+
+/** Hands a camp to a camp server: secret key + UHID block; camp-day desks online become view-only. */
+export async function createLink(u: typeof users.$inferSelect, campId: string) {
+  const camp = (await db.select().from(camps).where(eq(camps.id, campId)).limit(1))[0];
+  if (!camp) throw new SyncError(404, "Camp not found.");
+  if (!canAccessClient(u as never, camp.clientId)) throw new SyncError(403, "You cannot access this camp.");
+  if (camp.offlineLinkId) throw new SyncError(409, "This camp is already on a camp server. Finish it there first (or the Super Admin can unlock it).");
+  if (camp.completedAt) throw new SyncError(409, "This camp is already marked completed.");
+
+  // UHID block: people still without a permanent UHID + 30 % (walk-ins) + 20, at least 50 (owner 30-11-2026).
+  const need = (await rows<{ n: number }>(sql`select count(*)::int as n from employees where camp_id = ${campId} and (uhid is null or uhid like 'PRE-%')`))[0]?.n ?? 0;
+  const size = Math.max(50, Math.ceil(need * 1.3) + 20);
+  const token = crypto.randomBytes(32).toString("base64url");
+  const linkId = `col_${nanoid(12)}`;
+  const year = new Date().getFullYear();
+
+  const block = await withTransaction(async (tx) => {
+    const r = await rows<{ current_val: number }>(
+      sql`insert into uhid_sequence (year, current_val) values (${year}, ${size})
+          on conflict (year) do update set current_val = uhid_sequence.current_val + ${size}
+          returning current_val`,
+      tx
+    );
+    const to = Number(r[0].current_val);
+    const from = to - size + 1;
+    await tx.insert(campOfflineLinks).values({
+      id: linkId,
+      campId,
+      tokenHash: hash(token),
+      uhidYear: year,
+      uhidFrom: from,
+      uhidTo: to,
+      createdById: u.id,
+      createdByName: u.name,
+    });
+    const locked = await tx
+      .update(camps)
+      .set({ offlineLinkId: linkId, offlineSince: new Date() })
+      .where(sql`${camps.id} = ${campId} and ${camps.offlineLinkId} is null`)
+      .returning({ id: camps.id });
+    if (!locked.length) throw new SyncError(409, "This camp was just moved to another camp server.");
+    return { from, to };
+  });
+  forgetCachedCamp(campId);
+  await writeAudit(u, {
+    action: "CAMP_MOVED_TO_CAMP_SERVER",
+    entityType: "CAMP",
+    entityId: campId,
+    newState: { linkId, uhidYear: year, uhidFrom: block.from, uhidTo: block.to },
+  });
+  return { token, linkId, campId, campName: camp.name, uhidYear: year, uhidFrom: block.from, uhidTo: block.to };
+}
+
+/** The active link for a camp server's secret key, or an error. */
+export async function linkFromRequest(req: Request): Promise<LinkRow> {
+  const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!token) throw new SyncError(401, "Missing camp server key.");
+  const link = (await db.select().from(campOfflineLinks).where(eq(campOfflineLinks.tokenHash, hash(token))).limit(1))[0];
+  if (!link) throw new SyncError(401, "Unknown camp server key.");
+  if (link.status !== "ACTIVE") throw new SyncError(410, link.status === "FINISHED" ? "This camp is already finished." : "This camp server was unlinked by the Super Admin.");
+  return link;
+}
+
+// ---------------------------------------------------------------- download (page by page)
+type PageSpec = { table: string; where: (campId: string, clientId: string) => ReturnType<typeof sql> };
+export const DOWNLOAD_TABLES: PageSpec[] = [
+  { table: "users", where: () => sql`is_active` },
+  { table: "services", where: () => sql`true` },
+  { table: "lab_parameter_aliases", where: () => sql`true` },
+  { table: "system_settings", where: () => sql`key <> 'camp.server.v1'` },
+  { table: "clients", where: (_c, k) => sql`id = ${k}` },
+  { table: "agencies", where: (_c, k) => sql`client_id = ${k}` },
+  { table: "client_packages", where: (_c, k) => sql`client_id = ${k}` },
+  { table: "camps", where: (c) => sql`id = ${c}` },
+  // Everyone of this company (walk-ins are matched to the same person / UHID, as online).
+  { table: "persons", where: (c, k) => sql`id in (select person_id from client_employees where client_id = ${k}) or ${campScope("persons", c, k)}` },
+  { table: "client_employees", where: (_c, k) => sql`client_id = ${k}` },
+  { table: "employees", where: (c) => sql`camp_id = ${c}` },
+  { table: "station_checklist", where: (c) => sql`camp_id = ${c}` },
+  { table: "field_doctor_exams", where: (c) => sql`camp_id = ${c}` },
+  { table: "diagnostic_records", where: (c) => sql`camp_id = ${c}` },
+  { table: "phlebotomy_handovers", where: (c) => sql`camp_id = ${c}` },
+  { table: "correction_requests", where: (c) => sql`camp_id = ${c}` },
+  { table: "staff_attendance", where: (c) => sql`camp_id = ${c}` },
+  { table: "files", where: (c) => sql`camp_id = ${c}` },
+];
+
+export async function downloadPage(link: LinkRow, table: string, offset: number) {
+  const spec = DOWNLOAD_TABLES.find((t) => t.table === table);
+  if (!spec) throw new SyncError(400, "Unknown table.");
+  const camp = (await db.select({ clientId: camps.clientId }).from(camps).where(eq(camps.id, link.campId)).limit(1))[0];
+  const list = await rows<{ row: Row }>(
+    sql`select to_jsonb(t) as row from ${sql.raw(`"${table}"`)} t where ${spec.where(link.campId, camp.clientId)}
+        order by ${sql.raw(table === "system_settings" ? "key" : "id")} limit ${SYNC_PAGE} offset ${Math.max(0, offset)}`
+  );
+  return { table, rows: list.map((r) => r.row), done: list.length < SYNC_PAGE };
+}
+
+// ---------------------------------------------------------------- upload
+/** Writes a camp server's changed rows. Only rows of the linked camp (and its people) are accepted. */
+export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTable, Row[]>>, auditRows: Row[] = []) {
+  const camp = (await db.select({ clientId: camps.clientId }).from(camps).where(eq(camps.id, link.campId)).limit(1))[0];
+  const counts: Record<string, number> = {};
+  for (const t of Object.keys(tables)) if (!(UPLOAD_TABLES as readonly string[]).includes(t)) throw new SyncError(400, `Table not allowed: ${t}`);
+
+  // People in this batch must be people of this camp (in the batch, or already online).
+  const batchPersonIds = new Set((tables.employees ?? []).map((e) => String(e.person_id ?? "")).filter(Boolean));
+  for (const [t, list] of Object.entries(tables) as [UploadTable, Row[]][]) {
+    for (const r of list ?? []) {
+      if (t === "persons") continue;
+      if (t === "client_employees") {
+        if (r.client_id !== camp.clientId) throw new SyncError(403, "A person link belongs to another company.");
+      } else if (r.camp_id !== link.campId) {
+        throw new SyncError(403, `A ${t} row belongs to another camp.`);
+      }
+    }
+  }
+  const personIds = (tables.persons ?? []).map((p) => String(p.id));
+  if (personIds.length) {
+    const known = new Set(
+      (await rows<{ person_id: string }>(sql`select person_id from employees where camp_id = ${link.campId}
+            and person_id in (select jsonb_array_elements_text(${JSON.stringify(personIds)}::jsonb))`)).map((r) => r.person_id)
+    );
+    // A person already in the main system may only be changed when they are in this camp; a brand-new person
+    // (a walk-in registered at the camp) is added – their visit arrives in the next batch.
+    const existing = new Set(
+      (await rows<{ id: string }>(sql`select id from persons where id in (select jsonb_array_elements_text(${JSON.stringify(personIds)}::jsonb))`)).map((r) => r.id)
+    );
+    for (const id of personIds) {
+      if (existing.has(id) && !batchPersonIds.has(id) && !known.has(id)) throw new SyncError(403, "A person in the upload is not in this camp.");
+    }
+  }
+
+  await withTransaction(async (tx) => {
+    for (const t of UPLOAD_TABLES) {
+      const list = tables[t];
+      if (list?.length) counts[t] = await upsertRows(tx, t, list);
+    }
+    if (auditRows.length) {
+      // Activity log of the camp server: added (never changes existing entries); its own numbering is dropped.
+      const clean = auditRows.map((r) => {
+        const rest: Row = { ...r };
+        delete rest.id;
+        return { ...rest, new_state: { ...((rest.new_state as object) ?? {}), via: "camp server" } };
+      });
+      const cols = ["user_id", "user_role", "action", "entity_type", "entity_id", "previous_state", "new_state", "ip_address", "user_agent", "timestamp"];
+      await tx.execute(
+        sql`insert into audit_logs (${sql.raw(cols.join(", "))})
+            select ${sql.raw(cols.map((c) => `r.${c}`).join(", "))} from jsonb_populate_recordset(null::audit_logs, ${JSON.stringify(clean)}::jsonb) r`
+      );
+      counts.audit_logs = clean.length;
+    }
+    await tx
+      .update(campOfflineLinks)
+      .set({ lastSyncAt: new Date(), lastSyncSummary: counts })
+      .where(eq(campOfflineLinks.id, link.id));
+  });
+  return counts;
+}
+
+// ---------------------------------------------------------------- files (parts of up to 3 MB)
+export const FILE_PART_BYTES = 3 * 1024 * 1024;
+const partBuffers = new Map<string, { parts: Buffer[]; at: number }>();
+
+/**
+ * Stores one part of a report file; on the last part the file is checked (size, SHA-256), stored and its
+ * row written. Parts are kept in memory for 30 minutes (a camp server sends them one after another).
+ */
+export async function receiveFilePart(link: LinkRow, meta: Row, part: number, parts: number, bytes: Buffer) {
+  if (meta.camp_id !== link.campId) throw new SyncError(403, "This file belongs to another camp.");
+  const fileId = String(meta.id || "");
+  if (!/^[A-Za-z0-9_-]{5,64}$/.test(fileId)) throw new SyncError(400, "Bad file id.");
+  const already = (await db.select({ id: files.id }).from(files).where(eq(files.id, fileId)).limit(1))[0];
+  if (already) {
+    await withTransaction((tx) => upsertRows(tx, "files", [meta]));
+    return { stored: false, done: true };
+  }
+  const key = `${link.id}:${fileId}`;
+  const now = Date.now();
+  for (const [k, v] of partBuffers) if (now - v.at > 30 * 60_000) partBuffers.delete(k);
+  const entry = partBuffers.get(key) ?? { parts: [], at: now };
+  entry.parts[part] = bytes;
+  entry.at = now;
+  partBuffers.set(key, entry);
+  if (part < parts - 1) return { stored: false, done: false };
+
+  const all = Buffer.concat(entry.parts.slice(0, parts).map((b) => b ?? Buffer.alloc(0)));
+  partBuffers.delete(key);
+  if (all.length > MAX_UPLOAD_BYTES) throw new SyncError(413, "File too large.");
+  if (meta.sha256 && sha256Hex(all) !== meta.sha256) throw new SyncError(422, "File arrived damaged; it will be sent again.");
+  try {
+    await getStorage().put(String(meta.storage_key), all);
+  } catch (e) {
+    if (!/EEXIST/.test(String(e))) throw e; // the same file was stored by an earlier attempt
+  }
+  await withTransaction((tx) => upsertRows(tx, "files", [meta]));
+  return { stored: true, done: true };
+}
+
+// ---------------------------------------------------------------- finish
+/** "Camp finished": unlock the camp online and return the unused UHIDs (issued first from now on). */
+export async function finishLink(link: LinkRow, byName: string) {
+  const issued = await rows<{ uhid: string }>(
+    sql`select uhid from persons where uhid like ${`VYOHC-${link.uhidYear}-%`}
+        union select uhid from employees where uhid like ${`VYOHC-${link.uhidYear}-%`}`
+  );
+  let usedMax = link.uhidFrom - 1;
+  for (const r of issued) {
+    const n = uhidNumber(r.uhid, link.uhidYear);
+    if (n !== null && n >= link.uhidFrom && n <= link.uhidTo && n > usedMax) usedMax = n;
+  }
+  const returned = usedMax < link.uhidTo ? { from: usedMax + 1, to: link.uhidTo } : null;
+  await withTransaction(async (tx) => {
+    if (returned) {
+      await tx.insert(uhidSpareRanges).values({ year: link.uhidYear, fromVal: returned.from, toVal: returned.to, sourceLinkId: link.id });
+    }
+    await tx
+      .update(campOfflineLinks)
+      .set({ status: "FINISHED", finishedAt: new Date(), finishedByName: byName, returnedFrom: returned?.from ?? null, returnedTo: returned?.to ?? null })
+      .where(eq(campOfflineLinks.id, link.id));
+    await tx.update(camps).set({ offlineLinkId: null, offlineSince: null }).where(eq(camps.id, link.campId));
+  });
+  forgetCachedCamp(link.campId);
+  await writeAudit(
+    { id: link.createdById, role: "CAMP_COORDINATOR" },
+    { action: "CAMP_BACK_FROM_CAMP_SERVER", entityType: "CAMP", entityId: link.campId, newState: { linkId: link.id, finishedBy: byName, returned } }
+  );
+  return { returned, usedMax };
+}

@@ -11,7 +11,7 @@ import { and, eq, ilike, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { agencies, employees, stationChecklist } from "@/db/schema";
-import { assertCampAccess, assertEmployeeInCamp, requireUser } from "@/lib/authz";
+import { assertCampAccess, assertEmployeeInCamp, requireUser, assertCampWritable } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { EXIT_DESK_ROLES, OVERSIGHT_READ_ROLES, UNLOCK_APPROVER_ROLES } from "@/lib/policy";
 import { ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
@@ -117,7 +117,8 @@ export async function findVisitsForExit(campId: string, query: string) {
 export async function confirmExit(params: { employeeId: string; campId: string; reason?: string }) {
   try {
     const user = await requireUser(EXIT_DESK_ROLES);
-    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
+    await assertCampWritable((await assertEmployeeInCamp(user, params.employeeId, params.campId)).camp);
 
     const visit = (
       await db
@@ -168,7 +169,8 @@ export async function confirmExit(params: { employeeId: string; campId: string; 
 export async function reopenVisitAfterExit(params: { employeeId: string; campId: string; reason: string }) {
   try {
     const user = await requireUser(UNLOCK_APPROVER_ROLES);
-    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
+    await assertCampWritable((await assertEmployeeInCamp(user, params.employeeId, params.campId)).camp);
     const reason = requireText(params.reason, "Reason");
     const previous = (
       await db

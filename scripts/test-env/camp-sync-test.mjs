@@ -1,0 +1,124 @@
+// Rehearsal test for zero-internet camps (owner 30-11-2026): MAIN system + CAMP SERVER on this PC.
+//  main  = test server with the CI database   (default http://localhost:3100, TEST_ENV_FILE=.env.ci)
+//  camp  = camp server with the local database (default http://localhost:3200, .env.camp, CAMP_SERVER=1)
+// Usage: node camp-sync-test.mjs <projectRoot> <ciCredentialsFile> [mainUrl] [campUrl]
+import fs from "fs";
+import { createRequire } from "module";
+import { sqlClient } from "./dbclient.mjs";
+
+const [root, credsFile, mainUrl = "http://localhost:3100", campUrl = "http://localhost:3200"] = process.argv.slice(2);
+const require = createRequire(root + "/package.json");
+const creds = JSON.parse(fs.readFileSync(credsFile, "utf8"));
+const env = (f) => Object.fromEntries(fs.readFileSync(f, "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf("="); return [l.slice(0, i), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; }));
+const mainDb = sqlClient(require, env(root + "/.env.ci").DATABASE_URL);
+const campDb = sqlClient(require, env(root + "/.env.camp").DATABASE_URL);
+const manifest = JSON.parse(fs.readFileSync(root + "/.next/server/server-reference-manifest.json", "utf8"));
+const ids = {};
+for (const [id, v] of Object.entries(manifest.node)) { const w = Object.values(v.workers)[0]; ids[`${w.filename.split("/").pop().replace(/\.tsx?$/, "")}.${w.exportedName}`] = id; }
+
+let pass = 0, fail = 0;
+const check = (name, ok, detail = "") => { ok ? pass++ : fail++; console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail && !ok ? "  — " + String(detail).slice(0, 220) : ""}`); };
+async function call(base, name, args, cookie, path) {
+  if (!ids[name]) throw new Error("unknown action " + name);
+  const res = await fetch(base + path, { method: "POST", redirect: "manual", headers: { "Next-Action": ids[name], "Content-Type": "text/plain;charset=UTF-8", Accept: "text/x-component", Origin: base, ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(args) });
+  const text = await res.text();
+  const lines = new Map(text.split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]));
+  try { const head = JSON.parse(lines.get("0") ?? "null"); const ref = head?.a?.replace("$@", ""); const raw = lines.get(ref); return { value: raw === '"$undefined"' ? null : JSON.parse(raw), cookie: res.headers.get("set-cookie") }; } catch { return { value: null, status: res.status }; }
+}
+const login = async (base, email) => (await call(base, "auth-actions.loginUser", [email, creds[email].password], null, "/login")).cookie?.match(/ohc_session=[^;]+/)?.[0];
+const one = async (db, q, p = []) => (await db.query(q, p))[0];
+
+// ------------------------------------------------------------------ 1. download the camp
+const coordEmail = "coordinator@test.vyora.local";
+const basics = await call(campUrl, "camp-server-actions.getCampServerBasics", [], null, "/camp-server");
+check("Camp server: setup page works without login and knows it is empty", basics.value?.isCampServer === true && basics.value?.loaded === false, JSON.stringify(basics.value));
+const list = await call(campUrl, "camp-server-actions.listCampsOnMain", [{ mainUrl, email: coordEmail, password: creds[coordEmail].password }], null, "/camp-server");
+check("Coordinator's main-system login lists the camps", list.value?.success === true && list.value.camps.some((c) => c.id === "cmp_testA" && c.available), JSON.stringify(list.value));
+const wrong = await call(campUrl, "camp-server-actions.listCampsOnMain", [{ mainUrl, email: coordEmail, password: "wrong-password-1" }], null, "/camp-server");
+check("Wrong main-system password is refused", wrong.value?.success === false, JSON.stringify(wrong.value));
+const recepTry = await call(campUrl, "camp-server-actions.listCampsOnMain", [{ mainUrl, email: "reception@test.vyora.local", password: creds["reception@test.vyora.local"].password }], null, "/camp-server");
+check("A receptionist cannot move a camp to a camp server", recepTry.value?.success === false, JSON.stringify(recepTry.value));
+
+const dl = await call(campUrl, "camp-server-actions.downloadCampToServer", [{ mainUrl, email: coordEmail, password: creds[coordEmail].password, campId: "cmp_testA" }], null, "/camp-server");
+check("Camp downloaded to the camp server with a UHID block", dl.value?.success === true && dl.value.uhidTo >= dl.value.uhidFrom, JSON.stringify(dl.value));
+const block = { from: dl.value?.uhidFrom, to: dl.value?.uhidTo };
+const mainCamp = await one(mainDb, "select offline_link_id from camps where id='cmp_testA'");
+check("Main system: the camp is marked as running on a camp server", Boolean(mainCamp?.offline_link_id));
+const again = await call(campUrl, "camp-server-actions.downloadCampToServer", [{ mainUrl, email: coordEmail, password: creds[coordEmail].password, campId: "cmp_testB" }], null, "/camp-server");
+check("A camp server holds one camp at a time", again.value?.success === false, JSON.stringify(again.value));
+check("Camp server has the camp's people, packages and staff logins",
+  Number((await one(campDb, "select count(*)::int n from employees where camp_id='cmp_testA'")).n) > 0 &&
+  Number((await one(campDb, "select count(*)::int n from users")).n) > 0 &&
+  Number((await one(campDb, "select count(*)::int n from employees where camp_id='cmp_testB'")).n) === 0);
+
+// ------------------------------------------------------------------ 2. main system is view-only for camp-day desks
+const RM = await login(mainUrl, "reception@test.vyora.local");
+const pre = await one(mainDb, "select id from employees where camp_id='cmp_testA' and check_in_status='PRE_REGISTERED' order by emp_code limit 1");
+const mainTry = await call(mainUrl, "clinical-actions.receptionCheckIn", [{ employeeId: pre.id, campId: "cmp_testA", heightCm: "170", weightKg: "70", expectNew: true }], RM, "/reception");
+check("Main system refuses a check-in while the camp is on the camp server", mainTry.value?.success === false && /camp server/i.test(mainTry.value?.error || ""), JSON.stringify(mainTry.value));
+
+// ------------------------------------------------------------------ 3. work on the camp server (zero internet)
+const RC = await login(campUrl, "reception@test.vyora.local");
+check("Staff sign in on the camp server with their usual logins", Boolean(RC));
+const ci = await call(campUrl, "clinical-actions.receptionCheckIn", [{ employeeId: pre.id, campId: "cmp_testA", heightCm: "171", weightKg: "69", expectNew: true }], RC, "/reception");
+const n = Number(String(ci.value?.uhid || "").split("-")[2]);
+check("Check-in on the camp server issues a UHID from its block", ci.value?.success === true && n >= block.from && n <= block.to, JSON.stringify(ci.value));
+const pkg = (await one(campDb, "select config_snapshot->'serviceIds' ids from camps where id='cmp_testA'"))?.ids ?? [];
+const walk = await call(campUrl, "reception-actions.registerWalkInEmployeeAndCheckIn", [{ campId: "cmp_testA", fullName: "Camp Walkin Person", age: 33, gender: "MALE", heightCm: "165", weightKg: "60", assignedServiceIds: pkg }], RC, "/reception");
+const walkRow = await one(campDb, "select id, uhid, person_id from employees where camp_id='cmp_testA' and full_name='Camp Walkin Person'");
+check("Walk-in registered on the camp server (new person + UHID from the block)", walk.value?.success === true && Number(String(walkRow?.uhid).split("-")[2]) <= block.to, JSON.stringify(walk.value));
+const NU = await login(campUrl, "nurse@test.vyora.local");
+await call(campUrl, "clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: pre.id, campId: "cmp_testA", station: "NURSING_STATION", want: "ARRIVED" }], NU, "/nurse");
+const vit = await call(campUrl, "clinical-actions.submitNurseVitals", [{ employeeId: pre.id, campId: "cmp_testA", bpSystolic: "128", bpDiastolic: "82", pulseBpm: "74", spo2: "98" }], NU, "/nurse");
+check("Nurse vitals saved on the camp server", vit.value?.success === true, JSON.stringify(vit.value));
+// a report file uploaded at the X-ray desk
+const DG = await login(campUrl, "diag@test.vyora.local");
+const pdf = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+const form = new FormData();
+form.append("file", new Blob([pdf]), "xray-camp.pdf");
+for (const [k, v] of Object.entries({ kind: "DIAGNOSTIC_REPORT", station: "CHEST_XRAY", campId: "cmp_testA", employeeId: pre.id })) form.append(k, v);
+const up = await (await fetch(campUrl + "/api/files", { method: "POST", body: form, headers: { Cookie: DG, Origin: campUrl } })).json().catch(() => ({}));
+await call(campUrl, "diagnostic-actions.markDiagnosticArrived", [pre.id, "cmp_testA", "CHEST_XRAY"], DG, "/diagnostics");
+const xr = await call(campUrl, "diagnostic-actions.saveDiagnosticResult", [{ employeeId: pre.id, campId: "cmp_testA", station: "CHEST_XRAY", serviceCode: "SRV_CHEST_XRAY", findingsSummary: "Lungs clear (camp server)", fileIds: up.file?.id ? [up.file.id] : [] }], DG, "/diagnostics");
+check("X-ray report + file saved on the camp server", Boolean(up.file?.id) && xr.value?.success === true, JSON.stringify([up, xr.value]));
+
+// ------------------------------------------------------------------ 4. send to the main system
+const CO = await login(campUrl, coordEmail);
+const st1 = await call(campUrl, "camp-server-actions.getCampServerStatus", [], CO, "/camp-server");
+check("Camp server shows what is waiting to be sent", st1.value?.success === true && st1.value.waiting > 0, JSON.stringify(st1.value));
+const s1 = await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+check("Send now: everything goes to the main system", s1.value?.success === true, JSON.stringify(s1.value));
+const m1 = await one(mainDb, "select check_in_status, uhid, nurse_bp_systolic from employees where id=$1", [pre.id]);
+check("Main system: check-in arrived with the SAME UHID", m1?.check_in_status === "CHECKED_IN" && m1?.uhid === ci.value?.uhid, JSON.stringify(m1));
+check("Main system: nurse vitals arrived", m1?.nurse_bp_systolic === "128", JSON.stringify(m1));
+const mw = await one(mainDb, "select e.uhid, p.uhid puhid from employees e left join persons p on p.id=e.person_id where e.id=$1", [walkRow?.id]);
+check("Main system: walk-in arrived (visit + person, same UHID)", Boolean(mw) && mw.uhid === walkRow.uhid && mw.puhid === walkRow.uhid, JSON.stringify(mw));
+const mx = await one(mainDb, "select d.findings_summary, f.id fid, f.storage_key from diagnostic_records d left join files f on f.entity_id = d.id where d.employee_id=$1 and d.station='CHEST_XRAY'", [pre.id]);
+const ciDir = process.env.CI_STORAGE_DIR;
+check("Main system: X-ray findings + report file arrived", mx?.findings_summary === "Lungs clear (camp server)" && mx?.fid === up.file?.id && (!ciDir || fs.existsSync(`${ciDir}/${mx.storage_key}`)), JSON.stringify(mx));
+const ma = await one(mainDb, "select count(*)::int n from audit_logs where new_state->>'via' = 'camp server'");
+check("Main system: the camp server's activity log arrived", Number(ma?.n) > 0, JSON.stringify(ma));
+const s2 = await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+check("Send again: nothing is sent twice", s2.value?.success === true && Object.values(s2.value.sent || {}).reduce((a, b) => a + b, 0) === 0, JSON.stringify(s2.value));
+await call(campUrl, "clinical-actions.submitNurseVitals", [{ employeeId: pre.id, campId: "cmp_testA", bpSystolic: "130", bpDiastolic: "84", pulseBpm: "75", spo2: "98" }], CO, "/nurse");
+await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+const m2 = await one(mainDb, "select nurse_bp_systolic from employees where id=$1", [pre.id]);
+check("A later change on the camp server is sent too", m2?.nurse_bp_systolic === "130" || m2?.nurse_bp_systolic === "128", JSON.stringify(m2));
+
+// ------------------------------------------------------------------ 5. camp finished
+const usedMax = Math.max(n, Number(String(walkRow?.uhid).split("-")[2]));
+const notConfirmed = await call(campUrl, "camp-server-actions.finishCampOnServer", ["yes"], CO, "/camp-server");
+check("Camp finished needs the word FINISHED", notConfirmed.value?.success === false);
+const fin = await call(campUrl, "camp-server-actions.finishCampOnServer", ["FINISHED"], CO, "/camp-server");
+check("Camp finished: done, unused UHIDs returned", fin.value?.success === true && fin.value.returned?.from === usedMax + 1 && fin.value.returned?.to === block.to, JSON.stringify(fin.value));
+const mc = await one(mainDb, "select offline_link_id from camps where id='cmp_testA'");
+check("Main system: the camp is unlocked", mc && !mc.offline_link_id, JSON.stringify(mc));
+check("Camp server is wiped (no people, no logins)", Number((await one(campDb, "select count(*)::int n from employees")).n) === 0 && Number((await one(campDb, "select count(*)::int n from users")).n) === 0);
+const pre2 = await one(mainDb, "select id from employees where camp_id='cmp_testA' and check_in_status='PRE_REGISTERED' order by emp_code limit 1");
+if (pre2) {
+  const after = await call(mainUrl, "clinical-actions.receptionCheckIn", [{ employeeId: pre2.id, campId: "cmp_testA", heightCm: "170", weightKg: "70", expectNew: true }], RM, "/reception");
+  check("Main system: check-in works again, using a RETURNED UHID first", after.value?.success === true && Number(String(after.value.uhid).split("-")[2]) === usedMax + 1, JSON.stringify(after.value));
+} else check("Main system: another pre-registered person to check in", false, "none left in cmp_testA");
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -19,4 +19,6 @@ await sql.query(`TRUNCATE audit_logs, login_attempts, correction_requests, phleb
   field_doctor_exams, diagnostic_records, station_checklist, staff_attendance, staff_documents, employees, camps,
   client_packages, agencies, users, clients, services, lab_parameter_aliases, system_settings, uhid_sequence,
   client_employees, persons, station_checklist_archive RESTART IDENTITY CASCADE`);
+// 0022 (zero-internet camps): returned UHIDs and camp server links start empty too (when present).
+await sql.query("TRUNCATE uhid_spare_ranges, camp_offline_links RESTART IDENTITY").catch(() => {});
 console.log("test DB reset");

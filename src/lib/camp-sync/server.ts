@@ -1,0 +1,293 @@
+// CAMP SERVER side of zero-internet camps (owner decisions 30-11-2026).
+//  download – the coordinator moves a camp from the main system onto this camp server (people, packages,
+//             desks, settings, staff logins) together with its UHID block.
+//  sync     – whenever the main system can be reached, everything that changed here is sent automatically
+//             (people first, then their desk records, then report files). Safe to repeat.
+//  finish   – "Camp finished": last send, the main system unlocks the camp and takes back unused UHIDs,
+//             then the camp data is wiped from this camp server.
+import { sql } from "drizzle-orm";
+import { db } from "@/db";
+import { getStorage } from "@/lib/storage";
+import { UPLOAD_TABLES, campScope, jsonRows, rows, upsertRows, withTransaction, type Row, type UploadTable } from "./core";
+
+export const CONFIG_KEY = "camp.server.v1";
+const FILE_PART = 3 * 1024 * 1024;
+const BATCH_ROWS = 300;
+
+export type CampServerConfig = {
+  mainUrl: string;
+  token: string;
+  linkId: string;
+  campId: string;
+  campName: string;
+  clientId: string;
+  uhidYear: number;
+  uhidFrom: number;
+  uhidTo: number;
+  downloadedAt: string;
+  downloadedBy: string;
+  lastSyncAt?: string | null;
+  lastSyncOk?: boolean;
+  lastError?: string | null;
+};
+
+export async function getConfig(): Promise<CampServerConfig | null> {
+  const r = await rows<{ value: CampServerConfig }>(sql`select value from system_settings where key = ${CONFIG_KEY}`);
+  return r[0]?.value ?? null;
+}
+async function saveConfig(c: CampServerConfig | null) {
+  if (!c) {
+    await db.execute(sql`delete from system_settings where key = ${CONFIG_KEY}`);
+    return;
+  }
+  await db.execute(
+    sql`insert into system_settings (key, value, updated_at) values (${CONFIG_KEY}, ${JSON.stringify(c)}::jsonb, now())
+        on conflict (key) do update set value = excluded.value, updated_at = now()`
+  );
+}
+
+export function defaultMainUrl() {
+  return (process.env.MAIN_SERVER_URL || "").replace(/\/+$/, "");
+}
+
+async function callMain<T>(mainUrl: string, action: string, body: unknown, token?: string, timeoutMs = 20_000): Promise<T> {
+  const res = await fetch(`${mainUrl.replace(/\/+$/, "")}/api/camp-sync/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body ?? {}),
+    signal: AbortSignal.timeout(timeoutMs),
+    cache: "no-store",
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error || `The main system answered ${res.status}.`);
+  return data;
+}
+
+function friendly(e: unknown) {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|timeout|aborted|network/i.test(m)) return "No internet / main system not reachable.";
+  return m;
+}
+
+// ---------------------------------------------------------------- download
+export async function listMainCamps(mainUrl: string, email: string, password: string) {
+  return callMain<{ camps: { id: string; name: string; clientName: string; available: boolean; onCampServer: boolean }[]; name: string }>(
+    mainUrl,
+    "camps",
+    { email, password }
+  );
+}
+
+/** Every table of this camp server, emptied before a camp is downloaded and after it is finished. */
+async function allTables() {
+  return (
+    await rows<{ t: string }>(sql`select table_name as t from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`)
+  ).map((r) => r.t);
+}
+
+export async function downloadCamp(mainUrl: string, email: string, password: string, campId: string) {
+  const existing = await getConfig();
+  if (existing) throw new Error(`This camp server already holds "${existing.campName}". Finish that camp first.`);
+  const link = await callMain<{
+    token: string;
+    linkId: string;
+    campId: string;
+    campName: string;
+    uhidYear: number;
+    uhidFrom: number;
+    uhidTo: number;
+    tables: string[];
+    linkedBy: string;
+  }>(mainUrl, "link", { email, password, campId });
+
+  // Fetch every page first; only then replace what is on this camp server (all or nothing).
+  const data: Record<string, Row[]> = {};
+  for (const table of link.tables) {
+    data[table] = [];
+    for (let offset = 0; ; ) {
+      const page = await callMain<{ rows: Row[]; done: boolean }>(mainUrl, "download", { table, offset }, link.token, 60_000);
+      data[table].push(...page.rows);
+      offset += page.rows.length;
+      if (page.done) break;
+    }
+  }
+  const clientId = String(data.camps?.[0]?.client_id ?? "");
+  const tables = await allTables();
+  await withTransaction(async (tx) => {
+    await tx.execute(sql.raw("SET LOCAL session_replication_role = replica")); // load in any order
+    await tx.execute(sql.raw(`TRUNCATE ${tables.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`));
+    for (const table of link.tables) await upsertRows(tx, table, data[table], table === "system_settings" ? "key" : "id");
+    // This camp server issues UHIDs only from its block.
+    await tx.execute(sql`insert into uhid_sequence (year, current_val, max_val) values (${link.uhidYear}, ${link.uhidFrom - 1}, ${link.uhidTo})`);
+  });
+  const config: CampServerConfig = {
+    mainUrl: mainUrl.replace(/\/+$/, ""),
+    token: link.token,
+    linkId: link.linkId,
+    campId: link.campId,
+    campName: link.campName,
+    clientId,
+    uhidYear: link.uhidYear,
+    uhidFrom: link.uhidFrom,
+    uhidTo: link.uhidTo,
+    downloadedAt: new Date().toISOString(),
+    downloadedBy: link.linkedBy,
+    lastSyncAt: null,
+    lastSyncOk: true,
+    lastError: null,
+  };
+  await saveConfig(config);
+  // What arrived counts as "already sent": only work done here is sent back.
+  await markAllAsSent(config);
+  return { campName: link.campName, uhidFrom: link.uhidFrom, uhidTo: link.uhidTo, counts: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length])) };
+}
+
+async function markAllAsSent(c: CampServerConfig) {
+  for (const t of [...UPLOAD_TABLES, "files" as const]) {
+    const list = await jsonRows(t, campScope(t, c.campId, c.clientId));
+    await rememberSent(t, list.map((r) => ({ id: r.id, hash: r.hash })));
+  }
+}
+
+async function rememberSent(table: string, list: { id: string; hash: string }[]) {
+  for (let i = 0; i < list.length; i += 1000) {
+    const chunk = JSON.stringify(list.slice(i, i + 1000).map((r) => ({ table_name: table, row_id: r.id, hash: r.hash })));
+    await db.execute(
+      sql`insert into camp_sync_state (table_name, row_id, hash, sent_at)
+          select r.table_name, r.row_id, r.hash, now() from jsonb_to_recordset(${chunk}::jsonb) as r(table_name text, row_id text, hash text)
+          on conflict (table_name, row_id) do update set hash = excluded.hash, sent_at = now()`
+    );
+  }
+}
+
+// ---------------------------------------------------------------- what changed
+async function sentHashes(table: string) {
+  const r = await rows<{ row_id: string; hash: string }>(sql`select row_id, hash from camp_sync_state where table_name = ${table}`);
+  return new Map(r.map((x) => [x.row_id, x.hash]));
+}
+
+type Change = { id: string; hash: string; row: Row };
+async function changesFor(table: UploadTable | "files", c: CampServerConfig): Promise<Change[]> {
+  const [list, sent] = await Promise.all([jsonRows(table, campScope(table, c.campId, c.clientId)), sentHashes(table)]);
+  return list.filter((r) => sent.get(r.id) !== r.hash);
+}
+async function newAuditRows(): Promise<Change[]> {
+  return rows<Change>(
+    sql`select a.id::text as id, a.id::text as hash, to_jsonb(a) as row from audit_logs a
+        where not exists (select 1 from camp_sync_state s where s.table_name = 'audit_logs' and s.row_id = a.id::text)
+        order by a.id`
+  );
+}
+
+export async function pendingCounts() {
+  const c = await getConfig();
+  if (!c) return null;
+  const out: Record<string, number> = {};
+  for (const t of [...UPLOAD_TABLES, "files" as const]) out[t] = (await changesFor(t, c)).length;
+  out.audit_logs = (await newAuditRows()).length;
+  return out;
+}
+
+// ---------------------------------------------------------------- sending
+export type SyncResult = { ok: boolean; sent: Record<string, number>; error?: string; at: string };
+// Shared by the automatic sender (start-up hook) and the "Send now" button, which are bundled separately.
+const g = globalThis as typeof globalThis & {
+  __ohcCampSync?: Promise<SyncResult> | null;
+  __ohcCampSyncNext?: Promise<SyncResult> | null;
+};
+
+/**
+ * Sends everything that changed. Never runs twice at the same time; safe to repeat after a drop.
+ * If a send is already running, one more round follows it, so work saved meanwhile is included.
+ */
+export function syncNow(): Promise<SyncResult> {
+  const start = (): Promise<SyncResult> => {
+    g.__ohcCampSync = doSync().finally(() => (g.__ohcCampSync = null));
+    return g.__ohcCampSync;
+  };
+  if (!g.__ohcCampSync) return start();
+  if (!g.__ohcCampSyncNext) {
+    g.__ohcCampSyncNext = g.__ohcCampSync.catch(() => undefined).then(() => {
+      g.__ohcCampSyncNext = null;
+      return start();
+    });
+  }
+  return g.__ohcCampSyncNext;
+}
+
+async function doSync(): Promise<SyncResult> {
+  const at = new Date().toISOString();
+  const c = await getConfig();
+  if (!c) return { ok: false, sent: {}, error: "No camp on this camp server.", at };
+  const sent: Record<string, number> = {};
+  try {
+    // 1. Records, in order (people before their visits, visits before desk records), in small batches.
+    for (const t of UPLOAD_TABLES) {
+      const changes = await changesFor(t, c);
+      for (let i = 0; i < changes.length; i += BATCH_ROWS) {
+        const batch = changes.slice(i, i + BATCH_ROWS);
+        await callMain(c.mainUrl, "upload", { tables: { [t]: batch.map((b) => b.row) } }, c.token, 60_000);
+        await rememberSent(t, batch);
+        sent[t] = (sent[t] ?? 0) + batch.length;
+      }
+    }
+    // 2. Activity log of this camp server (who did what).
+    const audit = await newAuditRows();
+    for (let i = 0; i < audit.length; i += BATCH_ROWS) {
+      const batch = audit.slice(i, i + BATCH_ROWS);
+      await callMain(c.mainUrl, "upload", { tables: {}, audit: batch.map((b) => b.row) }, c.token, 60_000);
+      await rememberSent("audit_logs", batch);
+      sent.audit_logs = (sent.audit_logs ?? 0) + batch.length;
+    }
+    // 3. Report files (photos, PDFs, signatures) in parts of up to 3 MB.
+    const fileChanges = await changesFor("files", c);
+    const already = await sentHashes("files");
+    for (const f of fileChanges) {
+      const meta = f.row;
+      const isNew = !already.has(f.id);
+      const bytes = isNew ? await getStorage().get(String(meta.storage_key)) : Buffer.alloc(0);
+      const parts = Math.max(1, Math.ceil(bytes.length / FILE_PART));
+      for (let p = 0; p < parts; p++) {
+        const res = await fetch(`${c.mainUrl}/api/camp-sync/file`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${c.token}`,
+            "Content-Type": "application/octet-stream",
+            "x-file-row": Buffer.from(JSON.stringify(meta)).toString("base64"),
+            "x-file-part": String(p),
+            "x-file-parts": String(parts),
+          },
+          body: new Uint8Array(bytes.subarray(p * FILE_PART, (p + 1) * FILE_PART)),
+          signal: AbortSignal.timeout(120_000),
+        });
+        if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error || `File upload failed (${res.status}).`);
+      }
+      await rememberSent("files", [f]);
+      sent.files = (sent.files ?? 0) + 1;
+    }
+    await saveConfig({ ...c, lastSyncAt: at, lastSyncOk: true, lastError: null });
+    return { ok: true, sent, at };
+  } catch (e) {
+    const error = friendly(e);
+    await saveConfig({ ...c, lastSyncOk: false, lastError: error });
+    return { ok: false, sent, error, at };
+  }
+}
+
+// ---------------------------------------------------------------- finish
+/** "Camp finished": send everything, unlock the camp online, take back unused UHIDs, wipe this camp server. */
+export async function finishCamp(byName: string) {
+  const c = await getConfig();
+  if (!c) throw new Error("No camp on this camp server.");
+  const r = await syncNow();
+  if (!r.ok) throw new Error(`Could not send the last camp data: ${r.error}`);
+  const left = await pendingCounts();
+  const waiting = Object.values(left ?? {}).reduce((a, b) => a + b, 0);
+  if (waiting > 0) throw new Error(`${waiting} item(s) are still waiting to be sent. Try again.`);
+  const done = await callMain<{ returned: { from: number; to: number } | null; usedMax: number }>(c.mainUrl, "finish", { by: byName }, c.token, 60_000);
+  const tables = await allTables();
+  await withTransaction(async (tx) => {
+    await tx.execute(sql.raw(`TRUNCATE ${tables.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`));
+  });
+  return { campName: c.campName, returned: done.returned, usedMax: done.usedMax };
+}

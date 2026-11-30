@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 30-11-2026 17:00 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 381 end-to-end checks + 298 unit tests + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
+**Last updated:** 30-11-2026 19:00 IST · branch `phase-1-security` · latest commit `(see below)`
+**Tests:** 386 end-to-end checks + 303 unit tests + 28-check camp server rehearsal + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
 
 ## Done
 | Area | What works | Commit |
@@ -20,9 +20,9 @@
 ## Pending
 1. Lab reading tested on 7 Dr Lal PathLabs + 2 Healthians reports (30-11): specimen after name, symbol-font PDFs, interim "Result/s to follow" (range never taken as result), Widal sub-rows, blood group A +ve, Zinc test added (migration 0021). New lab = Super Admin adds its test names in the Test Catalogue; screen lists tests "not found on the report".
 2. Faster lists for X-ray/ECG, Lab, MRD, Office Doctor, Coordinator; camp ZIP in parts (Vercel 300 s limit); load-test save errors to investigate.
-3. **Live rollout – at the END of the project.** Database updates **0001 → 0021**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
+3. **Live rollout – at the END of the project.** Database updates **0001 → 0023**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
 4. Before Vercel: cloud file storage keys, server PDF engine, mail sender + `APP_BASE_URL`.
-5. **Zero-internet camp (in progress, owner 30-11):** step 1 DONE – whole system runs on a portable PostgreSQL 18.7 on this PC (UTF-8, UTC; `scripts/camp-server/local-db.mjs`), all 386 checks pass locally in ~70 s. Next: camp download + UHID block, phones via Wi-Fi, automatic sending + view-only online camp + "Camp finished", unused UHIDs returned, rehearsal. Laptop (16 GB) + router to buy.
+5. **Zero-internet camp (in progress, owner 30-11):** DONE – portable PostgreSQL camp server; download a camp (coordinator's main login, UHID block, camp view-only online for camp-day desks; lab / office doctor / reports keep working); everything done at camp sent automatically every minute when internet is there (+ "Send now"), only changes, safe to repeat; report files in 3 MB parts; "Camp finished" = last send, unlock, unused UHIDs returned and issued first, camp server wiped (migrations 0022 + 0023). Rehearsal 28/28. TO DO: main-system banner + Super Admin "force unlock" (laptop lost), file parts stored (not in memory) for Vercel, clean stop on Windows, laptop + router.
 
 ## To test (owner)
 - Reception edit timings, per-batch handover Excel, PFT-only technician login, wrong-person PDF, specialist viewer on phone.

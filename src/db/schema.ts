@@ -11,6 +11,7 @@ import {
   date,
   uniqueIndex,
   index,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -162,6 +163,9 @@ export const camps = pgTable("camps", {
   completedByName: text("completed_by_name"),
   completionNote: text("completion_note"),
   completionSnapshot: jsonb("completion_snapshot").$type<Record<string, number>>(),
+  // 0022: while set, this camp runs on a camp server (zero-internet camp) and is view-only online.
+  offlineLinkId: text("offline_link_id"),
+  offlineSince: timestamp("offline_since"),
 });
 
 export interface CampConfigSnapshot {
@@ -185,7 +189,51 @@ export interface CampConfigSnapshot {
 export const uhidSequence = pgTable("uhid_sequence", {
   year: integer("year").primaryKey(),
   currentVal: integer("current_val").default(0).notNull(),
+  // 0022: camp server only – the last number of its reserved UHID block.
+  maxVal: integer("max_val"),
 });
+
+// 0022: UHID numbers returned by finished camp servers; issued first (never wasted, never repeated).
+export const uhidSpareRanges = pgTable("uhid_spare_ranges", {
+  id: serial("id").primaryKey(),
+  year: integer("year").notNull(),
+  fromVal: integer("from_val").notNull(),
+  toVal: integer("to_val").notNull(),
+  sourceLinkId: text("source_link_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// 0022: a camp being run on a camp server (zero-internet camp). Secret key stored as a hash only.
+export const campOfflineLinks = pgTable("camp_offline_links", {
+  id: text("id").primaryKey(),
+  campId: text("camp_id").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  status: text("status").default("ACTIVE").notNull(),
+  uhidYear: integer("uhid_year").notNull(),
+  uhidFrom: integer("uhid_from").notNull(),
+  uhidTo: integer("uhid_to").notNull(),
+  createdById: text("created_by_id").notNull(),
+  createdByName: text("created_by_name").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  lastSyncAt: timestamp("last_sync_at"),
+  lastSyncSummary: jsonb("last_sync_summary").$type<Record<string, unknown>>(),
+  finishedAt: timestamp("finished_at"),
+  finishedByName: text("finished_by_name"),
+  returnedFrom: integer("returned_from"),
+  returnedTo: integer("returned_to"),
+});
+
+// 0022: camp server only – which rows were already sent (hash), so only changes are sent again.
+export const campSyncState = pgTable(
+  "camp_sync_state",
+  {
+    tableName: text("table_name").notNull(),
+    rowId: text("row_id").notNull(),
+    hash: text("hash").notNull(),
+    sentAt: timestamp("sent_at").defaultNow().notNull(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tableName, t.rowId] }) })
+);
 
 // 5A. Persons — permanent Vyora-level identity (one per real human being).
 // The same person can work for several clients over time; each camp attendance is a visit

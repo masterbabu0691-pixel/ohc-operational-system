@@ -24,6 +24,11 @@ export async function middleware(request: NextRequest) {
 
   // Client's secure report link (no login): the page / download routes check the link token themselves.
   if (pathname.startsWith("/r/") || pathname.startsWith("/api/public/")) return NextResponse.next();
+  // Camp servers (zero-internet camps) authenticate with the coordinator's login or their secret key.
+  if (pathname.startsWith("/api/camp-sync/")) return NextResponse.next();
+  // Camp server screen: the setup step runs before any staff login exists on the camp server
+  // (its own actions require a Coordinator / Super Admin login once a camp is loaded).
+  if (pathname === "/camp-server" && process.env.CAMP_SERVER === "1") return NextResponse.next();
 
   // The server's own 5-minute print pass (building PDFs for a report link): summary page only.
   const printPass = request.cookies.get("ohc_print")?.value;

@@ -6,7 +6,7 @@ import { camps, clients, clientPackages, agencies, employees, services, clientEm
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { eq, desc, and, inArray, ne } from "drizzle-orm";
-import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser } from "@/lib/authz";
+import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser, assertCampWritable } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES, RECEPTION_ROLES, SIGNED_REOPEN_ROLES } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
@@ -111,7 +111,8 @@ export async function createCamp(formData: {
 export async function refreshCampSnapshot(params: { campId: string; reason: string }) {
   try {
     const actor = await requireUser(SIGNED_REOPEN_ROLES);
-    await assertCampAccess(actor, params.campId);
+    // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
+    await assertCampWritable(await assertCampAccess(actor, params.campId));
     const reason = requireText(params.reason, "Reason");
     const camp = (await db.select().from(camps).where(eq(camps.id, params.campId)).limit(1))[0];
     const snapshot = await buildCampSnapshot(camp.packageId, "super-admin-refresh");
@@ -183,6 +184,8 @@ export async function bulkUploadEmployees(
     const actor = await requireUser(RECEPTION_ROLES);
     // The client is always derived from the camp; the client-supplied id is ignored.
     const camp = await assertCampAccess(actor, campId);
+    // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
+    await assertCampWritable(camp);
     const clientId = camp.clientId;
 
     if (!Array.isArray(rows) || rows.length === 0) throw new ValidationError("No rows to import.");

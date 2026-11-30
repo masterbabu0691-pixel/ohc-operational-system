@@ -62,8 +62,14 @@ type UserRow = {
   registrationNumber: string | null;
   registrationCouncil: string | null;
 };
-const userMemo = new Map<string, { row: UserRow | null; at: number }>();
-const campMemo = new Map<string, { camp: CampRef | null; at: number }>();
+// One memory for the whole server process: screens (server actions) and API routes are bundled separately
+// and would otherwise each keep their own copy (a change cleared in one would linger in the other).
+const shared = globalThis as typeof globalThis & {
+  __ohcUserMemo?: Map<string, { row: UserRow | null; at: number }>;
+  __ohcCampMemo?: Map<string, { camp: CampRef | null; at: number }>;
+};
+const userMemo = (shared.__ohcUserMemo ??= new Map());
+const campMemo = (shared.__ohcCampMemo ??= new Map());
 /** Call after changing a user (role, desk, password, block/unlock, signature, sign-out of all devices). */
 export function forgetCachedUser(userId?: string | null) {
   if (userId) userMemo.delete(userId);
@@ -154,6 +160,32 @@ export interface CampRef {
   id: string;
   clientId: string;
   status: string;
+  /** 0022: set while the camp runs on a camp server (zero-internet camp). */
+  offlineLinkId?: string | null;
+}
+
+/** This server is a camp server (laptop at a zero-internet camp), set in .env.camp. */
+export const IS_CAMP_SERVER = process.env.CAMP_SERVER === "1";
+
+// Desks that keep working ONLINE while a camp runs on a camp server: they happen after the camp and
+// never touch the camp server's records (owner 30-11-2026: lab results can arrive on day 2).
+const ONLINE_DURING_OFFLINE_CAMP = new Set<string>(["PATHOLOGY_LAB", "OFFICE_DOCTOR_REVIEW"]);
+
+/**
+ * While a camp runs on a camp server, its camp-day work happens there; online it is view-only for those
+ * desks (no two copies being changed). `station` = the desk being saved (omit for reception / exit / imports).
+ */
+export async function assertCampWritable(camp: CampRef, station?: string) {
+  if (IS_CAMP_SERVER || !camp.offlineLinkId) return;
+  if (station && ONLINE_DURING_OFFLINE_CAMP.has(station)) return;
+  if (station && station.startsWith("DESK_")) {
+    const desk = await loadDesk(station);
+    if (desk?.timing === "POST") return;
+  }
+  throw new AuthError(
+    "FORBIDDEN",
+    "This camp is running on the camp server (zero-internet camp). Camp-day work is done there until the coordinator presses \"Camp finished\"."
+  );
 }
 
 export async function assertCampAccess(user: AuthUser, campId: string | null | undefined): Promise<CampRef> {
@@ -162,7 +194,7 @@ export async function assertCampAccess(user: AuthUser, campId: string | null | u
   let camp: CampRef | null | undefined = memo && Date.now() - memo.at < CAMP_TTL_MS ? memo.camp : undefined;
   if (camp === undefined) {
     const rows = await db
-      .select({ id: camps.id, clientId: camps.clientId, status: camps.status })
+      .select({ id: camps.id, clientId: camps.clientId, status: camps.status, offlineLinkId: camps.offlineLinkId })
       .from(camps)
       .where(eq(camps.id, campId))
       .limit(1);
@@ -228,6 +260,7 @@ export async function requireStationWrite(station: Station, campId: string) {
     throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);
   }
   const camp = await assertCampAccess(user, campId);
+  await assertCampWritable(camp, station);
   return { user, camp };
 }
 
@@ -238,6 +271,7 @@ export async function requireStationArrival(station: Station, campId: string) {
     throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);
   }
   const camp = await assertCampAccess(user, campId);
+  await assertCampWritable(camp, station);
   return { user, camp };
 }
 

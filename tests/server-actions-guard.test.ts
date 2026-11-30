@@ -11,6 +11,11 @@ const AUTH_CALL = /\b(requireUser|requireStationWrite|requireStationRead|require
 const ALLOWLIST = new Set([
   "auth-actions.ts:loginUser", // performs authentication itself
   "auth-actions.ts:logoutUser", // only destroys the caller's own session
+  // Camp server setup (zero-internet camps): runs before any staff login exists on an EMPTY camp server.
+  // Only on a camp server, only while empty, and the main system checks the coordinator's own login.
+  "camp-server-actions.ts:getCampServerBasics", // only says "empty / camp name"
+  "camp-server-actions.ts:listCampsOnMain",
+  "camp-server-actions.ts:downloadCampToServer",
 ]);
 
 // Server actions that delegate to another authorized action after their own check.

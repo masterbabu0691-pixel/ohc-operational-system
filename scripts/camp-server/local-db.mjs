@@ -86,6 +86,18 @@ if (cmd === "setup" && !env) {
   env = readEnv();
   console.log("created .env.camp (database password, kept on this computer only)");
 }
+if (cmd === "setup" && env) {
+  // Camp server settings: its own login secret (never the main system's), and where the main system is.
+  const add = [];
+  if (!env.CAMP_SERVER) add.push("CAMP_SERVER=1");
+  if (!env.JWT_SECRET) add.push(`JWT_SECRET=${crypto.randomBytes(48).toString("base64url")}`);
+  if (!env.MAIN_SERVER_URL) add.push(`MAIN_SERVER_URL=${process.env.MAIN_SERVER_URL || ""}`);
+  if (add.length) {
+    fs.appendFileSync(envFile, add.join("\n") + "\n");
+    env = readEnv();
+    console.log(`added to .env.camp: ${add.map((l) => l.split("=")[0]).join(", ")}`);
+  }
+}
 if (!env) {
   console.error("Run setup first: node scripts/camp-server/local-db.mjs setup");
   process.exit(1);
@@ -101,7 +113,8 @@ if (cmd === "setup") {
     await init.initialise();
     console.log("database files created in camp-data/pg");
   }
-  const child = await startPostgres();
+  const wasRunning = await alreadyRunning(env.DATABASE_URL.replace(`/${DB_NAME}`, "/postgres"));
+  const child = wasRunning ? null : await startPostgres();
   const { Client } = require("pg");
   const admin = new Client({ connectionString: env.DATABASE_URL.replace(`/${DB_NAME}`, "/postgres") });
   await admin.connect();
@@ -109,8 +122,10 @@ if (cmd === "setup") {
   if (!exists) await admin.query(`create database ${DB_NAME}`);
   console.log(exists ? `database "${DB_NAME}" already exists` : `database "${DB_NAME}" created`);
   await admin.end();
-  await stopPostgres();
-  child.kill();
+  if (child) {
+    await stopPostgres();
+    child.kill();
+  }
   console.log("setup done. Start it with: node scripts/camp-server/local-db.mjs start");
 } else if (cmd === "start") {
   if (await alreadyRunning(env.DATABASE_URL)) {
