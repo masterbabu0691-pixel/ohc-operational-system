@@ -120,7 +120,9 @@ for (const email of Object.keys(creds)) {
 
   const unknown = await login("nobody@test.vyora.local", "whatever-123");
   const wrong = await login("reception@test.vyora.local", "wrong-password");
-  check("Unknown email and wrong password give the SAME generic message", unknown.value?.error === wrong.value?.error && !unknown.cookie, unknown.value?.error);
+  // Owner 30-11-2026: a wrong password shows the attempts left (staff need it); unknown email stays plain.
+  check("Unknown email: no login, plain message; wrong password: no login, attempts left shown",
+    !unknown.cookie && !wrong.cookie && unknown.value?.error === "Wrong email or password." && /attempts? left/.test(wrong.value?.error || ""), `${unknown.value?.error} | ${wrong.value?.error}`);
 
   const page = await fetch(baseUrl + "/admin", { redirect: "manual" });
   check("Unauthenticated page request redirects to /login", page.status >= 300 && page.status < 400 && /\/login/.test(page.headers.get("location") || ""));
@@ -136,9 +138,18 @@ for (const email of Object.keys(creds)) {
   check("Forged token (wrong secret) is rejected", f.status >= 300 && /\/login/.test(f.headers.get("location") || ""));
 
   // Lockout applies to SUPER_ADMIN too
-  for (let i = 0; i < 5; i++) await login("admin@test.vyora.local", "wrong-" + i);
+  const tries = [];
+  for (let i = 0; i < 5; i++) tries.push(await login("admin@test.vyora.local", "wrong-" + i));
+  // Owner 30-11-2026: staff see the tries left and the lock with its end time.
+  check("Wrong password shows the attempts left (4 left after the 1st try)", /4 attempts left/.test(tries[0].value?.error || ""), tries[0].value?.error);
+  check("…1 attempt left after the 4th", /1 attempt left/.test(tries[3].value?.error || ""), tries[3].value?.error);
+  check("5th wrong try locks the account and says until when", tries[4].value?.locked === true && /locked .* Try again after/.test(tries[4].value?.error || ""), tries[4].value?.error);
   const locked = await login("admin@test.vyora.local", pw("admin@test.vyora.local"));
-  check("Account locks after 5 failures (ADMIN role; previously admins were exempt)", !locked.cookie && locked.value?.success === false);
+  check("Account locks after 5 failures (ADMIN role; previously admins were exempt)", !locked.cookie && locked.value?.success === false && locked.value?.locked === true, locked.value?.error);
+  const otherOk = await login("auditor@test.vyora.local", pw("auditor@test.vyora.local"));
+  check("One locked account does NOT block other staff on the same network", Boolean(otherOk.cookie), otherOk.value?.error);
+  const noSuchUser = await login("nobody@test.vyora.local", "whatever-123");
+  check("Unknown email: plain 'Wrong email or password.'", noSuchUser.value?.error === "Wrong email or password.", noSuchUser.value?.error);
   const unlock = await call("auth-actions.secureUnlockAccount", ["admin@test.vyora.local"], { cookie: S.superadmin });
   const after = await login("admin@test.vyora.local", pw("admin@test.vyora.local"));
   check("Super Admin can unlock; the correct password then works", unlock.value?.success === true && Boolean(after.cookie));

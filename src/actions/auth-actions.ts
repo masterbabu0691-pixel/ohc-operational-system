@@ -16,11 +16,23 @@ import { redirect } from "next/navigation";
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MINUTES = 30;
 const IP_WINDOW_MINUTES = 15;
-const MAX_FAILURES_PER_IP = 30;
+// Network guard (owner 30-11-2026: one person's mistakes must never block the whole camp — all camp
+// devices share one internet address). An address is blocked only when it is guessing MANY accounts:
+// at least this many failures on at least this many DIFFERENT emails within the window.
+const MAX_FAILURES_PER_IP = 50;
+const MIN_DISTINCT_EMAILS_PER_IP = 10;
 
-// Single generic message for every failure path (prevents account enumeration).
-const GENERIC_LOGIN_ERROR =
-  "Invalid email or password. Accounts are locked for 30 minutes after 5 failed attempts.";
+const GENERIC_LOGIN_ERROR = "Wrong email or password.";
+
+/** Owner 30-11-2026: staff must see how many tries are left and when a lock ends. */
+function wrongPasswordMessage(attempts: number) {
+  const left = Math.max(MAX_FAILED_ATTEMPTS - attempts, 0);
+  return `Wrong password. ${left} attempt${left === 1 ? "" : "s"} left – after ${MAX_FAILED_ATTEMPTS} wrong tries this account is locked for ${LOCKOUT_DURATION_MINUTES} minutes.`;
+}
+function lockedMessage(until: Date) {
+  const at = until.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true });
+  return `This account is locked (${MAX_FAILED_ATTEMPTS} wrong passwords). Try again after ${at}, or ask the Super Admin to unlock it on the Staff page.`;
+}
 
 // Pre-computed hash so unknown-email logins take the same time as real ones.
 const DUMMY_HASH = bcrypt.hashSync("timing-equaliser-not-a-real-password", 10);
@@ -45,7 +57,7 @@ export async function loginUser(email: string, passwordPlain: string) {
     if (ipAddress) {
       const since = new Date(Date.now() - IP_WINDOW_MINUTES * 60 * 1000);
       const ipFailures = await db
-        .select({ count: sql<number>`count(*)::int` })
+        .select({ count: sql<number>`count(*)::int`, emails: sql<number>`count(distinct ${loginAttempts.email})::int` })
         .from(loginAttempts)
         .where(
           and(
@@ -54,10 +66,11 @@ export async function loginUser(email: string, passwordPlain: string) {
             gte(loginAttempts.createdAt, since)
           )
         );
-      if ((ipFailures[0]?.count ?? 0) >= MAX_FAILURES_PER_IP) {
+      const f = ipFailures[0];
+      if ((f?.count ?? 0) >= MAX_FAILURES_PER_IP && (f?.emails ?? 0) >= MIN_DISTINCT_EMAILS_PER_IP) {
         return {
           success: false,
-          error: "Too many failed sign-in attempts from this network. Please wait 15 minutes and try again.",
+          error: "Too many wrong sign-ins for many different accounts from this network. Please wait 15 minutes and try again.",
         };
       }
     }
@@ -74,7 +87,7 @@ export async function loginUser(email: string, passwordPlain: string) {
     const now = new Date();
     if (user.lockedUntil && user.lockedUntil > now) {
       await recordAttempt(cleanEmail, ipAddress, false);
-      return { success: false, error: GENERIC_LOGIN_ERROR };
+      return { success: false, locked: true, error: lockedMessage(user.lockedUntil) };
     }
 
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
@@ -86,21 +99,16 @@ export async function loginUser(email: string, passwordPlain: string) {
       const attempts = base + 1;
 
       if (attempts >= MAX_FAILED_ATTEMPTS) {
-        await db
-          .update(users)
-          .set({ failedAttempts: attempts, lockedUntil: new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000) })
-          .where(eq(users.id, user.id));
+        const until = new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000);
+        await db.update(users).set({ failedAttempts: attempts, lockedUntil: until }).where(eq(users.id, user.id));
         await writeAudit(
           { id: user.id, role: user.role },
           { action: "SECURITY_LOCKOUT_TRIGGERED", entityType: "USER", entityId: user.id, newState: { attempts } }
         );
-      } else {
-        await db
-          .update(users)
-          .set({ failedAttempts: attempts, lockedUntil: null })
-          .where(eq(users.id, user.id));
+        return { success: false, locked: true, error: lockedMessage(until) };
       }
-      return { success: false, error: GENERIC_LOGIN_ERROR };
+      await db.update(users).set({ failedAttempts: attempts, lockedUntil: null }).where(eq(users.id, user.id));
+      return { success: false, attemptsLeft: MAX_FAILED_ATTEMPTS - attempts, error: wrongPasswordMessage(attempts) };
     }
 
     await db
