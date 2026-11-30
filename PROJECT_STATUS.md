@@ -28,4 +28,4 @@
 - Reception edit timings, per-batch handover Excel, PFT-only technician login, wrong-person PDF, specialist viewer on phone.
 
 ## Test copy
-`D:/ohc-manual-test` on `e1bd837` (migrations up to 0023 applied, 30-11 evening) – http://localhost:3000 (PC) and https://10.181.140.113:3443 (phones). **Camp server** on this PC: http://localhost:3200 / https://10.181.140.113:3444 (main system = the demo on 3000). Port 3100 = automatic-test server only.
+`D:/ohc-manual-test` on `e1bd837` (migrations up to 0023 applied, 30-11 evening) – http://localhost:3000 (PC) and https://10.181.140.113:3443 (phones). **Camp server** on this PC: http://localhost:3200 / https://10.181.140.113:3444, runs from its own copy `D:/ohc-camp-server` (on 1748b48; data stays in the project's camp-data folder), main system = the demo on 3000. Never run the owner's camp server from the folder that is rebuilt for testing. Port 3100 = automatic-test server only.
