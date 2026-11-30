@@ -64,6 +64,10 @@ async function callMain<T>(mainUrl: string, action: string, body: unknown, token
     throw new Error(`Cannot reach the main system at ${mainUrl}. Check the address and that this computer has internet.`);
   }
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  // An older main system (before zero-internet camps) answers its generic "Not signed in" / 404.
+  if ((res.status === 401 && /not signed in|session/i.test(data.error || "")) || res.status === 404) {
+    throw new Error(`The main system at ${mainUrl} does not support camp servers yet – it needs the latest update.`);
+  }
   if (!res.ok) throw new Error(data.error || `The main system answered ${res.status}.`);
   return data;
 }
