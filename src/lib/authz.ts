@@ -15,6 +15,7 @@ import {
   stationReadRoles,
   stationWriteRoles,
   technicianStationAllowed,
+  technicianDesks,
   type Role,
   type Station,
 } from "@/lib/policy";
@@ -35,6 +36,7 @@ export interface AuthUser {
   role: Role;
   assignedClientId: string | null;
   assignedStation: Station | null;
+  extraStations: string[];
   qualification: string | null;
   registrationNumber: string | null;
   registrationCouncil: string | null;
@@ -57,6 +59,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
       role: users.role,
       assignedClientId: users.assignedClientId,
       assignedStation: users.assignedStation,
+      extraStations: users.extraStations,
       isActive: users.isActive,
       tokenVersion: users.tokenVersion,
       qualification: users.qualification,
@@ -77,6 +80,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
     role: row.role,
     assignedClientId: row.assignedClientId,
     assignedStation: row.assignedStation,
+    extraStations: Array.isArray(row.extraStations) ? row.extraStations : [],
     qualification: row.qualification,
     registrationNumber: row.registrationNumber,
     registrationCouncil: row.registrationCouncil,
@@ -177,7 +181,7 @@ async function deskFor(station: Station) {
 export async function requireStationWrite(station: Station, campId: string) {
   const user = await requireUser(stationWriteRoles(station, await deskFor(station)));
   if (!technicianStationAllowed(user, station)) {
-    throw new AuthError("FORBIDDEN", `Your account is assigned to ${user.assignedStation}, not ${station}.`);
+    throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);
   }
   const camp = await assertCampAccess(user, campId);
   return { user, camp };
@@ -187,7 +191,7 @@ export async function requireStationWrite(station: Station, campId: string) {
 export async function requireStationArrival(station: Station, campId: string) {
   const user = await requireUser(stationArrivalRoles(station, await deskFor(station)));
   if (!technicianStationAllowed(user, station)) {
-    throw new AuthError("FORBIDDEN", `Your account is assigned to ${user.assignedStation}, not ${station}.`);
+    throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);
   }
   const camp = await assertCampAccess(user, campId);
   return { user, camp };
@@ -195,6 +199,10 @@ export async function requireStationArrival(station: Station, campId: string) {
 
 export async function requireStationRead(station: Station, campId: string) {
   const user = await requireUser(stationReadRoles(station, await deskFor(station)));
+  // A technician sees only the patients of their own desk(s) (owner 30-11-2026), not just saves.
+  if (!technicianStationAllowed(user, station)) {
+    throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);
+  }
   const camp = await assertCampAccess(user, campId);
   return { user, camp };
 }

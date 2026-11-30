@@ -17,6 +17,8 @@ import {
   requestCorrectionUnlock,
 } from "@/actions/clinical-actions";
 import * as XLSX from "xlsx";
+import { getHandoverBatches, getHandoverBatchSheet, getNotHandedOverSheet } from "@/actions/handover-actions";
+import { downloadHandoverSheet } from "@/lib/handover-excel";
 import { BrowserMultiFormatReader, IScannerControls } from "@zxing/browser";
 import { listSamples } from "@/actions/sample-actions";
 import { phleboComplete, type SampleDef } from "@/lib/samples";
@@ -69,6 +71,24 @@ export default function PhlebotomyStationPage() {
   const [successBanner, setSuccessBanner] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  // Handover batches of this camp (each has its own Excel with only its people).
+  const [batches, setBatches] = useState<{ batchNumber: number; handoverType: string; phleboName: string; riderName: string; count: number; handedOverAt: string }[]>([]);
+  const loadBatches = async () => {
+    if (!selectedCampId) return;
+    const r = await getHandoverBatches(selectedCampId);
+    setBatches(r.batches);
+  };
+  const downloadBatch = async (batchNumber: number) => {
+    const r = await getHandoverBatchSheet(selectedCampId, batchNumber);
+    if (!r.success) return setErrorBanner(r.error || "Could not prepare the batch Excel.");
+    downloadHandoverSheet(r.sheet);
+  };
+  const downloadNotHandedOver = async () => {
+    const r = await getNotHandedOverSheet(selectedCampId);
+    if (!r.success) return setErrorBanner(r.error || "Could not prepare the list.");
+    if (!r.sheet.rows.length) return setSuccessBanner("Everyone collected so far is already handed over.");
+    downloadHandoverSheet(r.sheet);
+  };
 
   const [quickScanInput, setQuickScanInput] = useState("");
   const [verifiedUrineEmp, setVerifiedUrineEmp] = useState<any | null>(null);
@@ -137,6 +157,12 @@ export default function PhlebotomyStationPage() {
       osc.stop(ctx.currentTime + 0.35);
     } catch {}
   };
+
+  // Batches list: loaded when the Handover tab opens or the camp changes.
+  useEffect(() => {
+    if (mode === "HANDOVER") loadBatches();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, selectedCampId]);
 
   // Keep the scan box focused on the Urine / Handover tabs so a handheld scanner works hands-free.
   useEffect(() => {
@@ -624,11 +650,18 @@ export default function PhlebotomyStationPage() {
       verifiedEmployeeIds: handoverScannedEmps.map((e) => e.id),
     });
     if (res.success) {
-      setSuccessBanner(`Handover Batch #${res.batchNumber} confirmed for ${handoverScannedEmps.length} sample(s) with Rider ${riderName}!`);
+      setSuccessBanner(`Handover Batch #${res.batchNumber} confirmed for ${handoverScannedEmps.length} sample(s) with Rider ${riderName}! Batch Excel downloading…`);
       setHandoverScannedEmps([]);
       setPhleboAck(false);
       setRiderAck(false);
       loadList();
+      loadBatches();
+      // This batch's own Excel downloads straight away; if the browser blocks it, use "Download" in Batches below.
+      try {
+        if (res.batchNumber) await downloadBatch(res.batchNumber);
+      } catch {
+        setErrorBanner(`Batch #${res.batchNumber} is saved, but the Excel did not download. Use "Download" next to it in Batches below.`);
+      }
     } else {
       setErrorBanner(res.error || "Handover failed.");
     }
@@ -1104,16 +1137,15 @@ export default function PhlebotomyStationPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-base sm:text-lg font-black text-[#002642]">Bulk Lab Handover (Multi-Batch + Dual Ack)</h2>
-                <p className="text-xs text-slate-500">Exports ONLY carried/collected samples in DDMMYYYY, HHMMSS format.</p>
+                <p className="text-xs text-slate-500">Each confirmed batch gets its own Excel with only the people in that batch.</p>
               </div>
               <button
                 type="button"
-                onClick={() => handleExportExcel(true)}
-                disabled={isExporting}
+                onClick={downloadNotHandedOver}
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5"
               >
                 <FileSpreadsheet className="w-4 h-4" />
-                <span>Download Handover Excel (Carried Samples Only)</span>
+                <span>Collected, not yet handed over (Excel)</span>
               </button>
             </div>
 
@@ -1207,6 +1239,34 @@ export default function PhlebotomyStationPage() {
               >
                 Confirm Handover Batch ({handoverScannedEmps.length} Samples)
               </button>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-4 py-2 bg-slate-50 text-xs font-black text-[#002642] flex items-center justify-between">
+                <span>Batches ({batches.length})</span>
+                <button type="button" onClick={loadBatches} className="text-[11px] font-bold text-indigo-700">Refresh</button>
+              </div>
+              {batches.length === 0 ? (
+                <div className="px-4 py-3 text-xs text-slate-500">No batch handed over yet.</div>
+              ) : (
+                <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                  {batches.map((b) => (
+                    <div key={b.batchNumber} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="text-slate-700">
+                        <span className="font-black text-[#002642]">Batch #{b.batchNumber}</span> · {b.count} people · {b.handedOverAt} · Rider {b.riderName}
+                        {b.handoverType === "RIDER_TO_LAB" ? " · to Laboratory" : ""}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => downloadBatch(b.batchNumber)}
+                        className="px-3 py-1.5 border border-indigo-300 text-indigo-700 rounded-lg font-bold flex items-center gap-1"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" /> Download
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -30,6 +30,7 @@ import {
   ADMIN_ROLES,
   CAMP_STAFF_ROLES,
   COORDINATOR_ROLES,
+  DESK_ASSIGN_ROLES,
   OVERSIGHT_READ_ROLES,
   canManageUser,
   isClientScoped,
@@ -178,6 +179,7 @@ export async function getAdminUsers() {
         email: users.email,
         role: users.role,
         assignedStation: users.assignedStation,
+        extraStations: users.extraStations,
         isActive: users.isActive,
         assignedClientId: users.assignedClientId,
         clientName: clients.name,
@@ -196,6 +198,63 @@ export async function getAdminUsers() {
   }
 }
 
+/** Extra desks of a technician: known desks only, without the main desk, no repeats. */
+async function cleanExtraDesks(list: unknown, main: string | null): Promise<string[]> {
+  const out: string[] = [];
+  for (const d of Array.isArray(list) ? list : []) {
+    const code = await assertKnownStation(String(d));
+    if (code !== main && !out.includes(code)) out.push(code);
+  }
+  if (out.length && !main) throw new ValidationError("Choose the main desk first, then any extra desks.");
+  return out;
+}
+
+/** Technicians and their desks — for the Coordinator's emergency desk change. */
+export async function getTechnicianDesks() {
+  try {
+    await requireUser(DESK_ASSIGN_ROLES);
+    return await db
+      .select({ id: users.id, name: users.name, email: users.email, assignedStation: users.assignedStation, extraStations: users.extraStations, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.role, "DIAGNOSTIC_TECHNICIAN"))
+      .orderBy(users.name);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Change a technician's desk(s): Super Admin, Admin, or the Camp Coordinator in an emergency
+ * (owner 30-11-2026). Technician accounts only; logged with old and new desks.
+ */
+export async function assignTechnicianDesks(input: { userId: string; assignedStation: string; extraStations?: string[] }) {
+  try {
+    const actor = await requireUser(DESK_ASSIGN_ROLES);
+    const target = (
+      await db
+        .select({ id: users.id, role: users.role, assignedStation: users.assignedStation, extraStations: users.extraStations })
+        .from(users)
+        .where(eq(users.id, input.userId))
+        .limit(1)
+    )[0];
+    if (!target || target.role !== "DIAGNOSTIC_TECHNICIAN") throw new ValidationError("Desks can be changed here only for diagnostic technicians.");
+    const assignedStation = await assertKnownStation(String(input.assignedStation || ""));
+    const extraStations = await cleanExtraDesks(input.extraStations ?? [], assignedStation);
+    await db.update(users).set({ assignedStation, extraStations }).where(eq(users.id, target.id));
+    await writeAudit(actor, {
+      action: "TECHNICIAN_DESKS_CHANGED",
+      entityType: "USER",
+      entityId: target.id,
+      previousState: { assignedStation: target.assignedStation, extraStations: target.extraStations },
+      newState: { assignedStation, extraStations },
+    });
+    revalidatePath("/admin/users");
+    return { success: true };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err, "Could not change the desks.") };
+  }
+}
+
 export async function createOrUpdateUser(data: {
   name: string;
   email: string;
@@ -203,6 +262,8 @@ export async function createOrUpdateUser(data: {
   role: (typeof roleEnum.enumValues)[number];
   assignedClientId?: string;
   assignedStation?: Station | null;
+  /** Technicians: more desks besides the main one (undefined = keep as saved). */
+  extraStations?: string[];
   isActive?: boolean;
   qualification?: string;
   registrationNumber?: string;
@@ -272,6 +333,10 @@ export async function createOrUpdateUser(data: {
     if (data.role === "DIAGNOSTIC_TECHNICIAN" && data.assignedStation) {
       assignedStation = await assertKnownStation(String(data.assignedStation));
     }
+    // Extra desks (0020): only technicians; undefined keeps what is saved.
+    let extraStations: string[] | undefined;
+    if (data.role !== "DIAGNOSTIC_TECHNICIAN") extraStations = [];
+    else if (data.extraStations !== undefined) extraStations = await cleanExtraDesks(data.extraStations, assignedStation);
     if (data.role === "DESK_STAFF") {
       // A desk's own new role (e.g. "Dental Technician"): always pinned to that one desk.
       const desk = data.assignedStation ? await loadDesk(String(data.assignedStation)) : undefined;
@@ -312,6 +377,7 @@ export async function createOrUpdateUser(data: {
           passwordHash: passwordHash!,
           assignedClientId,
           assignedStation,
+          ...(extraStations !== undefined ? { extraStations } : {}),
           isActive,
           ...clinician,
           ...(revokeSessions ? { tokenVersion: sql`${users.tokenVersion} + 1` } : {}),
@@ -327,6 +393,7 @@ export async function createOrUpdateUser(data: {
         passwordHash: passwordHash!,
         assignedClientId,
         assignedStation,
+        extraStations: extraStations ?? [],
         isActive,
         ...clinician,
       });

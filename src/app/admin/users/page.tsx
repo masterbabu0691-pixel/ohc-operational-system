@@ -37,13 +37,16 @@ export default function AdminUsersPage() {
   const [role, setRole] = useState<any>("NURSE");
   const [assignedClientId, setAssignedClientId] = useState("");
   const [assignedStation, setAssignedStation] = useState("SPIROMETRY_PFT");
+  // More desks for one technician (e.g. PFT + Audiometry), besides the main desk.
+  const [extraStations, setExtraStations] = useState<string[]>([]);
   // Desks added in Desks & Samples settings (a "new role" desk gets DESK_STAFF logins).
   const [desks, setDesks] = useState<CustomDesk[]>([]);
   useEffect(() => {
     listDesks().then((r) => setDesks(r.desks));
   }, []);
   const newRoleDesks = desks.filter((d) => d.active && d.staffMode === "NEW_ROLE");
-  const deskName = (code: string | null | undefined) => desks.find((d) => d.code === code)?.name;
+  const BUILT_IN_DESKS: Record<string, string> = { SPIROMETRY_PFT: "PFT", AUDIOMETRY: "Audiometry", ECG: "ECG", CHEST_XRAY: "X-Ray" };
+  const deskName = (code: string | null | undefined) => desks.find((d) => d.code === code)?.name ?? (code ? BUILT_IN_DESKS[code] : undefined);
   const [isActive, setIsActive] = useState(true);
   const [qualification, setQualification] = useState("");
   const [registrationNumber, setRegistrationNumber] = useState("");
@@ -117,6 +120,7 @@ export default function AdminUsersPage() {
       role,
       assignedClientId: isClientRole ? assignedClientId : undefined,
       assignedStation: role === "DIAGNOSTIC_TECHNICIAN" || role === "DESK_STAFF" ? (assignedStation as any) : null,
+      extraStations: role === "DIAGNOSTIC_TECHNICIAN" ? extraStations.filter((d) => d !== assignedStation) : [],
       isActive,
       qualification: isDoctorRole ? qualification : undefined,
       registrationNumber: isDoctorRole ? registrationNumber : undefined,
@@ -134,6 +138,7 @@ export default function AdminUsersPage() {
       setRegistrationNumber("");
       setRegistrationCouncil("");
       setIsActive(true);
+      setExtraStations([]);
       loadData();
     } else {
       alert("Error: " + res.error);
@@ -148,6 +153,7 @@ export default function AdminUsersPage() {
     setRole(u.role);
     setAssignedClientId(u.assignedClientId || "");
     if (u.assignedStation) setAssignedStation(u.assignedStation);
+    setExtraStations(Array.isArray(u.extraStations) ? u.extraStations : []);
     setIsActive(Boolean(u.isActive));
     setQualification(u.qualification || "");
     setRegistrationNumber(u.registrationNumber || "");
@@ -326,6 +332,33 @@ export default function AdminUsersPage() {
                       </option>
                     ))}
                 </select>
+                <div className="mt-2">
+                  <div className="text-[11px] font-medium text-slate-600 mb-1">Also works at (optional — e.g. one person covering two desks)</div>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { code: "SPIROMETRY_PFT", name: "PFT (Spirometry)" },
+                      { code: "AUDIOMETRY", name: "Audiometry" },
+                      { code: "ECG", name: "12-Lead ECG" },
+                      { code: "CHEST_XRAY", name: "Chest X-Ray" },
+                      ...desks
+                        .filter((d) => d.active && d.staffMode === "EXISTING" && d.operatorRoles.includes("DIAGNOSTIC_TECHNICIAN"))
+                        .map((d) => ({ code: d.code, name: d.name })),
+                    ]
+                      .filter((d) => d.code !== assignedStation)
+                      .map((d) => (
+                        <label key={d.code} className="flex items-center gap-1.5 px-2 py-1 border border-slate-200 rounded-lg text-[11px] text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={extraStations.includes(d.code)}
+                            onChange={(e) =>
+                              setExtraStations(e.target.checked ? [...extraStations, d.code] : extraStations.filter((x) => x !== d.code))
+                            }
+                          />
+                          {d.name}
+                        </label>
+                      ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -389,7 +422,9 @@ export default function AdminUsersPage() {
                             {u.role === "DESK_STAFF" ? desks.find((d) => d.code === u.assignedStation)?.roleLabel || "DESK_STAFF" : u.role}
                           </div>
                           {u.assignedStation && (
-                            <div className="text-[10px] text-slate-500">{deskName(u.assignedStation) ?? u.assignedStation}</div>
+                            <div className="text-[10px] text-slate-500">
+                              {[u.assignedStation, ...(u.extraStations ?? [])].map((d: string) => deskName(d) ?? d).join(" + ")}
+                            </div>
                           )}
                           {u.clientName && <div className="text-[10px] text-slate-500">Client: {u.clientName}</div>}
                           {u.registrationNumber && (

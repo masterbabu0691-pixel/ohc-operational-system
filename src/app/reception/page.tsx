@@ -12,6 +12,7 @@ import {
   registerWalkInEmployeeAndCheckIn,
 } from "@/actions/reception-actions";
 import { receptionCheckIn } from "@/actions/clinical-actions";
+import { EditCheckedInDialog } from "@/components/reception/EditCheckedInDialog";
 import {
   UserCheck,
   Search,
@@ -75,6 +76,7 @@ export default function ReceptionPage() {
 
   // Optional Token Slip
   const [lastSlip, setLastSlip] = useState<any | null>(null);
+  const [editEmp, setEditEmp] = useState<any | null>(null);
 
   useEffect(() => {
     async function loadCamps() {
@@ -166,6 +168,8 @@ export default function ReceptionPage() {
       weightKg,
       customServiceIds: assignedServiceIds,
       validityMonths,
+      // New check-in: if another desk checked this person in meanwhile, nothing is overwritten.
+      expectNew: true,
     };
     let res = await runOrQueue<any>("receptionCheckIn", [payload], `Check-in – ${selectedEmp.fullName}`);
     // Multi-site camps: already checked in at another site of the same company → confirm on purpose.
@@ -415,6 +419,18 @@ export default function ReceptionPage() {
                       <div className="text-[10px] text-slate-400">
                         BMI: {emp.bmi || "Not recorded"} ({emp.heightCm}cm / {emp.weightKg}kg)
                       </div>
+                      {emp.checkedInByName && (
+                        <div className="text-[10px] text-slate-500">
+                          Checked in by {emp.checkedInByName}
+                          {emp.checkedInAt ? ` · ${new Date(emp.checkedInAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : ""}
+                        </div>
+                      )}
+                      {emp.detailsEditedByName && (
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          Edited by {emp.detailsEditedByName}
+                          {emp.detailsEditedAt ? ` · ${new Date(emp.detailsEditedAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
+                        </div>
+                      )}
                     </div>
                   ) : atOtherSite ? (
                     <div className="flex items-center space-x-1 text-slate-600 text-[11px] font-semibold">
@@ -436,13 +452,21 @@ export default function ReceptionPage() {
                       {atOtherSite ? "Check in here too" : "Check In & Measure"}
                     </button>
                   ) : (
-                    <button
-                      onClick={() => setLastSlip(emp)}
-                      className="p-1.5 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-lg text-xs transition"
-                      title="View Token Slip (Optional)"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => setEditEmp(emp)}
+                        className="px-2.5 py-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-bold transition"
+                      >
+                        Edit details
+                      </button>
+                      <button
+                        onClick={() => setLastSlip(emp)}
+                        className="p-1.5 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-lg text-xs transition"
+                        title="View Token Slip (Optional)"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
@@ -457,6 +481,18 @@ export default function ReceptionPage() {
           </div>
         )}
       </div>
+
+      {editEmp && (
+        <EditCheckedInDialog
+          emp={editEmp}
+          campId={selectedCampId}
+          onClose={() => setEditEmp(null)}
+          onSaved={() => {
+            setEditEmp(null);
+            loadEmployees();
+          }}
+        />
+      )}
 
       {/* Check-In Modal: Height / Weight / BMI & Special Desk Assignment */}
       {selectedEmp && (

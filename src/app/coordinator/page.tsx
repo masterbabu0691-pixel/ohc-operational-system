@@ -15,6 +15,7 @@ import { BackButton } from "@/components/shared/BackButton";
 import { LiveStationBoard } from "@/components/coordinator/LiveStationBoard";
 import { CampCompletionPanel } from "@/components/coordinator/CampCompletionPanel";
 import { EmailReportsPanel } from "@/components/coordinator/EmailReportsPanel";
+import { TechnicianDesksPanel } from "@/components/coordinator/TechnicianDesksPanel";
 
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
@@ -158,6 +159,7 @@ export default function CampCoordinatorPage() {
             <LiveStationBoard campId={selectedCampId} />
             <CampCompletionPanel campId={selectedCampId} />
             <EmailReportsPanel campId={selectedCampId} />
+            <TechnicianDesksPanel />
           </>
         ) : (
           <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-4 text-sm text-slate-500">

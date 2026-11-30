@@ -123,6 +123,45 @@ describe("reading values from report text", () => {
     expect(parseLabTextWithAliases("ABO Group : O\nRh Type : Positive", lib).bloodGroup).toBe("O +ve");
   });
 
+  // Bugs found on a real partner-lab report (30-11-2026), re-typed here with fake values.
+  it("takes values only from result rows, never from explanation paragraphs or headings", () => {
+    const text = [
+      "DEPARTMENT OF BIOCHEMISTRY HBA1C",
+      "Test Name  Value  Unit  Bio. Ref Interval",
+      "Hba1c (Glycosylated Hemoglobin)  6.80  %  4.2 - 5.7",
+      "changes. A significant increase in RBC MCV may be an important indicator of vitamin B12 deficiency.",
+      "Vitamin D, 25-Hydroxy  21.3  ng/mL",
+      "Red Blood Cell Count (RBC)  4.51  10^6/ul  3.80-4.80",
+    ].join("\n");
+    const r = parseLabTextWithAliases(text, lib);
+    expect(r.hba1c).toBe("6.80");
+    expect(r.rbcCount).toBe("4.51");
+  });
+
+  it("reads 'Platelet Count(PLT)  344' and skips words like 'Calculated' before the number", () => {
+    const text = ["Platelet Count(PLT)  344  10^3/ul  150-410", "Method: Impedance", "MPV  8.2  fL", "LDL Cholesterol Calculated  83.20  mg/dl"].join("\n");
+    const r = parseLabTextWithAliases(text, lib);
+    expect(r.platelets).toBe("344");
+    expect(r.ldl).toBe("83.20");
+  });
+
+  it("reads 'Serum HDL Cholesterol' and never takes the Non-HDL value", () => {
+    const text = ["Serum HDL Cholesterol  34.0  mg/dl  40 - 60", "Non-HDL Cholesterol  117.0  mg/dl"].join("\n");
+    expect(parseLabTextWithAliases(text, lib).hdl).toBe("34.0");
+    const text2 = ["HDL / LDL Cholesterol Ratio  0.41  Ratio", "Non-HDL Cholesterol  117.0  mg/dl"].join("\n");
+    expect(parseLabTextWithAliases(text2, lib).hdl).toBeUndefined();
+  });
+
+  it("reads blood group with Rh in the layouts labs print", () => {
+    const bg = (t: string) => parseLabTextWithAliases(t, lib).bloodGroup;
+    expect(bg("Blood Group (ABO & Rh typing)  B Positive")).toBe("B +ve");
+    expect(bg('Blood Group  "O"  Rh Positive')).toBe("O +ve");
+    expect(bg("BLOOD GROUP  AB-VE")).toBe("AB -ve");
+    expect(bg("ABO Group  A\nRh (D) Type  Negative")).toBe("A -ve");
+    expect(bg("Blood Grouping  O\nRh Factor : Positive")).toBe("O +ve");
+    expect(bg("Blood Group  B+")).toBe("B +ve");
+  });
+
   it("leaves a parameter empty when the report does not contain it", () => {
     expect(parseLabTextWithAliases("Haemoglobin  13.2", lib).sgpt).toBeUndefined();
   });

@@ -12,7 +12,8 @@ import { nanoid } from "nanoid";
 import { assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
-import { COORDINATOR_ROLES, DOCTOR_ROLES, RECEPTION_ROLES } from "@/lib/policy";
+import { COORDINATOR_ROLES, DOCTOR_ROLES, RECEPTION_ROLES, checkInEditDecision } from "@/lib/policy";
+import { parseValidityMonths } from "@/lib/validity";
 import {
   CLINICAL_RANGES,
   ValidationError,
@@ -65,6 +66,9 @@ export async function getCampReceptionList(campId: string, opts?: { tab?: "pendi
         specialContainerName: employees.specialContainerName,
         checkInStatus: employees.checkInStatus,
         checkedInAt: employees.checkedInAt,
+        checkedInByName: employees.checkedInByName,
+        detailsEditedAt: employees.detailsEditedAt,
+        detailsEditedByName: employees.detailsEditedByName,
         // Multi-site camps: the other site where this person was checked in (for "Attended at …").
         attendedAtCampName: sql<string | null>`(select c.name from employees e2 join camps c on c.id = e2.camp_id where e2.person_id = ${employees.personId} and e2.check_in_status = 'CHECKED_IN' and e2.camp_id <> ${employees.campId} order by e2.checked_in_at desc limit 1)`,
         agencyId: employees.agencyId,
@@ -318,3 +322,128 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
 
 // NOTE (Phase 1): unused `checkInEmployee` (hardcoded service→station map) was removed.
 // Reception check-in is `receptionCheckIn` in clinical-actions.ts.
+
+/**
+ * "Edit details" after check-in (owner decision 30-11-2026): Reception within 15 minutes of check-in,
+ * Camp Coordinator until the camp is completed, Super Admin always. The UHID and the person's tests are
+ * never changed here. Every edit keeps the old and new values, who, when and why (audit log).
+ */
+export async function editCheckedInDetails(input: {
+  employeeId: string;
+  campId: string;
+  fullName: string;
+  age?: number | string | null;
+  gender?: string | null;
+  phone?: string | null;
+  heightCm?: string | null;
+  weightKg?: string | null;
+  specialContainerRequired?: boolean;
+  specialContainerName?: string | null;
+  validityMonths?: number | string | null;
+  reason: string;
+}) {
+  try {
+    const actor = await requireUser(RECEPTION_ROLES);
+    await assertCampAccess(actor, input.campId);
+    const reason = requireText(input.reason, "Reason for the change");
+    const fullName = requireText(input.fullName, "Full name");
+    const ageRaw = optionalNumber(input.age ?? null, "Age", CLINICAL_RANGES.age);
+    const age = ageRaw === null ? null : Number(ageRaw);
+    const gender = cleanText(input.gender)?.toUpperCase() || null;
+    if (gender && !["MALE", "FEMALE", "OTHER"].includes(gender)) throw new ValidationError("Choose Male, Female or Other.");
+    const phone = cleanText(input.phone) || null;
+    const heightCm = optionalNumber(input.heightCm ?? null, "Height (cm)", CLINICAL_RANGES.heightCm);
+    const weightKg = optionalNumber(input.weightKg ?? null, "Weight (kg)", CLINICAL_RANGES.weightKg);
+    const bmi = calculateBmi(heightCm, weightKg);
+    const specialName = cleanText(input.specialContainerName);
+    if (input.specialContainerRequired && !specialName) throw new ValidationError("Enter the special container / tube name.");
+    let validityMonths: number | null;
+    try {
+      validityMonths = parseValidityMonths(input.validityMonths ?? "");
+    } catch (e) {
+      throw new ValidationError(e instanceof Error ? e.message : "Invalid validity.");
+    }
+
+    const before = (
+      await db
+        .select({
+          fullName: employees.fullName,
+          age: employees.age,
+          gender: employees.gender,
+          phone: employees.phone,
+          heightCm: employees.heightCm,
+          weightKg: employees.weightKg,
+          bmi: employees.bmi,
+          specialContainerRequired: employees.specialContainerRequired,
+          specialContainerName: employees.specialContainerName,
+          specialContainerCollected: employees.specialContainerCollected,
+          validityMonths: employees.validityMonths,
+          checkInStatus: employees.checkInStatus,
+          checkedInAt: employees.checkedInAt,
+          campCompletedAt: camps.completedAt,
+        })
+        .from(employees)
+        .innerJoin(camps, eq(camps.id, employees.campId))
+        .where(and(eq(employees.id, input.employeeId), eq(employees.campId, input.campId)))
+        .limit(1)
+    )[0];
+    if (!before) throw new ValidationError("Employee not found in this camp.");
+    if (before.checkInStatus !== "CHECKED_IN") throw new ValidationError("This person is not checked in yet. Use Check-in.");
+    const rule = checkInEditDecision(actor.role, before.checkedInAt, before.campCompletedAt);
+    if (!rule.ok) throw new ValidationError(rule.reason);
+    if (!input.specialContainerRequired && before.specialContainerCollected) {
+      throw new ValidationError("The special container is already collected at Phlebotomy, so it cannot be removed here.");
+    }
+
+    const after = {
+      fullName,
+      age,
+      gender,
+      phone,
+      heightCm,
+      weightKg,
+      bmi,
+      specialContainerRequired: Boolean(input.specialContainerRequired),
+      specialContainerName: input.specialContainerRequired ? specialName : null,
+      validityMonths,
+    };
+    const changed = (Object.keys(after) as (keyof typeof after)[]).filter((k) => String(after[k] ?? "") !== String(before[k] ?? ""));
+    if (!changed.length) return { success: true, changed: [] as string[] };
+
+    const now = new Date();
+    await withTransaction(async (tx) => {
+      await tx
+        .update(employees)
+        .set({ ...after, detailsEditedAt: now, detailsEditedByName: actor.name })
+        .where(eq(employees.id, input.employeeId));
+      // Reception's Vitals part is done only while height AND weight are recorded.
+      await tx
+        .update(stationChecklist)
+        .set(
+          heightCm && weightKg
+            ? { arrivalStatus: "COMPLETED", status: "COMPLETED", completedAt: now, completedBy: actor.name }
+            : { arrivalStatus: "PENDING", status: "PENDING", completedAt: null, completedBy: null }
+        )
+        .where(
+          and(
+            eq(stationChecklist.employeeId, input.employeeId),
+            eq(stationChecklist.campId, input.campId),
+            eq(stationChecklist.station, "VITALS_ANTHROPOMETRY")
+          )
+        );
+    });
+
+    const pick = (o: Record<string, unknown>) => Object.fromEntries(changed.map((k) => [k, o[k] ?? null]));
+    await writeAudit(actor, {
+      action: "RECEPTION_DETAILS_EDITED",
+      entityType: "EMPLOYEE",
+      entityId: input.employeeId,
+      previousState: pick(before),
+      newState: { ...pick(after), reason },
+    });
+    revalidatePath("/reception");
+    return { success: true, changed };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err, "Could not save the changes.") };
+  }
+}

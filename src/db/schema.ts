@@ -326,6 +326,11 @@ export const employees = pgTable(
     // Camp Gate Check-In Status
     checkInStatus: text("check_in_status").default("PRE_REGISTERED").notNull(),
     checkedInAt: timestamp("checked_in_at"),
+    // 0020: who checked the person in; last edit of their details after check-in.
+    checkedInById: text("checked_in_by_id"),
+    checkedInByName: text("checked_in_by_name"),
+    detailsEditedAt: timestamp("details_edited_at"),
+    detailsEditedByName: text("details_edited_by_name"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => ({
@@ -590,6 +595,8 @@ export const users = pgTable("users", {
   role: roleEnum("role").default("RECEPTIONIST").notNull(),
   assignedClientId: text("assigned_client_id").references(() => clients.id),
   assignedStation: text("assigned_station").$type<StationCode>(),
+  // 0020: more desks this technician may work (besides assignedStation).
+  extraStations: jsonb("extra_stations").$type<string[]>().default([]).notNull(),
   failedAttempts: integer("failed_attempts").default(0).notNull(),
   lockedUntil: timestamp("locked_until"),
   isActive: boolean("is_active").default(true).notNull(),

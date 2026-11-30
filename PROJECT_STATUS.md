@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 28-11-2026 13:08 IST · branch `phase-1-security` · latest commit `(see below)`
-**Tests:** 360 end-to-end checks + 273 unit tests + offline keep-and-retry test (10 checks) – all passing (28-11-2026)
+**Last updated:** 30-11-2026 13:20 IST · branch `phase-1-security` · latest commit `(see below)`
+**Tests:** 381 end-to-end checks + 292 unit tests + offline keep-and-retry test (10 checks) – all passing (30-11-2026)
 
 ## Done
 | Area | What works | Commit |
@@ -9,29 +9,23 @@
 | Security | Secure login, lock-out, real sign-out, roles, audit log, client data isolation | Phase 1 |
 | Camp flow | Client Manager, packages, pre-registration, reception check-in / walk-in, VYOHC UHID, same person across companies | Phase 2 |
 | Desks | Nurse, Vision, Field Doctor (history, co-morbidities), Phlebotomy (barcode, handover), Lab (PDF reading, package-only tests, M/F ranges), X-ray / ECG / PFT / Audio (attach later, PFR), Exit desk, Coordinator board | Phase 3 |
-| Doctors | Office Doctor one-screen cockpit, "All Normal", normal templates, approved signatures, round stamp, specialist sign-off | 5b75a9e, 64604a9 |
+| Doctors | Office Doctor one-screen cockpit, "All Normal", normal templates, approved signatures, round stamp (upload only), specialist sign-off | 5b75a9e, 0195516 |
 | Reports | A4 summary, health card (A4 / CR80 / Epson, QR), 5-sheet client Excel, combined PDF per employee, camp ZIP, camp completion sign-off | 1b96579 |
 | Phones | Every page works on phones; typed text always black | 822e1ea → a92d0b1 |
-| Scanning | Continuous scanning (camera / handheld) for urine verify and handover | 61da2ee |
-| Added desks | Super Admin adds desks (fields, tab inside a desk, new role, pre/during/post camp) – on all reports | 9104da0, 0a3dc18 |
-| Samples | Super Admin adds samples (e.g. Stool) needed by lab tests; phlebotomy asks only when needed | 9164575 |
-| Lists & Content | Super Admin edits field doctor lists, fitness names, printed titles, desk names; one change history (who / when / before → after) for all settings, tests, clients, staff | this commit |
-| Excel layout | Super Admin: sheets on/off + names, Master columns show / hide / rename / order | b13e793 |
-| Email to client | Excel attached + secure link (always latest signed PDFs), "Send update", recipients from Client Manager, email log, link downloads counted, stop link | this commit |
-| Keep and retry | Desk saves kept on the device when the network drops and sent automatically when it returns; banner; per-person; removed from device after sending | this commit |
-| Demo prep | DEMO client + camp + 15 fake employees on the test copy; DEMO001 fully signed (summary, card, combined PDF, Excel checked), DEMO002 ready to sign live; doctor test passwords reset via Staff page (`scripts/test-env/demo-seed.mjs`, `demo-flow.mjs`); short lab counts print lakh / thousand | e11ae60 |
+| Super Admin edits | Added desks, samples, Lists & Content, Excel layout – all with change history | 9104da0 → b13e793 |
+| Email / retry | Email reports to clients (Excel + secure link); desk saves kept on the device on network drops | fc7d33c, f33c8d4 |
+| Fast lists | Reception, Nurse, Field Doctor, Phlebotomy load one tab (first 100) + server search; LOAD data trimmed to 222 showcase people | cd4dcb9 |
+| Fix round 30-11 | Reception: double check-in blocked, "Edit details" (Reception 15 min / Coordinator until camp completed / Super Admin always, UHID never changes, logged). Phlebotomy: one Excel per handover batch (auto + Download), "not yet handed over" list. Diagnostics: name search, technician sees only own desk(s) (server-enforced), extra desks, Coordinator emergency desk change. Lab reading: result rows only, "(PLT)" / "Calculated" / "Serum …" fixed, blood group + Rh layouts; wrong-person check by printed "Patient Name" → red MISMATCH + "I checked, it's correct" (Lab + X-ray/ECG/PFT). Specialist: client/camp filter, search, report inside the page, Sign under it, Back/Next, ⚙ My signature | this commit (migration 0020) |
 
 ## Pending
-1. **Live rollout – at the END of the project** (owner decision 28-11: no live camps on the old site now). Database updates **0001 → 0018+**, then deploy (checklist: `src/db/sql/PHASE1_ROLLOUT.md`). Rehearse on an anonymised live copy at milestones; owner to find the Neon/Vercel person before go-live.
-2. **Before Vercel:** cloud file storage (keys needed) and a server PDF engine for the combined PDF.
-3. **Super Admin edits everything:** DONE (Lists & Content, with change history): lists, fitness names, printed texts, desk names, client Excel layout (sheets + Master columns). Urine items are edited in the Test Catalogue.
-4. Offline camp hub: ON HOLD (owner decision 28-11). Try a dual-SIM 4G router + extenders with the new keep-and-retry first; build the hub only for sites with no signal at all.
-5. Email: DONE in the app (Coordinator page). Before go-live: choose the sender (company mailbox SMTP or Resend) and set `APP_BASE_URL`.
-6. In-house X-ray / radiologist – later.
+1. **Dr Lal PathLabs report sample** needed to tune the reader for the upcoming camp (owner to share 1–2 real PDFs).
+2. Faster lists for X-ray/ECG, Lab, MRD, Office Doctor, Coordinator; camp ZIP in parts (Vercel 300 s limit); load-test save errors to investigate.
+3. **Live rollout – at the END of the project.** Database updates **0001 → 0020**, then deploy (`src/db/sql/PHASE1_ROLLOUT.md`), Mumbai region.
+4. Before Vercel: cloud file storage keys, server PDF engine, mail sender + `APP_BASE_URL`.
+5. Offline camp hub: ON HOLD (try dual-SIM 4G router + extenders first).
 
 ## To test (owner)
-- Phones, continuous scanning with real containers, add a desk + sample and run a full camp.
-- Doctor to check lab normal ranges and template wording; Epson tray calibration when the printer arrives.
+- Reception edit timings, per-batch handover Excel, PFT-only technician login, wrong-person PDF, specialist viewer on phone.
 
 ## Test copy
-`D:/ohc-manual-test` on `e11ae60` – http://localhost:3000 (PC) and https://&lt;PC address&gt;:3443 (phones).
+`D:/ohc-manual-test` – http://localhost:3000 (PC) and https://&lt;PC address&gt;:3443 (phones). Needs the 30-11 update + migration 0020 (2-minute restart, on "go").

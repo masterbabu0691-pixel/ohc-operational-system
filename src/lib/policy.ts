@@ -170,13 +170,51 @@ export function canManageUser(actorRole: string, targetRole: string | null | und
 
 /** Diagnostic technicians may be pinned to a single station; desk-staff logins always are. */
 export function technicianStationAllowed(
-  user: { role: string; assignedStation: string | null | undefined },
+  user: { role: string; assignedStation: string | null | undefined; extraStations?: string[] | null },
   station: Station
 ): boolean {
-  if (user.role === "DESK_STAFF") return Boolean(user.assignedStation) && user.assignedStation === station;
+  const desks = technicianDesks(user);
+  if (user.role === "DESK_STAFF") return desks.includes(station);
   if (user.role !== "DIAGNOSTIC_TECHNICIAN") return true;
-  if (!user.assignedStation) return true;
-  return user.assignedStation === station;
+  if (!desks.length) return true; // no desk set: every diagnostic desk (Super Admin should set one)
+  return desks.includes(station);
+}
+
+/** The desks a technician / desk-staff account works: main desk + extra desks (0020). */
+export function technicianDesks(user: { assignedStation?: string | null; extraStations?: string[] | null }): string[] {
+  return Array.from(new Set([user.assignedStation, ...(user.extraStations ?? [])].filter((d): d is string => Boolean(d))));
+}
+
+/** Who may give a technician their desk(s) — Coordinator too, for emergencies (owner 30-11-2026). */
+export const DESK_ASSIGN_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR"];
+
+/**
+ * Editing a person's details AFTER check-in (owner decision 30-11-2026):
+ * Receptionist within 15 minutes of the check-in, Camp Coordinator until the camp is completed,
+ * Super Admin always. The UHID never changes.
+ */
+export const RECEPTIONIST_EDIT_MINUTES = 15;
+export function checkInEditDecision(
+  role: string,
+  checkedInAt: Date | string | null | undefined,
+  campCompletedAt: Date | string | null | undefined,
+  now: Date = new Date()
+): { ok: boolean; reason: string } {
+  if (role === "SUPER_ADMIN") return { ok: true, reason: "" };
+  if (role === "CAMP_COORDINATOR") {
+    return campCompletedAt
+      ? { ok: false, reason: "This camp is marked completed. Only the Super Admin can change details now." }
+      : { ok: true, reason: "" };
+  }
+  if (role === "RECEPTIONIST") {
+    const at = checkedInAt ? new Date(checkedInAt).getTime() : NaN;
+    if (!Number.isNaN(at) && now.getTime() - at <= RECEPTIONIST_EDIT_MINUTES * 60_000) return { ok: true, reason: "" };
+    return {
+      ok: false,
+      reason: `Reception can change details only within ${RECEPTIONIST_EDIT_MINUTES} minutes of check-in. Ask the Camp Coordinator.`,
+    };
+  }
+  return { ok: false, reason: "Only Reception (15 minutes), the Camp Coordinator or the Super Admin can change details after check-in." };
 }
 
 /** Who may download the client Excel report (owner decision 27-11-2026). Client HR: own client only. */

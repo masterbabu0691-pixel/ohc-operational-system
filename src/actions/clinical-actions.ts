@@ -65,6 +65,7 @@ import {
   SIGNED_STATIONS,
   UNLOCK_APPROVER_ROLES,
   canApproveUnlock,
+  checkInEditDecision,
   hasRole,
   COORDINATOR_ROLES,
   OVERSIGHT_READ_ROLES,
@@ -101,6 +102,14 @@ function formatDDMMYYYY_HHMMSS(dateInput: Date | string | null | undefined): str
 // 1. RECEPTION: CHECK-IN + EXACT PACKAGE ROUTING
 // =========================================================================
 
+function alreadyCheckedInMessage(e: { checkedInAt?: Date | string | null; checkedInByName?: string | null }) {
+  const at = e.checkedInAt
+    ? new Date(e.checkedInAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" })
+    : "";
+  const who = e.checkedInByName ? ` by ${e.checkedInByName}` : "";
+  return `Already checked in${who}${at ? ` at ${at}` : ""}. Nothing was changed. Use "Edit details" if something must be corrected.`;
+}
+
 export async function receptionCheckIn(params: {
   employeeId: string;
   campId: string;
@@ -113,6 +122,11 @@ export async function receptionCheckIn(params: {
   confirmOtherSite?: boolean;
   /** Certificate validity for this employee in months; "" = client default; undefined = unchanged. */
   validityMonths?: number | string | null;
+  /**
+   * Sent by the Reception check-in form: this is a NEW check-in. If someone else already checked the
+   * person in (two receptionists, same person), it is refused and nothing is overwritten.
+   */
+  expectNew?: boolean;
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
@@ -142,21 +156,31 @@ export async function receptionCheckIn(params: {
           uhid: employees.uhid,
           personId: employees.personId,
           checkInStatus: employees.checkInStatus,
+          checkedInAt: employees.checkedInAt,
+          checkedInByName: employees.checkedInByName,
+          checkedInById: employees.checkedInById,
           heightCm: employees.heightCm,
           weightKg: employees.weightKg,
           bmi: employees.bmi,
           assignedServiceIds: employees.assignedServiceIds,
+          campCompletedAt: camps.completedAt,
         })
         .from(employees)
+        .leftJoin(camps, eq(camps.id, employees.campId))
         .where(eq(employees.id, params.employeeId))
         .limit(1)
     )[0];
 
-    // Changing an existing check-in rewrites saved data → Camp Coordinator / Super Admin only.
-    if (current.checkInStatus === "CHECKED_IN" && !hasRole(actor.role, UNLOCK_APPROVER_ROLES)) {
-      throw new ValidationError(
-        "This employee is already checked in. Changes to saved check-in details need the Camp Coordinator or Super Admin."
-      );
+    const wasCheckedIn = current.checkInStatus === "CHECKED_IN";
+    if (wasCheckedIn && params.expectNew) {
+      // The same desk's own check-in arriving twice (a save kept offline and sent again): already done.
+      if (current.checkedInById === actor.id) return { success: true, uhid: current.uhid, bmi: current.bmi, alreadyDone: true };
+      throw new ValidationError(alreadyCheckedInMessage(current));
+    }
+    // Changing an existing check-in (owner 30-11-2026): Reception 15 min, Coordinator until camp completed, Super Admin always.
+    if (wasCheckedIn) {
+      const rule = checkInEditDecision(actor.role, current.checkedInAt, current.campCompletedAt);
+      if (!rule.ok) throw new ValidationError(rule.reason);
     }
 
     // Multi-site camps (owner decision 25-11-2026): other camps of the same company whose dates overlap.
@@ -222,7 +246,28 @@ export async function receptionCheckIn(params: {
     }
 
     // Person UHID, visit update and checklist rows commit together, or not at all.
+    const now = new Date();
     await withTransaction(async (tx) => {
+      // Two desks saving the same person at the same moment: only the first one goes through.
+      // The visit row is updated only if it is still in the state read above; otherwise nothing is written.
+      const claimed = await tx
+        .update(employees)
+        .set(
+          wasCheckedIn
+            ? { detailsEditedAt: now, detailsEditedByName: actor.name }
+            : { checkInStatus: "CHECKED_IN", checkedInAt: now, checkedInById: actor.id, checkedInByName: actor.name }
+        )
+        .where(and(eq(employees.id, params.employeeId), eq(employees.checkInStatus, current.checkInStatus)))
+        .returning({ id: employees.id });
+      if (!claimed.length) {
+        const latest = (
+          await tx
+            .select({ checkedInAt: employees.checkedInAt, checkedInByName: employees.checkedInByName })
+            .from(employees)
+            .where(eq(employees.id, params.employeeId))
+        )[0];
+        throw new ValidationError(alreadyCheckedInMessage(latest ?? {}));
+      }
       if (issueToPerson && person) {
         await tx.update(persons).set({ uhid, updatedAt: new Date() }).where(eq(persons.id, person.id));
       }
@@ -230,8 +275,6 @@ export async function receptionCheckIn(params: {
         .update(employees)
         .set({
           uhid,
-          checkInStatus: "CHECKED_IN",
-          checkedInAt: new Date(),
           heightCm,
           weightKg,
           bmi: calculatedBmi,
@@ -285,7 +328,7 @@ export async function receptionCheckIn(params: {
     });
 
     await writeAudit(actor, {
-      action: current.checkInStatus === "CHECKED_IN" ? "RECEPTION_CHECKIN_UPDATED" : "RECEPTION_CHECKIN",
+      action: wasCheckedIn ? "RECEPTION_CHECKIN_UPDATED" : "RECEPTION_CHECKIN",
       entityType: "EMPLOYEE",
       entityId: params.employeeId,
       previousState: current,

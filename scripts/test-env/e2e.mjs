@@ -48,6 +48,8 @@ function check(name, ok, detail = "") {
   if (ok) pass++;
   else fail++;
   results.push(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  — " + detail : ""}`);
+  // E2E_LIVE=1: print as it goes (a crash mid-run then still shows how far it got).
+  if (process.env.E2E_LIVE) console.error(`[${pass + fail}] ${results[results.length - 1].slice(0, 160)}`);
 }
 
 async function postOnce(a, args, cookie, path) {
@@ -196,10 +198,37 @@ let uhidA1;
   check("Check-in creates the stations of the desks actually used (incl. Nurse, Phlebotomy, Field + Office Doctor)",
     expected.every((s) => s in st1) && !("DOCTOR_EXAMINATION" in st1), Object.keys(st1).join(","));
   check("Reception vitals stay PENDING when height/weight are missing", st1.VITALS_ANTHROPOMETRY === "PENDING");
-  const recepEdit = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.reception });
-  check("RECEPTIONIST cannot change an existing check-in (needs Coordinator/Super Admin)", refused(recepEdit), recepEdit.value?.error);
+  // Two receptionists, same person (owner 30-11-2026): the check-in form's save is refused, nothing overwritten.
+  const dbl = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "180", weightKg: "90", expectNew: true }], { cookie: S.coordinator, path: "/reception" });
+  const afterDbl = (await dbq("select uhid, height_cm h from employees where id='emp_testA1'"))[0];
+  check("Second check-in of the same person is refused ('Already checked in by …'), nothing overwritten",
+    refused(dbl) && /Already checked in by/.test(dbl.value?.error || "") && afterDbl?.uhid === uhidA1 && !afterDbl?.h, dbl.value?.error);
+  const replay = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "", weightKg: "", expectNew: true }], { cookie: S.reception });
+  check("The same desk's own check-in sent twice (offline replay) counts as done", replay.value?.success === true && replay.value?.uhid === uhidA1, JSON.stringify(replay.value));
+  const recepEdit = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "", weightKg: "" }], { cookie: S.reception });
+  check("RECEPTIONIST may correct a check-in within 15 minutes", recepEdit.value?.success === true, recepEdit.value?.error);
+  await dbq("update employees set checked_in_at = now() - interval '20 minutes' where id='emp_testA1'");
+  const recepLate = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.reception });
+  check("…but not after 15 minutes (needs Coordinator)", refused(recepLate) && /15 minutes/.test(recepLate.value?.error || ""), recepLate.value?.error);
   const r2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testA1", campId: "cmp_testA", heightCm: "172", weightKg: "70" }], { cookie: S.coordinator, path: "/reception" });
   check("Coordinator correction keeps the SAME UHID (previously regenerated)", r2.value?.uhid === uhidA1, `${uhidA1} -> ${r2.value?.uhid}`);
+  // "Edit details" after check-in (owner 30-11-2026)
+  const ed = (cookie, extra = {}) => call("reception-actions.editCheckedInDetails", [{ employeeId: "emp_testA1", campId: "cmp_testA", fullName: "Test Employee A1 Corrected", age: 35, gender: "MALE", phone: "9800000001", heightCm: "172", weightKg: "70", reason: "Name spelling", ...extra }], { cookie, path: "/reception" });
+  const edLate = await ed(S.reception);
+  check("Edit details: Reception refused after 15 minutes", refused(edLate) && /15 minutes/.test(edLate.value?.error || ""), edLate.value?.error);
+  const edNoReason = await ed(S.coordinator, { reason: "" });
+  check("Edit details: a reason is required", refused(edNoReason), edNoReason.value?.error);
+  const edOk = await ed(S.coordinator);
+  const a1 = (await dbq("select full_name, uhid, details_edited_by_name b from employees where id='emp_testA1'"))[0];
+  check("Edit details: Coordinator corrects the name; UHID unchanged; 'edited by' recorded",
+    edOk.value?.success === true && a1?.full_name === "Test Employee A1 Corrected" && a1?.uhid === uhidA1 && Boolean(a1?.b), JSON.stringify(edOk.value));
+  const edAudit = (await dbq("select new_state n from audit_logs where entity_id='emp_testA1' and action='RECEPTION_DETAILS_EDITED' order by id desc limit 1"))[0]?.n;
+  check("Edit details: change + reason kept in the audit log", JSON.stringify(edAudit || {}).includes("Name spelling"), JSON.stringify(edAudit));
+  await dbq("update camps set completed_at = now() where id='cmp_testA'");
+  const edDone = await ed(S.coordinator, { fullName: "Other Name" });
+  const edSa = await ed(S.superadmin, { fullName: "Test Employee A1" });
+  await dbq("update camps set completed_at = null where id='cmp_testA'");
+  check("Edit details: Coordinator refused once the camp is completed; Super Admin still can", refused(edDone) && edSa.value?.success === true, `${edDone.value?.error} / ${JSON.stringify(edSa.value)}`);
   check("BMI is calculated when height and weight are entered", r2.value?.bmi === "23.7", r2.value?.bmi);
   const vit = (await dbq("select arrival_status s from station_checklist where employee_id='emp_testA1' and station='VITALS_ANTHROPOMETRY'"))[0]?.s;
   check("Reception vitals marked DONE once height and weight are recorded", vit === "COMPLETED", vit);
@@ -392,7 +421,14 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Visit now belongs to the existing person; the duplicate is marked merged (not deleted)",
     (await personOf("emp_testB2")) === "psn_emp_testA2" &&
     (await dbq("select merged_into_person_id m from persons where id='psn_emp_testB2'"))[0]?.m === "psn_emp_testA2");
-  const ciB2 = await call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testB2", campId: "cmp_testB", heightCm: "", weightKg: "" }], { cookie: S.reception });
+  // Race: two desks press Save for the same person at the same moment -> exactly one check-in.
+  const [raceA, raceB] = await Promise.all([
+    call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testB2", campId: "cmp_testB", heightCm: "", weightKg: "", expectNew: true }], { cookie: S.reception }),
+    call("clinical-actions.receptionCheckIn", [{ employeeId: "emp_testB2", campId: "cmp_testB", heightCm: "170", weightKg: "70", expectNew: true }], { cookie: S.superadmin, path: "/reception" }),
+  ]);
+  const raceWins = [raceA, raceB].filter((r) => r.value?.success === true);
+  check("Two desks checking in the same person at once: exactly one goes through", raceWins.length === 1, `${JSON.stringify(raceA.value)} | ${JSON.stringify(raceB.value)}`);
+  const ciB2 = raceWins[0] ?? raceA;
   const uhidA2 = (await dbq("select uhid from persons where id='psn_emp_testA2'"))[0]?.uhid;
   check("Linked person keeps ONE UHID across both companies", ciB2.value?.uhid === uhidA2 && /^VYOHC-/.test(uhidA2 || ""), `${ciB2.value?.uhid} / ${uhidA2}`);
   const hist = await call("person-actions.getPersonHistory", ["emp_testB2"], { cookie: S.officedoctor, path: "/doctor/office" });
@@ -480,6 +516,16 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Two desks handing over at the same moment get DIFFERENT batch numbers",
     h1.value?.success && h2.value?.success && h1.value.batchNumber !== h2.value.batchNumber,
     `${h1.value?.batchNumber ?? h1.value?.error} / ${h2.value?.batchNumber ?? h2.value?.error}`);
+  // Per-batch handover Excel (owner 30-11-2026): only that batch's people, batch no. on the sheet.
+  const bs = await call("handover-actions.getHandoverBatchSheet", ["cmp_testA", h1.value?.batchNumber], { cookie: S.phlebo, path: "/phlebotomy" });
+  const names = (bs.value?.sheet?.rows || []).map((r) => r[4]);
+  check("Batch Excel lists ONLY the people of that batch, with the batch number",
+    bs.value?.success === true && names.length === 1 && bs.value.sheet.info.some(([k, v]) => k === "Batch No." && v === `#${h1.value?.batchNumber}`) && /Batch_/.test(bs.value.sheet.fileName),
+    JSON.stringify(bs.value).slice(0, 300));
+  const bl = await call("handover-actions.getHandoverBatches", ["cmp_testA"], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Batches list shows every batch of the camp", (bl.value?.batches || []).length >= 2, JSON.stringify(bl.value).slice(0, 200));
+  const hrBatch = await call("handover-actions.getHandoverBatchSheet", ["cmp_testA", h1.value?.batchNumber], { cookie: S["hr-b"], path: "/phlebotomy" });
+  check("Batch Excel is refused to another company's HR", hrBatch.value?.success !== true);
 }
 
 // ================================================================ PHASE 3A — files + attach report later
@@ -558,6 +604,21 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     check("Office Doctor sees the Extra test named", (dzLab.value?.labExtraTests || []).includes("Widal Test"), JSON.stringify(dzLab.value?.labExtraTests));
   }
 
+  // Technician sees ONLY their own desk(s) (owner 30-11-2026) — enforced on reads, not just saves.
+  await dbq("update users set assigned_station='ECG', extra_stations='[]' where id='usr_t_diag'");
+  const xq = await call("diagnostic-actions.getStationQueue", ["cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
+  check("ECG technician gets NO X-ray patient list", Array.isArray(xq.value) && xq.value.length === 0);
+  const pq = await call("diagnostic-actions.getStationQueue", ["cmp_testA", "ECG"], { cookie: S.diag, path: "/diagnostics" });
+  check("ECG technician still gets the ECG list", Array.isArray(pq.value) && pq.value.length > 0, JSON.stringify(pq.value).slice(0, 120));
+  const recepAssign = await call("admin-actions.assignTechnicianDesks", [{ userId: "usr_t_diag", assignedStation: "CHEST_XRAY", extraStations: ["ECG"] }], { cookie: S.reception });
+  check("Reception cannot change a technician's desks", refused(recepAssign) || recepAssign.blockedByMiddleware === true, JSON.stringify({ ...recepAssign, raw: undefined }).slice(0, 300));
+  const coordAssign = await call("admin-actions.assignTechnicianDesks", [{ userId: "usr_t_diag", assignedStation: "CHEST_XRAY", extraStations: ["ECG"] }], { cookie: S.coordinator, path: "/coordinator" });
+  const scope = await call("diagnostic-actions.getDiagnosticTechnicianScope", [], { cookie: S.diag, path: "/diagnostics" });
+  check("Coordinator (emergency) gives the technician X-ray + ECG; both desks show",
+    coordAssign.value?.success === true && JSON.stringify(scope.value?.desks) === JSON.stringify(["CHEST_XRAY", "ECG"]), JSON.stringify([coordAssign.value, scope.value]));
+  const aq = await call("diagnostic-actions.getStationQueue", ["cmp_testA", "AUDIOMETRY"], { cookie: S.diag, path: "/diagnostics" });
+  check("…and still not Audiometry", Array.isArray(aq.value) && aq.value.length === 0);
+  await dbq("update users set assigned_station=null, extra_stations='[]' where id='usr_t_diag'");
   await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA2", "cmp_testA", "CHEST_XRAY"], { cookie: S.diag, path: "/diagnostics" });
   const later = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: "emp_testA2", campId: "cmp_testA", station: "CHEST_XRAY", serviceCode: "SRV_CHEST_XRAY", findingsSummary: "", attachLater: true }], { cookie: S.diag, path: "/diagnostics" });
   check("X-ray desk: 'Done – attach report later' saves without findings", later.value?.success === true, later.value?.error);
@@ -584,7 +645,13 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Diagnostic technician uploads the X-ray report PDF", up1.status === 200 && up1.body.file?.mimeType === "application/pdf", JSON.stringify(up1.body));
   const noFindings = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "" }], { cookie: S.diag, path: "/diagnostics" });
   check("Attaching needs the findings", refused(noFindings));
-  const att = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "Both lung fields clear", isAbnormal: false, templateFields: ["findingsSummary"] }], { cookie: S.diag, path: "/diagnostics" });
+  // Wrong-person report (owner 30-11-2026): refused until "I checked, it's correct" is ticked.
+  const mm = { identityMismatch: true, identityMismatchNote: 'MISMATCH: this report is for "Someone Else"' };
+  const attNoTick = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "Both lung fields clear", isAbnormal: false, ...mm }], { cookie: S.diag, path: "/diagnostics" });
+  check("Mismatched report is refused until 'I checked, it's correct' is ticked", refused(attNoTick) && /MISMATCH/.test(attNoTick.value?.error || ""), attNoTick.value?.error);
+  const att = await call("diagnostic-actions.attachDiagnosticReport", [{ recordId: recRow.id, fileIds: [up1.body.file.id], findingsSummary: "Both lung fields clear", isAbnormal: false, templateFields: ["findingsSummary"], ...mm, identityConfirmed: true }], { cookie: S.diag, path: "/diagnostics" });
+  const mmRow = (await dbq("select identity_mismatch m, identity_mismatch_note n from diagnostic_records where id=$1", [recRow.id]))[0];
+  check("…ticked: saved, flag kept, note says who checked it", mmRow?.m === true && /Checked by .+ confirmed correct/.test(mmRow?.n || ""), JSON.stringify(mmRow));
   const xTpl = (await dbq("select template_fields t from diagnostic_records where id=$1", [recRow.id]))[0]?.t;
   check("X-ray findings left as template are recorded", JSON.stringify(xTpl) === JSON.stringify(["findingsSummary"]), JSON.stringify(xTpl));
   check("Report attached later; result becomes COMPLETE", att.value?.success === true && (await dbq("select report_status s from diagnostic_records where id=$1", [recRow.id]))[0].s === "COMPLETE", att.value?.error);

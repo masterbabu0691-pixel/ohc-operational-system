@@ -125,11 +125,11 @@ export async function getSpecialistQueue() {
         .where(and(eq(specialistSignoffs.campId, m.campId), eq(specialistSignoffs.station, m.station)));
       for (const e of emps) {
         const s = signed.find((x) => x.employeeId === e.id);
-        let result: { findings: string | null; isAbnormal: boolean; reportStatus: string; files: { id: string; name: string }[] } | null = null;
+        let result: { findings: string | null; isAbnormal: boolean; reportStatus: string; files: { id: string; name: string; mimeType: string | null }[] } | null = null;
         if (m.station !== "VISION_SCREENING") {
           const r = await latestResultFiles(e.id, m.campId, m.station);
           if (!r.record) continue; // test not done for this employee
-          result = { findings: r.record.findingsSummary, isAbnormal: r.record.isAbnormal, reportStatus: r.record.reportStatus, files: r.files.map((f) => ({ id: f.id, name: f.originalName })) };
+          result = { findings: r.record.findingsSummary, isAbnormal: r.record.isAbnormal, reportStatus: r.record.reportStatus, files: r.files.map((f) => ({ id: f.id, name: f.originalName, mimeType: f.mimeType })) };
         }
         rows.push({ ...m, employeeId: e.id, name: e.name, uhid: e.uhid, empCode: e.empCode, result, signedFileId: s?.signedFileId ?? null, signedAt: s?.signedAt ?? null });
       }

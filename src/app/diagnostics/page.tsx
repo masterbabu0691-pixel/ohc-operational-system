@@ -1,6 +1,8 @@
 // src/app/diagnostics/page.tsx
 "use client";
 
+import { IdentityCheckBanner } from "@/components/shared/IdentityCheckBanner";
+import { checkPdfIdentityMatch, readLabReportText } from "@/lib/lab-reader";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef, Suspense } from "react";
@@ -52,7 +54,10 @@ function DiagnosticsContent() {
   const [activeStation, setActiveStation] = useState<StationKey>(
     urlStation && VALID_STATIONS.includes(urlStation) ? urlStation : "SPIROMETRY_PFT"
   );
-  const [allowedStation, setAllowedStation] = useState<StationKey | null>(null);
+  // A technician's own desk(s); null = every diagnostic desk (Super Admin, coordinator, unassigned).
+  const [allowedStations, setAllowedStations] = useState<StationKey[] | null>(null);
+  const allowedStation = allowedStations?.[0] ?? null;
+  const [queueSearch, setQueueSearch] = useState("");
   const [queue, setQueue] = useState<any[]>([]);
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
   const [barcodeInput, setBarcodeInput] = useState("");
@@ -70,6 +75,15 @@ function DiagnosticsContent() {
   // Media Capture / Upload State
   // Phase 3A: files go to file storage (via /api/files), not into the database as text.
   const [attached, setAttached] = useState<UploadedFile[]>([]);
+  // Wrong-person report check of the uploaded file(s) (owner 30-11-2026).
+  const [idCheck, setIdCheck] = useState({ checking: false, mismatch: false, note: "" });
+  const [idConfirmed, setIdConfirmed] = useState(false);
+  const idForRef = useRef("");
+  const resetIdCheck = () => {
+    idForRef.current = "";
+    setIdCheck({ checking: false, mismatch: false, note: "" });
+    setIdConfirmed(false);
+  };
   const [uploading, setUploading] = useState(false);
   const [queueTab, setQueueTab] = useState<"queue" | "pending">("queue");
   const [pendingList, setPendingList] = useState<any[]>([]);
@@ -89,10 +103,10 @@ function DiagnosticsContent() {
   const streamRef = useRef<MediaStream | null>(null);
 
   useEffect(() => {
-    if (urlStation && VALID_STATIONS.includes(urlStation) && !allowedStation) {
+    if (urlStation && VALID_STATIONS.includes(urlStation) && (!allowedStations || allowedStations.includes(urlStation))) {
       setActiveStation(urlStation);
     }
-  }, [urlStation, allowedStation]);
+  }, [urlStation, allowedStations]);
 
   useEffect(() => {
     async function load() {
@@ -104,14 +118,10 @@ function DiagnosticsContent() {
       if (campData.length > 0 && !selectedCampId) {
         setSelectedCampId(campData[0].id);
       }
-      if (
-        scope.role === "DIAGNOSTIC_TECHNICIAN" &&
-        scope.assignedStation &&
-        VALID_STATIONS.includes(scope.assignedStation as StationKey)
-      ) {
-        const lockedStation = scope.assignedStation as StationKey;
-        setAllowedStation(lockedStation);
-        setActiveStation(lockedStation);
+      const mine = (scope.desks || []).filter((d): d is StationKey => VALID_STATIONS.includes(d as StationKey));
+      if (scope.role === "DIAGNOSTIC_TECHNICIAN" && mine.length) {
+        setAllowedStations(mine);
+        setActiveStation((cur) => (mine.includes(cur) ? cur : mine[0]));
       }
     }
     load();
@@ -147,6 +157,7 @@ function DiagnosticsContent() {
   useEffect(() => {
     setFindingsSummary("");
     setAttached([]);
+    resetIdCheck();
     setStationRecord(null);
   }, [activeStation]);
 
@@ -158,6 +169,7 @@ function DiagnosticsContent() {
     if (emp.checklistStatus !== "COMPLETED" && !emp.isLocked) prefillFindings();
     setIsAbnormal(false);
     setAttached([]);
+    resetIdCheck();
     setStationRecord(null);
     const arrived = emp.arrivalStatus === "ARRIVED" || emp.checklistStatus === "COMPLETED";
     setIsArrived(arrived);
@@ -283,19 +295,61 @@ function DiagnosticsContent() {
     }
   };
 
+  // Reads the name on each uploaded report and compares it with the open patient.
+  const checkIdentity = async (files: File[]) => {
+    if (!selectedEmp || !files.length) return;
+    const empId = selectedEmp.employeeId || selectedEmp.id;
+    idForRef.current = empId;
+    setIdConfirmed(false);
+    setIdCheck({ checking: true, mismatch: false, note: "" });
+    const notes: string[] = [];
+    for (const f of files) {
+      try {
+        const { text } = await readLabReportText(f, () => {});
+        if (text.replace(/---\s*Page\s*\d+\s*---/g, "").replace(/\s/g, "").length < 20) {
+          notes.push(`${f.name}: no name could be read on this file. Check it is ${selectedEmp.fullName}'s report.`);
+          continue;
+        }
+        const r = checkPdfIdentityMatch(text, { fullName: selectedEmp.fullName, uhid: selectedEmp.uhid, labKitBarcode: selectedEmp.labKitBarcode });
+        if (r.mismatch) notes.push(`${f.name}: ${r.note}`);
+      } catch {
+        notes.push(`${f.name}: could not be read. Check it is ${selectedEmp.fullName}'s report.`);
+      }
+    }
+    if (idForRef.current !== empId) return; // another patient was opened meanwhile
+    setIdCheck({ checking: false, mismatch: notes.length > 0, note: notes.join(" ") });
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []);
     e.target.value = "";
     if (!picked.length) return;
     const up = await uploadFiles(picked.map((f) => ({ blob: f, name: f.name })));
     setAttached((a) => [...a, ...up]);
+    if (up.length) checkIdentity(picked);
   };
+
+  // Blocks a save while the name is being checked, or on a mismatch that is not ticked.
+  const identityBlocks = () => {
+    if (idCheck.checking) {
+      alert("Still checking the name on the report. Please wait a moment.");
+      return true;
+    }
+    if (idCheck.mismatch && !idConfirmed) {
+      alert(`MISMATCH: the report does not match ${selectedEmp?.fullName}. Check it and tick "I checked, it's correct", or remove it and upload the right report.`);
+      return true;
+    }
+    return false;
+  };
+  const identityFields = () =>
+    idCheck.mismatch ? { identityMismatch: true, identityMismatchNote: idCheck.note, identityConfirmed: idConfirmed } : {};
 
   // Attach report + findings to a test that was marked "done, report later".
   const handleAttachReport = async () => {
     if (!stationRecord?.record) return;
     if (!attached.length) return alert("Attach at least one report file or photo.");
     if (!findingsSummary.trim()) return alert("Enter the findings for this report.");
+    if (identityBlocks()) return;
     setIsSaving(true);
     const res = await attachDiagnosticReport({
       recordId: stationRecord.record.id,
@@ -303,6 +357,7 @@ function DiagnosticsContent() {
       findingsSummary,
       isAbnormal,
       templateFields: tpl.templated,
+      ...identityFields(),
     });
     setIsSaving(false);
     if (res.success) {
@@ -345,6 +400,8 @@ function DiagnosticsContent() {
       return;
     }
 
+    if (!attachLater && attached.length && identityBlocks()) return;
+
     setIsSaving(true);
     setSuccessBanner("");
 
@@ -360,6 +417,7 @@ function DiagnosticsContent() {
       attachLater,
       capturedAfterCamp,
       templateFields: attachLater ? [] : tpl.templated,
+      ...(attachLater ? {} : identityFields()),
       ...(activeStation === "SPIROMETRY_PFT" && selectedEmp.needsPfr && pfr.trim() ? { structuredData: { pfr: pfr.trim() } } : {}),
     }], `${activeStation.replace(/_/g, " ")} – ${selectedEmp.fullName}`);
 
@@ -397,9 +455,15 @@ function DiagnosticsContent() {
     { key: "CHEST_XRAY", name: "Chest X-Ray", icon: FileText },
   ];
 
-  const visibleStations = allowedStation
-    ? allStations.filter((s) => s.key === allowedStation)
+  const visibleStations = allowedStations
+    ? allStations.filter((s) => allowedStations.includes(s.key as StationKey))
     : allStations;
+  // Name / Emp ID / UHID / agency search over this desk's lists.
+  const term = queueSearch.trim().toLowerCase();
+  const matches = (e: { fullName?: string; empCode?: string; uhid?: string; agencyName?: string | null }) =>
+    !term || [e.fullName, e.empCode, e.uhid, e.agencyName].some((v) => String(v ?? "").toLowerCase().includes(term));
+  const shownQueue = queue.filter(matches);
+  const shownPending = pendingList.filter(matches);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 md:p-8 space-y-6">
@@ -500,10 +564,23 @@ function DiagnosticsContent() {
               </button>
             </div>
 
+            <input
+              type="search"
+              value={queueSearch}
+              onChange={(e) => setQueueSearch(e.target.value)}
+              placeholder="Search name / Emp ID / UHID / agency"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-900 bg-white focus:outline-none focus:border-[#008C8C]"
+            />
+            {term && (
+              <p className="text-[11px] text-slate-500">
+                {queueTab === "pending" ? shownPending.length : shownQueue.length} found
+              </p>
+            )}
+
             {queueTab === "pending" && (
               <div className="space-y-2 lg:max-h-[550px] lg:overflow-y-auto pr-1">
-                {pendingList.length === 0 && <p className="text-xs text-slate-500 p-2">No reports pending at this desk.</p>}
-                {pendingList.map((p) => (
+                {shownPending.length === 0 && <p className="text-xs text-slate-500 p-2">{term ? "Nobody matches the search." : "No reports pending at this desk."}</p>}
+                {shownPending.map((p) => (
                   <div
                     key={p.recordId}
                     onClick={() =>
@@ -531,7 +608,8 @@ function DiagnosticsContent() {
             )}
 
             <div className={`space-y-2 lg:max-h-[550px] lg:overflow-y-auto pr-1 ${queueTab === "queue" ? "" : "hidden"}`}>
-              {queue.map((item) => {
+              {term && shownQueue.length === 0 && <p className="text-xs text-slate-500 p-2">Nobody matches the search.</p>}
+              {shownQueue.map((item) => {
                 const isSelected = (selectedEmp?.id || selectedEmp?.employeeId) === item.employeeId;
                 const isDone = item.checklistStatus === "COMPLETED";
                 const isItemArrived = item.arrivalStatus === "ARRIVED";
@@ -731,6 +809,7 @@ function DiagnosticsContent() {
                                 </div>
                               </div>
                             )}
+                            <IdentityCheckBanner checking={idCheck.checking} mismatch={idCheck.mismatch} note={idCheck.note} confirmed={idConfirmed} onConfirm={setIdConfirmed} />
                             <button
                               type="button"
                               disabled={isSaving || uploading}
@@ -813,7 +892,15 @@ function DiagnosticsContent() {
                           {attached.map((f) => (
                             <span key={f.id} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-teal-300 bg-teal-50 rounded-lg text-xs">
                               <a href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="font-semibold text-teal-800">{f.name}</a>
-                              <button type="button" onClick={() => setAttached((a) => a.filter((x) => x.id !== f.id))} title="Remove from this result">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const left = attached.filter((x) => x.id !== f.id);
+                                  setAttached(left);
+                                  if (!left.length) resetIdCheck();
+                                }}
+                                title="Remove from this result"
+                              >
                                 <X className="w-3.5 h-3.5 text-rose-600" />
                               </button>
                             </span>
@@ -835,6 +922,8 @@ function DiagnosticsContent() {
                         </div>
                       )}
                     </div>
+
+                    {attached.length > 0 && <IdentityCheckBanner checking={idCheck.checking} mismatch={idCheck.mismatch} note={idCheck.note} confirmed={idConfirmed} onConfirm={setIdConfirmed} />}
 
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
                       <label className="flex items-center space-x-2 cursor-pointer">

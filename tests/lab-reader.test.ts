@@ -65,6 +65,30 @@ describe("lab report reader", () => {
     expect(r.mismatch).toBe(true);
   });
 
+  it("flags a report printed for another person even when a short name part appears in other words", () => {
+    // "RAI" is inside "Trait"; the old check passed this report for the wrong person.
+    const text = ["Patient Name  : Asha K Mehta", "Age/Gender  : 46Y /Female", "Sickle cell Trait screening  Negative"].join("\n");
+    const r = checkPdfIdentityMatch(text, { fullName: "Ravi Rai", uhid: "VYOHC-2026-000001" });
+    expect(r.mismatch).toBe(true);
+    expect(r.note).toContain("Asha K Mehta");
+  });
+
+  it("accepts the right person with a middle name or initial printed", () => {
+    const text = ["Patient Name  : MR. RAVI KUMAR RAI  Age : 40Y", "Haemoglobin 14.0"].join("\n");
+    expect(checkPdfIdentityMatch(text, { fullName: "Ravi Rai" }).mismatch).toBe(false);
+  });
+
+  it("flags a PDF that holds two people's reports", () => {
+    const text = ["Patient Name : Ravi Rai", "Haemoglobin 14.0", "Patient Name : Asha Mehta", "Haemoglobin 11.0"].join("\n");
+    expect(checkPdfIdentityMatch(text, { fullName: "Ravi Rai" }).mismatch).toBe(true);
+  });
+
+  it("without a printed name line: needs all name words (whole words) or the UHID", () => {
+    expect(checkPdfIdentityMatch("Report for Trait study", { fullName: "Ravi Rai" }).mismatch).toBe(true);
+    expect(checkPdfIdentityMatch("RAVI RAI 40Y", { fullName: "Ravi Rai" }).mismatch).toBe(false);
+    expect(checkPdfIdentityMatch("ID VYOHC-2026-000001", { fullName: "Ravi Rai", uhid: "VYOHC-2026-000001" }).mismatch).toBe(false);
+  });
+
   it("finds a value on the next line when the PDF splits label and value", () => {
     expect(parseLabTextWithAliases("SGPT\n38\nU/L", aliases).sgpt).toBe("38");
   });

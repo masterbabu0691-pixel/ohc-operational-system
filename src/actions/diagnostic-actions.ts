@@ -38,8 +38,7 @@ import {
   OVERSIGHT_READ_ROLES,
   SIGNING_DOCTOR_ROLES,
   type Station,
-  stationReadRoles,
-} from "@/lib/policy";
+  stationReadRoles, technicianDesks } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, optionalNumber, toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
 import { diagnosticListColumns, filesForRecords, isFinalReviewLocked, linkFilesToRecord, pendingReportStations } from "@/lib/diagnostic-files";
@@ -156,10 +155,11 @@ export async function saveLabParameterAlias(params: {
 export async function getDiagnosticTechnicianScope() {
   try {
     const user = await getCurrentUser();
-    if (!user) return { role: "GUEST", assignedStation: null };
-    return { role: user.role, assignedStation: user.assignedStation };
+    if (!user) return { role: "GUEST", assignedStation: null, desks: [] as string[] };
+    // desks = main desk + extra desks; a technician sees only these (also enforced on the server).
+    return { role: user.role, assignedStation: user.assignedStation, desks: technicianDesks(user) };
   } catch {
-    return { role: "GUEST", assignedStation: null };
+    return { role: "GUEST", assignedStation: null, desks: [] as string[] };
   }
 }
 
@@ -323,6 +323,8 @@ type DiagnosticSaveParams = {
   isAbnormal?: boolean;
   identityMismatch?: boolean;
   identityMismatchNote?: string;
+  /** Ticked "I checked, it's correct" for a report whose name did not match. */
+  identityConfirmed?: boolean;
   attachmentUrls?: string[];
   capturedAfterCamp?: boolean;
   extractedViaOcr?: boolean;
@@ -344,6 +346,25 @@ export async function saveDiagnosticResult(params: DiagnosticSaveParams) {
   return storeDiagnosticResult(params);
 }
 
+/**
+ * Wrong-person report (owner 30-11-2026): when the report's name does not match the patient, it can be
+ * saved only after the technician ticks "I checked, it's correct". The note keeps who checked and when.
+ */
+function identityNoteAfterCheck(
+  user: { name: string },
+  mismatch: boolean | undefined,
+  note: string | undefined,
+  confirmed: boolean | undefined
+): string | null {
+  const clean = cleanText(note);
+  if (!mismatch) return clean;
+  if (!confirmed) {
+    throw new ValidationError(`MISMATCH: the report does not match this patient. Check it, then tick "I checked, it's correct" to save.`);
+  }
+  const at = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return `${clean || "Report name did not match the patient."} · Checked by ${user.name} (${at}): confirmed correct.`.slice(0, 1000);
+}
+
 async function storeDiagnosticResult(
   params: DiagnosticSaveParams & { extraServiceIds?: string[]; abnormalKeys?: string[] }
 ) {
@@ -351,6 +372,7 @@ async function storeDiagnosticResult(
     const station = await assertStation(params.station);
     const { user } = await requireStationWrite(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    const identityNote = identityNoteAfterCheck(user, params.identityMismatch, params.identityMismatchNote, params.identityConfirmed);
     const fileIds = params.fileIds ?? [];
     if (params.attachLater && fileIds.length) {
       throw new ValidationError("Choose either 'attach report later' or attach the file now, not both.");
@@ -430,7 +452,7 @@ async function storeDiagnosticResult(
         findingsSummary: String(params.findingsSummary || "").trim(),
         isAbnormal: params.isAbnormal || false,
         identityMismatch: params.identityMismatch || false,
-        identityMismatchNote: cleanText(params.identityMismatchNote),
+        identityMismatchNote: identityNote,
         attachmentUrls: params.attachmentUrls || [],
         capturedAfterCamp: params.capturedAfterCamp || false,
         extractedViaOcr: params.extractedViaOcr || false,
@@ -599,6 +621,7 @@ export async function saveLabPathologyResult(params: {
   isAbnormal: boolean;
   identityMismatch?: boolean;
   identityMismatchNote?: string;
+  identityConfirmed?: boolean;
   extractedViaOcr: boolean;
   attachmentUrls?: string[];
   /** Lab report PDFs uploaded for this patient (kept as the patient's lab report files). */
@@ -675,6 +698,7 @@ export async function saveLabPathologyResult(params: {
     isAbnormal: Boolean(params.isAbnormal) || abnormal.length > 0,
     identityMismatch: params.identityMismatch,
     identityMismatchNote: params.identityMismatchNote,
+    identityConfirmed: params.identityConfirmed,
     extractedViaOcr: params.extractedViaOcr,
     attachmentUrls: params.attachmentUrls || [],
     fileIds: params.fileIds ?? [],
@@ -969,10 +993,15 @@ export async function attachDiagnosticReport(params: {
   isAbnormal?: boolean;
   /** Phase 3C: ["findingsSummary"] when the findings are still the pre-filled template. */
   templateFields?: string[];
+  /** The attached report's name did not match the patient (checked on this device). */
+  identityMismatch?: boolean;
+  identityMismatchNote?: string;
+  identityConfirmed?: boolean;
 }) {
   try {
     const { rec, user, stn } = await loadRecordForChange(params.recordId);
     if (rec.reportStatus !== "REPORT_PENDING") throw new ValidationError("This result already has its report.");
+    const identityNote = identityNoteAfterCheck(user, params.identityMismatch, params.identityMismatchNote, params.identityConfirmed);
     if (!params.fileIds?.length) throw new ValidationError("Attach at least one report file or photo.");
     const findings = String(params.findingsSummary || "").trim();
     // Desks added in settings carry their result in their own fields; findings are optional there.
@@ -989,6 +1018,7 @@ export async function attachDiagnosticReport(params: {
           isAbnormal: Boolean(params.isAbnormal) || (stn.startsWith("DESK_") && (rec.abnormalKeys ?? []).length > 0),
           capturedAfterCamp: true,
           templateFields: TEMPLATE_STATIONS.has(stn) ? cleanTemplateFields(stn as TemplateDesk, params.templateFields) : [],
+          ...(params.identityMismatch ? { identityMismatch: true, identityMismatchNote: identityNote } : {}),
           updatedAt: new Date(),
         })
         .where(eq(diagnosticRecords.id, rec.id));

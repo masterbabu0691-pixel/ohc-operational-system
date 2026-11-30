@@ -2,6 +2,7 @@
 // src/app/lab/page.tsx
 "use client";
 
+import { IdentityCheckBanner } from "@/components/shared/IdentityCheckBanner";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
@@ -53,6 +54,8 @@ export default function LaboratoryQueuePage() {
   const appliedRef = useRef("");
   const [identityMismatch, setIdentityMismatch] = useState(false);
   const [identityMismatchNote, setIdentityMismatchNote] = useState("");
+  // Ticked "I checked, it's correct" for a report whose name does not match.
+  const [identityConfirmed, setIdentityConfirmed] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -128,6 +131,8 @@ export default function LaboratoryQueuePage() {
     setIsAbnormal(Boolean(emp.savedAbnormal));
     setIdentityMismatch(Boolean(emp.identityMismatch));
     setIdentityMismatchNote(emp.identityMismatchNote || "");
+    // An earlier save already carries the check; a NEW reading asks again.
+    setIdentityConfirmed(Boolean(emp.identityMismatch));
     setExtraTestIds(emp.savedExtraServiceIds || []);
     setExtraPick("");
   };
@@ -144,6 +149,7 @@ export default function LaboratoryQueuePage() {
     if (openJob.bloodGroup) setBloodGroup(openJob.bloodGroup);
     setIdentityMismatch(openJob.mismatch);
     setIdentityMismatchNote(openJob.mismatchNote);
+    setIdentityConfirmed(false);
     if (valuesAbnormal(openJob.values, selectedEmp.gender)) setIsAbnormal(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openJob, selectedEmp]);
@@ -204,6 +210,11 @@ export default function LaboratoryQueuePage() {
       return;
     }
 
+    if (identityMismatch && !identityConfirmed) {
+      alert(`MISMATCH: the report does not match ${selectedEmp.fullName}. Check it and tick "I checked, it's correct", or upload the right report.`);
+      return;
+    }
+
     setIsSaving(true);
     const res = await saveLabPathologyResult({
       employeeId: selectedEmp.employeeId,
@@ -214,6 +225,7 @@ export default function LaboratoryQueuePage() {
       isAbnormal,
       identityMismatch,
       identityMismatchNote,
+      identityConfirmed,
       extractedViaOcr: job?.status === "done",
       fileIds: job?.status === "done" ? job.files.map((f) => f.id) : [],
       extraServiceIds: patientTests.filter((t) => t.extra).map((t) => t.id),
@@ -374,15 +386,12 @@ export default function LaboratoryQueuePage() {
                   </div>
                 )}
 
-                {identityMismatch && (
-                  <div className="p-3.5 bg-rose-50 border-2 border-rose-500 rounded-xl text-xs font-bold text-rose-900 flex items-start space-x-2">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                    <div>
-                      <div>PATIENT IDENTITY MISMATCH DETECTED IN PDF/IMAGE</div>
-                      <div className="font-normal text-rose-700 mt-0.5">{identityMismatchNote}</div>
-                    </div>
-                  </div>
-                )}
+                <IdentityCheckBanner
+                  mismatch={identityMismatch}
+                  note={identityMismatchNote}
+                  confirmed={identityConfirmed}
+                  onConfirm={setIdentityConfirmed}
+                />
 
                 {selectedEmp.isLocked && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
