@@ -28,4 +28,4 @@
 - Reception edit timings, per-batch handover Excel, PFT-only technician login, wrong-person PDF, specialist viewer on phone.
 
 ## Test copy
-`D:/ohc-manual-test` on `c271aef` (migrations 0020 + 0021 applied, 30-11 15:10) – http://localhost:3000 (PC) and https://10.181.140.113:3443 (phones). Port 3100 is the automatic-test server (random passwords) – not for demos.
+`D:/ohc-manual-test` on `e1bd837` (migrations up to 0023 applied, 30-11 evening) – http://localhost:3000 (PC) and https://10.181.140.113:3443 (phones). **Camp server** on this PC: http://localhost:3200 / https://10.181.140.113:3444 (main system = the demo on 3000). Port 3100 = automatic-test server only.
