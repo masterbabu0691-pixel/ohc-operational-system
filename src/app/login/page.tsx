@@ -1,101 +1,140 @@
 // src/app/login/page.tsx
+// Light login page in the system's colours (navy #002642, teal #008C8C) with the Vyora logo.
+// Shows attempts left / lock time from the server (owner 30-11-2026) and an eye button to show the password.
 "use client";
 
 import React, { useState } from "react";
 import { loginUser } from "@/actions/auth-actions";
-import { ShieldCheck, Lock, Mail, AlertTriangle, ArrowRight } from "lucide-react";
+import { Lock, Mail, AlertTriangle, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [locked, setLocked] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
+    setLocked(false);
     setIsLoading(true);
-
     const res = await loginUser(email, password);
     setIsLoading(false);
-
     if (res.success) {
       window.location.href = res.landingPath || "/";
     } else {
       setErrorMsg(res.error || "Login failed");
+      setLocked(Boolean((res as { locked?: boolean }).locked));
     }
   };
 
+  const clearError = () => {
+    setErrorMsg("");
+    setLocked(false);
+  };
+
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-      <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl space-y-6">
-        <div className="text-center space-y-2">
-          <div className="w-12 h-12 bg-indigo-600 rounded-2xl flex items-center justify-center mx-auto text-white shadow-lg shadow-indigo-500/30">
-            <ShieldCheck className="w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-bold text-white tracking-tight">OHC Secure Workstation Login</h1>
-          <p className="text-xs text-slate-400">Vyora Occupational Health Camp Operations System</p>
-        </div>
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-teal-50 flex items-center justify-center p-4">
+      <div className="w-full max-w-md">
+        <div className="bg-white border border-slate-200 rounded-3xl shadow-xl shadow-slate-200/60 overflow-hidden">
+          <div className="h-1.5 bg-gradient-to-r from-[#002642] via-[#008C8C] to-[#00b3b3]" />
+          <div className="p-6 sm:p-8 space-y-6">
+            <div className="text-center space-y-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/vyora-logo.png" alt="Vyora Healthcare" className="h-16 w-auto mx-auto object-contain" />
+              <div>
+                <h1 className="text-xl font-black text-[#002642] tracking-tight">Welcome back</h1>
+                <p className="text-xs text-slate-500 mt-0.5">Vyora Occupational Health – sign in to your desk</p>
+              </div>
+            </div>
 
-        {errorMsg && (
-          <div
-            className="p-3.5 rounded-xl border text-xs flex items-start space-x-2.5 bg-amber-950/80 border-amber-800 text-amber-200"
-          >
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            <div className="leading-relaxed flex-1">{errorMsg}</div>
-          </div>
-        )}
+            {errorMsg && (
+              <div
+                role="alert"
+                className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                  locked ? "bg-rose-50 border-rose-300 text-rose-800" : "bg-amber-50 border-amber-300 text-amber-900"
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="leading-relaxed flex-1 font-semibold">{errorMsg}</div>
+              </div>
+            )}
 
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Workstation Email Address</label>
-            <div className="relative">
-              <Mail className="w-4 h-4 absolute left-3 top-3 text-slate-500" />
-              <input
-                type="email"
-                required
-                placeholder="staff@vyorahealthcare.com"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  setErrorMsg("");
-                }}
-                className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500"
-              />
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label htmlFor="email" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Email
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="email"
+                    type="email"
+                    required
+                    autoComplete="username"
+                    placeholder="name@vyorahealthcare.com"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearError();
+                    }}
+                    className="w-full pl-10 pr-3 py-3 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#008C8C] focus:ring-2 focus:ring-teal-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="password" className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Password
+                </label>
+                <div className="relative">
+                  <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="password"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    autoComplete="current-password"
+                    placeholder="Your password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearError();
+                    }}
+                    className="w-full pl-10 pr-12 py-3 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#008C8C] focus:ring-2 focus:ring-teal-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    title={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-lg text-slate-500 hover:text-[#008C8C] hover:bg-teal-50"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full py-3 bg-[#008C8C] hover:bg-[#006e6e] text-white font-bold text-sm rounded-xl shadow-md shadow-teal-600/20 transition flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <span>{isLoading ? "Signing in…" : "Sign in"}</span>
+                {!isLoading && <ArrowRight className="w-4 h-4" />}
+              </button>
+            </form>
+
+            <div className="pt-4 border-t border-slate-100 text-center text-[11px] text-slate-500 space-y-1">
+              <div className="flex items-center justify-center gap-1.5 font-semibold text-slate-600">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#008C8C]" /> Authorised staff only
+              </div>
+              <div>5 wrong passwords lock the account for 30 minutes. Forgot your password? Ask your Super Admin.</div>
             </div>
           </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Password</label>
-            <div className="relative">
-              <Lock className="w-4 h-4 absolute left-3 top-3 text-slate-500" />
-              <input
-                type="password"
-                required
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setErrorMsg("");
-                }}
-                className="w-full pl-9 pr-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center justify-center space-x-2 disabled:opacity-50"
-          >
-            <span>{isLoading ? "Authenticating..." : "Sign In to Workstation"}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </form>
-
-        <div className="pt-3 border-t border-slate-800/80 text-center text-[11px] text-slate-500">
-          Authorized staff only. Contact your administrator for account access or password resets.
         </div>
+        <p className="text-center text-[11px] text-slate-400 mt-4">© Vyora Healthcare Pvt. Ltd.</p>
       </div>
     </div>
   );
