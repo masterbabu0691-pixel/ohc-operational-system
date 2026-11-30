@@ -3,8 +3,9 @@
 // Shows attempts left / lock time from the server (owner 30-11-2026) and an eye button to show the password.
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { loginUser } from "@/actions/auth-actions";
+import { getCampServerBasics } from "@/actions/camp-server-actions";
 import { Lock, Mail, AlertTriangle, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 
 export default function LoginPage() {
@@ -14,6 +15,18 @@ export default function LoginPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [locked, setLocked] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+
+  // Camp server with no camp yet: there are no staff logins on it, so go to the setup screen instead.
+  const [campServer, setCampServer] = useState<{ loaded: boolean; campName: string | null } | null>(null);
+  useEffect(() => {
+    getCampServerBasics()
+      .then((b) => {
+        if (!b.isCampServer) return;
+        if (!b.loaded) window.location.replace("/camp-server");
+        else setCampServer({ loaded: true, campName: b.campName });
+      })
+      .catch(() => {});
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,6 +60,9 @@ export default function LoginPage() {
               <div>
                 <h1 className="text-xl font-black text-[#002642] tracking-tight">Welcome back</h1>
                 <p className="text-xs text-slate-500 mt-0.5">Vyora Occupational Health – sign in to your desk</p>
+                {campServer?.loaded && (
+                  <p className="text-[11px] font-bold text-[#008C8C] mt-1">Camp server · {campServer.campName}</p>
+                )}
               </div>
             </div>
 
