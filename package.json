@@ -15,7 +15,8 @@
     "db:seed": "tsx src/db/seed.ts",
     "admin:bootstrap": "tsx scripts/bootstrap-admin.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit --incremental false"
+    "typecheck": "tsc --noEmit --incremental false",
+    "camp:package": "git archive --format=zip -o ../Vyora-Camp-Server.zip HEAD"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",

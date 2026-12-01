@@ -33,7 +33,13 @@ const env = Object.fromEntries(
 );
 if (!fs.existsSync(path.join(root, ".next", "BUILD_ID"))) {
   say("Preparing the system for this computer (first time only, a few minutes) …");
-  const r = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], { stdio: "inherit", cwd: root, shell: true });
+  // The build reads the database settings, so it gets the camp settings (a fresh laptop has no other env file).
+  const r = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], {
+    stdio: "inherit",
+    cwd: root,
+    shell: true,
+    env: { ...process.env, ...env, CAMP_SERVER: "1" },
+  });
   if (r.status !== 0) process.exit(1);
 }
 
@@ -72,6 +78,32 @@ const dbStart = spawnSync(process.execPath, [path.join(root, "scripts/camp-serve
 if (dbStart.status !== 0) {
   say("The camp database could not start (see the camp-data folder's postgres.log).");
   process.exit(1);
+}
+
+// 1b. a brand-new camp database has no tables yet: create them once (same tables as the main system) + the
+//     UHID-block function. Needs no internet. Later starts skip this (tables already there).
+{
+  const { Client } = require("pg");
+  const db = new Client({ connectionString: env.DATABASE_URL });
+  await db.connect();
+  const { rows } = await db.query("select count(*)::int as n from information_schema.tables where table_schema = 'public'");
+  if (rows[0].n === 0) {
+    say("First time: creating the camp database tables …");
+    const push = spawnSync(process.platform === "win32" ? "npx.cmd" : "npx", ["drizzle-kit", "push", "--force"], {
+      stdio: "inherit",
+      cwd: root,
+      shell: true,
+      env: { ...process.env, ...env },
+    });
+    if (push.status !== 0) {
+      await db.end();
+      say("Could not create the camp database tables (see above).");
+      process.exit(1);
+    }
+    await db.query(fs.readFileSync(path.join(root, "src/db/sql/0023_uhid_blocks.sql"), "utf8"));
+    say("Camp database tables ready.");
+  }
+  await db.end();
 }
 
 // 2. the Vyora system
