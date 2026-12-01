@@ -20,6 +20,7 @@ export async function uploadClinicalFile(
   form.append("employeeId", meta.employeeId);
   const res = await fetch("/api/files", { method: "POST", body: form });
   const body = await res.json().catch(() => ({}));
+  if (res.status === 413 && !body.error) throw new Error("File is too large for the online system (max 4 MB) – scan or photograph it at a lower size.");
   if (!res.ok || !body.success) throw new Error(body.error || `Upload failed (${res.status}).`);
   return body.file as UploadedFile;
 }

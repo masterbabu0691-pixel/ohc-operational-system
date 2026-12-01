@@ -19,6 +19,10 @@ const KIND_STATIONS: Record<string, readonly Station[]> = {
   LAB_REPORT: ["PATHOLOGY_LAB"],
 };
 
+// Vercel accepts at most 4.5 MB per request; the camp server / this PC take up to 20 MB.
+const UPLOAD_LIMIT = process.env.VERCEL ? 4 * 1024 * 1024 : MAX_UPLOAD_BYTES;
+const TOO_LARGE = `File is larger than ${UPLOAD_LIMIT / 1024 / 1024} MB – scan or photograph it at a lower size and try again.`;
+
 function fail(status: number, error: string) {
   return NextResponse.json({ success: false, error }, { status });
 }
@@ -26,7 +30,7 @@ function fail(status: number, error: string) {
 export async function POST(req: Request) {
   try {
     const declared = Number(req.headers.get("content-length") || 0);
-    if (declared > MAX_UPLOAD_BYTES + 64 * 1024) return fail(413, "File is larger than 20 MB.");
+    if (declared > UPLOAD_LIMIT + 64 * 1024) return fail(413, TOO_LARGE);
 
     const form = await req.formData();
     const kind = String(form.get("kind") || "");
@@ -46,7 +50,7 @@ export async function POST(req: Request) {
 
     const bytes = Buffer.from(await file.arrayBuffer());
     if (bytes.length === 0) return fail(400, "The file is empty.");
-    if (bytes.length > MAX_UPLOAD_BYTES) return fail(413, "File is larger than 20 MB.");
+    if (bytes.length > UPLOAD_LIMIT) return fail(413, TOO_LARGE);
     const type = detectFileType(bytes);
     if (!type) return fail(415, "Only PDF, JPG, PNG or WEBP files are accepted.");
 

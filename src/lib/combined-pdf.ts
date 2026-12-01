@@ -36,6 +36,16 @@ export function findBrowser(): string | null {
 }
 
 export async function launchBrowser(): Promise<Browser> {
+  // Online (Vercel) there is no installed Chrome: use the small Chromium made for cloud functions.
+  if (process.env.VERCEL) {
+    const [{ default: chromium }, puppeteer] = await Promise.all([import("@sparticuz/chromium"), import("puppeteer-core")]);
+    return puppeteer.launch({
+      executablePath: await chromium.executablePath(),
+      args: chromium.args,
+      defaultViewport: chromium.defaultViewport,
+      headless: true,
+    });
+  }
   const exe = findBrowser();
   if (!exe) throw new Error("No Edge/Chrome found on this computer to make the PDF. Install Chrome/Edge or set CHROME_PATH.");
   const puppeteer = await import("puppeteer-core");

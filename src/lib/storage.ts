@@ -3,10 +3,9 @@
 // camp laptop — and a cloud bucket later by configuration only).
 //
 //   STORAGE_DRIVER=local (default)   LOCAL_STORAGE_DIR=<folder> (default: ./storage-data)
-//   STORAGE_DRIVER=s3                (not connected yet — see TODO below)
+//   STORAGE_DRIVER=r2 (or s3)        cloud bucket – see BucketStorage below (used on Vercel)
 //
-// NOTE: Vercel's disk is temporary. Before a Vercel deployment accepts uploads, a cloud
-// driver must be configured, otherwise files would be lost on redeploy.
+// NOTE: Vercel's disk is temporary, so the online system must use STORAGE_DRIVER=r2.
 import { createHash } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
@@ -51,8 +50,70 @@ export function getStorage(): StorageDriver {
     driver = new LocalDiskStorage(process.env.LOCAL_STORAGE_DIR || path.join(process.cwd(), "storage-data"));
     return driver;
   }
-  // TODO(cloud): add an S3-compatible driver (AWS S3 Mumbai / Cloudflare R2 / MinIO on the camp hub).
-  throw new Error(`File storage driver "${kind}" is not configured yet.`);
+  if (kind === "r2" || kind === "s3") {
+    const need = ["S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] as const;
+    const missing = need.filter((k) => !process.env[k]);
+    if (missing.length) throw new Error(`File storage is not set up: missing ${missing.join(", ")}.`);
+    driver = new BucketStorage({
+      endpoint: process.env.S3_ENDPOINT!,
+      bucket: process.env.S3_BUCKET!,
+      accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
+      region: process.env.S3_REGION || "auto",
+    });
+    return driver;
+  }
+  throw new Error(`Unknown file storage driver "${kind}".`);
+}
+
+/**
+ * Cloud bucket (owner decision 01-12-2026: Cloudflare R2; any S3-compatible bucket works).
+ *   STORAGE_DRIVER=r2  S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com  S3_BUCKET=vyora-files
+ *   S3_ACCESS_KEY_ID=…  S3_SECRET_ACCESS_KEY=…  (S3_REGION=auto)
+ * Same rules as the local disk: safe keys only, a stored file is never overwritten.
+ */
+class BucketStorage implements StorageDriver {
+  private client: Promise<import("@aws-sdk/client-s3").S3Client>;
+  constructor(private cfg: { endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string; region: string }) {
+    this.client = import("@aws-sdk/client-s3").then(
+      ({ S3Client }) =>
+        new S3Client({
+          endpoint: cfg.endpoint,
+          region: cfg.region,
+          forcePathStyle: true,
+          credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey },
+        })
+    );
+  }
+  private check(key: string) {
+    if (!SAFE_KEY.test(key) || key.includes("..")) throw new Error("Invalid storage key.");
+    return key;
+  }
+  async put(key: string, bytes: Buffer) {
+    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
+    try {
+      // IfNoneMatch "*": the bucket refuses to replace an existing object (like "wx" on disk).
+      await (await this.client).send(new PutObjectCommand({ Bucket: this.cfg.bucket, Key: this.check(key), Body: bytes, IfNoneMatch: "*" }));
+    } catch (e) {
+      const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      if (status === 412) throw Object.assign(new Error("EEXIST: a stored file with this key already exists."), { code: "EEXIST" });
+      throw e;
+    }
+  }
+  async get(key: string) {
+    const { GetObjectCommand } = await import("@aws-sdk/client-s3");
+    try {
+      const res = await (await this.client).send(new GetObjectCommand({ Bucket: this.cfg.bucket, Key: this.check(key) }));
+      return Buffer.from(await res.Body!.transformToByteArray());
+    } catch (e) {
+      if ((e as { name?: string }).name === "NoSuchKey") throw Object.assign(new Error("ENOENT: stored file not found."), { code: "ENOENT" });
+      throw e;
+    }
+  }
+  async remove(key: string) {
+    const { DeleteObjectCommand } = await import("@aws-sdk/client-s3");
+    await (await this.client).send(new DeleteObjectCommand({ Bucket: this.cfg.bucket, Key: this.check(key) }));
+  }
 }
 
 // ---------------------------------------------------------------------------
