@@ -11,7 +11,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
 
@@ -52,29 +52,22 @@ async function alreadyRunning(url) {
 }
 
 /**
- * Starts postgres.exe on its own in the background and resolves once it answers.
- * Its log goes straight into the log file (never into a pipe: a pipe nobody empties makes PostgreSQL freeze
- * on its next log line), and it keeps running if the window that started it is closed — stop it with "stop".
+ * Starts PostgreSQL in the background with its own Windows starter (pg_ctl), and resolves once it answers.
+ * pg_ctl is made for this: the database keeps running after this script / its window ends, opens no extra
+ * windows (one per connection was the problem with a "detached" start), and writes its log straight into
+ * the log file (never into a pipe – a pipe nobody empties makes PostgreSQL freeze). Stop it with "stop".
  */
 async function startPostgres(url) {
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  const out = fs.openSync(logFile, "a");
-  const child = spawn(
-    path.join(binDir, "postgres.exe"),
-    // timezone=UTC: same as the online database (times are stored as UTC wall-clock values).
-    ["-D", dataDir, "-p", String(PORT), "-c", "listen_addresses=127.0.0.1", "-c", "max_connections=60", "-c", "timezone=UTC"],
-    { stdio: ["ignore", out, out], windowsHide: true, detached: true }
-  );
-  let exited = null;
-  child.on("exit", (code) => (exited = code ?? -1));
-  child.unref();
-  const until = Date.now() + 120_000;
-  while (Date.now() < until) {
-    if (exited !== null) throw new Error(`postgres stopped (code ${exited}); see ${path.relative(root, logFile)}`);
-    if (await alreadyRunning(url)) return;
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-  throw new Error(`postgres did not start within 120 s; see ${path.relative(root, logFile)}`);
+  try { fs.unlinkSync(path.join(dataDir, "postmaster.pid")); } catch {} // left behind by a crash / power cut
+  const opts = `-p ${PORT} -c listen_addresses=127.0.0.1 -c max_connections=60 -c timezone=UTC`; // UTC like the online database
+  const r = spawnSync(path.join(binDir, "pg_ctl.exe"), ["start", "-D", dataDir, "-l", logFile, "-o", opts, "-w", "-t", "120"], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  if (r.status !== 0 && !(await alreadyRunning(url))) throw new Error(`postgres did not start; see ${path.relative(root, logFile)}`);
+  for (let i = 0; i < 30 && !(await alreadyRunning(url)); i++) await new Promise((res) => setTimeout(res, 1000));
+  if (!(await alreadyRunning(url))) throw new Error(`postgres did not start; see ${path.relative(root, logFile)}`);
 }
 
 /** Clean stop (like Ctrl+C in a normal install): fast shutdown via pg_ctl. */
