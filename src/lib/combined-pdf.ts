@@ -38,6 +38,9 @@ export function findBrowser(): string | null {
 export async function launchBrowser(): Promise<Browser> {
   // Online (Vercel) there is no installed Chrome: use the small Chromium made for cloud functions.
   if (process.env.VERCEL) {
+    // Vercel runs on Amazon Linux 2023 but does not say so the way @sparticuz/chromium checks for it; without
+    // this its system libraries (libnss3 …) are not unpacked. Must be set BEFORE the package is loaded.
+    process.env.AWS_LAMBDA_JS_RUNTIME ??= "nodejs22.x";
     const [{ default: chromium }, puppeteer] = await Promise.all([import("@sparticuz/chromium"), import("puppeteer-core")]);
     return puppeteer.launch({
       executablePath: await chromium.executablePath(),
