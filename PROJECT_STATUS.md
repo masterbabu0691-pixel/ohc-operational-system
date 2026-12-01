@@ -1,49 +1,42 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 30-11-2026 19:44 IST · branch `phase-1-security` · latest commit: see `git log -1`
-**Tests (30-11-2026):** 386 end-to-end checks + 307 unit tests + 35-check zero-internet camp rehearsal – all passing. Type check clean.
+**Last updated:** 01-12-2026 18:31 IST · branch `phase-1-security` (pushed to GitHub) · latest commit: see `git log -1`
+**Tests (01-12-2026):** 312 unit tests + production build passing; Vercel trial smoke test passing (login, 8 desk pages, upload → R2, combined PDF). Earlier: 386 end-to-end checks + 35-check zero-internet camp rehearsal.
 
-## Done before 30-11
-Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) · all desks, lab reading, attach-later (Phase 3) · Office Doctor cockpit, signatures, round stamp (upload only), specialist sign-off · A4 summary, health card, 5-sheet client Excel, combined PDF, camp ZIP, camp completion · phone-friendly pages · continuous scanning · added desks / samples · Lists & Content + Excel layout (Super Admin, with history) · email to clients · keep-and-retry on network drops · fast lists (first 100 + search).
+## Done before 01-12
+Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) · all desks, lab reading, attach-later (Phase 3) · Office Doctor cockpit, signatures, specialist sign-off · A4 summary, health card, client Excel, combined PDF, camp ZIP, camp completion · phone-friendly pages · Lists & Content (Super Admin) · email to clients · 30-11 fix round (reception edit + double check-in, handover Excel per batch, diagnostics own desk, lab reader Lal PathLabs / Healthians + MISMATCH tick, specialist viewer, login lock + new login page) · speed (~110 ms screens) · zero-internet camp server.
 
-## Done on 30-11-2026
+## Done on 01-12-2026
 | Area | What was done |
 |---|---|
-| Reception | Double check-in blocked (two desks, same person: only the first counts). "Edit details": Reception 15 min · Coordinator until camp completed · Super Admin always; UHID never changes; logged |
-| Phlebotomy | One Excel per handover batch (auto + Download), batches list, "collected, not yet handed over" Excel |
-| Diagnostics | Name search; technician sees only own desk(s), enforced on the server; extra desks per technician; Coordinator can change desks in an emergency |
-| Lab reading | Tested on Healthians + 7 Dr Lal PathLabs reports: result rows only, "(PLT)", "Calculated", "Serum …", specimen after the name, scrambled-font PDFs, interim "Result/s to follow" (range never taken as result), Widal sub-rows, blood group + Rh; Zinc test added; "not found on report" hint |
-| Wrong-person report | Check by printed "Patient Name"; red MISMATCH + "I checked, it's correct" before saving (Lab + X-ray / ECG / PFT) |
-| Specialist | Client / camp filter, search, report opens in the page, Sign under it, Back / Next, ⚙ My signature |
-| Login | Attempts left shown; 5th wrong try locks that account for 30 min (shows until when); one locked account no longer blocks others; new light login page with logo + eye button |
-| Speed | User / camp checks kept in server memory → most screens ~300 ms → ~110 ms; Coordinator board 1.5–3.5 s → ~0.4 s |
-| Zero-internet camp | Camp server on a laptop (portable PostgreSQL 18.7, UTF-8, UTC): download a camp + UHID block (online camp view-only for camp-day desks; lab / office doctor / reports keep working); automatic sending every minute + "Send now" (only changes, safe to repeat, files in 3 MB pieces); "Camp finished" (unlock, unused UHIDs returned and issued first, laptop wiped); main-system notice + Super Admin Force unlock (laptop lost); one-click `Start Camp Server.cmd`; laptop + router guide `scripts/camp-server/README.md` |
-| Data | LOAD test data trimmed to 222 showcase people; migrations 0020 (check-in edit, extra desks), 0021 (Zinc), 0022 + 0023 (camp server, UHID blocks) |
+| Camp database | Starts with PostgreSQL's own pg_ctl – no more extra console windows |
+| Camp laptop from scratch | Tested a fresh install: fixed first start (build needs camp settings) and automatic creation of camp database tables; `npm run camp:package` makes `D:\Vyora-Camp-Server.zip` (program only, no passwords / data); complete guide **`CAMP_SERVER_GUIDE.md`** |
+| Online files | Uploads stored in **Cloudflare R2** (bucket `vyora-filesohc`, `STORAGE_DRIVER=r2`); never overwrites; tested |
+| Online PDFs | Cloud Chromium on Vercel (combined PDF, camp ZIP, report links) – tested on the trial |
+| Upload limit online | Vercel takes max ~4.5 MB per upload → clear "file too large (max 4 MB)" message |
+| Live DB rehearsal | On Neon branch `golive-rehearsal` (copy of live): all 23 updates applied, no errors, nothing lost (1,592 visits, 9 camps, 5 clients, 5 users → 1,592 persons created), re-run safe |
+| Vercel trial | Project **`ohc-operational-system`** (chosen; `-powc` and `-pcsk` are duplicates → delete after go-live). Preview settings for branch phase-1-security; Deployment Protection switched off for the trial |
+| Super Admin | Real Super Admin created on the copy (email/password in private `.env.golive`) |
 
 ## Pending
-**Tomorrow – deployment (go-live)**
-1. Backup of the live database first; rollback files ready.
-2. Live database updates **0001 → 0023** in order (`src/db/sql/`, checklist `PHASE1_ROLLOUT.md`).
-3. Vercel + Neon in **one region (Mumbai)**; Neon "never sleep" (owner manages both).
-4. Settings on Vercel: `JWT_SECRET`, database URL, `APP_BASE_URL`, file storage.
-5. Cloud file storage (Vercel has no disk) and a server PDF engine for combined PDFs – **needed for uploads / PDFs online**.
-6. Smoke test on the live site, then switch users over.
+**Tomorrow – go-live (owner decision: Neon + Vercel both in Singapore, R2, Vercel Hobby)**
+1. Neon (owner): Roles → `neondb_owner` → **Reset password** (old one was exposed in a tool log) → production branch Connect, pooling OFF → paste into `.env.golive` `LIVE_DATABASE_URL=`.
+2. Claude: count rows → apply 0001→0023 to live exactly as rehearsed (0003 + 0023 whole, rest split; never 0000) → verify counts → create Super Admin.
+3. Vercel Production settings: DATABASE_URL + DIRECT_URL (new password), new JWT_SECRET, APP_BASE_URL; R2 settings already present.
+4. Merge `phase-1-security` → `main` → production deploy.
+5. Smoke test on https://ohc-operational-system.vercel.app → switch off default accounts (admin@ohc.com, reception@, doctor@, phlebo@, arjun@) → delete duplicate Vercel projects → Deployment Protection back on.
+Safety: Neon branch `pre-golive-backup` = untouched copy of live (rollback).
 
 **Zero-internet camp – remaining**
-7. Copy older report files to the laptop on download; 1,500-person rehearsal; test on the real laptop + router; optional "Pause sending" switch.
+6. Full offline pen-drive package (no internet at install) – after go-live; test on the real laptop + router; internet-off test (owner).
 
 **After go-live**
-8. Save errors under load (10+ desks at once) → fix, then a full 5,000-person test day.
-9. Camp ZIP in parts (Vercel time limit); faster MRD + Lab lists.
-10. Email sender for client reports (not decided).
-
-## To test (owner)
-Reception edit timing · handover batch Excel · `diag` with one desk · wrong-person PDF · specialist viewer on phone · login lock · camp server (check-in → UHID from block → Send now → visible on demo → Camp finished).
+7. Save errors under load → fix, then a 5,000-person test day. 8. Camp ZIP in parts; faster MRD + Lab lists. 9. Email sender (not decided). 10. Optional later: move to Supabase Pro Mumbai.
 
 ## Needed from owner
-Camp laptop (16 GB, SSD) + Wi-Fi router (battery / UPS) · email sender · a final Lal PathLabs CBC + urine report.
+Neon password reset (tomorrow) · camp laptop (16 GB, SSD) + Wi-Fi router · email sender · Lal PathLabs CBC + urine report.
 
 ## Running on this PC
-* Demo (test copy) `D:/ohc-manual-test` on `e1bd837`: http://localhost:3000 · phones https://10.181.140.113:3443
-* Camp server (own copy `D:/ohc-camp-server`, on `1748b48`): http://localhost:3200 · phones https://10.181.140.113:3444 – holds **LOAD TEST Site A** (press "Camp finished" when done testing)
-* Port 3100 = automatic-test server only (random passwords).
+* Demo `D:/ohc-manual-test`: http://localhost:3000 · phones https://10.28.115.113:3443
+* Camp server (own copy `D:/ohc-camp-server`): http://localhost:3200 · phones https://10.28.115.113:3444 – holds **LOAD TEST Site A**
+* PC address changes with the hotspot – check with `ipconfig`.
