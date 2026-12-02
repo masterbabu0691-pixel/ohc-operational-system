@@ -204,10 +204,13 @@ export async function receptionCheckIn(params: {
       : null;
     let uhid = current.uhid;
     let issueToPerson = false;
+    // A NEW number is taken inside the save below, only once this desk has won the check-in – a desk that loses
+    // a same-moment race no longer uses up a number (load test 02-12-2026: it left gaps in the UHID series).
+    let needsNewUhid = false;
     if (person?.uhid) {
       uhid = person.uhid;
     } else if (!uhid || uhid.startsWith("PRE-")) {
-      uhid = await generateNextUhid();
+      needsNewUhid = true;
       issueToPerson = Boolean(person);
     } else if (person) {
       issueToPerson = true; // legacy visit already had a UHID: record it on the person
@@ -269,27 +272,6 @@ export async function receptionCheckIn(params: {
         )[0];
         throw new ValidationError(alreadyCheckedInMessage(latest ?? {}));
       }
-      if (issueToPerson && person) {
-        await tx.update(persons).set({ uhid, updatedAt: new Date() }).where(eq(persons.id, person.id));
-      }
-      await tx
-        .update(employees)
-        .set({
-          uhid,
-          heightCm,
-          weightKg,
-          bmi: calculatedBmi,
-          assignedServiceIds: customServiceIds,
-          ...(validityMonths !== undefined ? { validityMonths } : {}),
-          ...(params.specialContainerRequired !== undefined
-            ? {
-                specialContainerRequired: params.specialContainerRequired,
-                specialContainerName: params.specialContainerRequired ? specialName : null,
-              }
-            : {}),
-        })
-        .where(eq(employees.id, params.employeeId));
-
       if (stationsSet.size > 0) {
         // Unique (visit, station) index: existing rows are left untouched.
         await tx
@@ -326,6 +308,30 @@ export async function receptionCheckIn(params: {
 
       // Pre-registrations at the company's other overlapping sites → "Attended at other site".
       if (current.personId) await markAttendedOtherSite(tx, current.personId, otherSiteCampIds);
+
+      // LAST: the UHID number. Taking it locks the number counter until this save ends, so it comes after
+      // everything else – the lock is held as briefly as possible and many desks can check in at once.
+      if (needsNewUhid) uhid = await generateNextUhid(tx);
+      if (issueToPerson && person) {
+        await tx.update(persons).set({ uhid, updatedAt: new Date() }).where(eq(persons.id, person.id));
+      }
+      await tx
+        .update(employees)
+        .set({
+          uhid,
+          heightCm,
+          weightKg,
+          bmi: calculatedBmi,
+          assignedServiceIds: customServiceIds,
+          ...(validityMonths !== undefined ? { validityMonths } : {}),
+          ...(params.specialContainerRequired !== undefined
+            ? {
+                specialContainerRequired: params.specialContainerRequired,
+                specialContainerName: params.specialContainerRequired ? specialName : null,
+              }
+            : {}),
+        })
+        .where(eq(employees.id, params.employeeId));
     });
 
     await writeAudit(actor, {
@@ -1469,17 +1475,21 @@ export async function submitOfficeDoctorReview(params: {
 
     // Summary serial: exam date / client code / running number for that client and day.
     // Kept unchanged when a reopened report is signed again.
-    let serial = await previousSerial(params.employeeId);
-    if (!serial) {
-      const prefix = `${examinationDate.replace(/-/g, "/")}/${(cert?.clientCode || "VY").toUpperCase()}/`;
-      const n = (
+    // Next number = highest used for that client and day + 1 (count + 1 gave the same number to two doctors
+    // signing at the same moment – load test 02-12-2026); a clash on save takes the next number (see below).
+    const keptSerial = await previousSerial(params.employeeId);
+    const serialPrefix = `${examinationDate.replace(/-/g, "/")}/${(cert?.clientCode || "VY").toUpperCase()}/`;
+    const nextSerial = async () => {
+      const max = (
         await db
-          .select({ n: sql<number>`count(*)::int` })
+          // the running number = the last part after the final "/" (client codes contain no "/")
+          .select({ n: sql<number>`coalesce(max(nullif(regexp_replace(regexp_replace(${doctorReviews.serialNo}, '^.*/', ''), '[^0-9]', '', 'g'), '')::int), 0)::int` })
           .from(doctorReviews)
-          .where(sql`${doctorReviews.serialNo} like ${prefix + "%"}`)
+          .where(sql`${doctorReviews.serialNo} like ${serialPrefix + "%"}`)
       )[0]?.n ?? 0;
-      serial = `${prefix}${String(n + 1).padStart(3, "0")}`;
-    }
+      return `${serialPrefix}${String(max + 1).padStart(3, "0")}`;
+    };
+    let serial = keptSerial ?? (await nextSerial());
 
     const reviewValues = {
       serialNo: serial,
@@ -1519,10 +1529,20 @@ export async function submitOfficeDoctorReview(params: {
       throw new ValidationError(SIGNED_REPORT_LOCKED_MESSAGE);
     }
 
-    await db
-      .insert(doctorReviews)
-      .values({ id: `odr_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, ...reviewValues })
-      .onConflictDoUpdate({ target: doctorReviews.employeeId, set: { ...reviewValues, campId: params.campId } });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await db
+          .insert(doctorReviews)
+          .values({ id: `odr_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, ...reviewValues })
+          .onConflictDoUpdate({ target: doctorReviews.employeeId, set: { ...reviewValues, campId: params.campId } });
+        break;
+      } catch (err) {
+        // Another doctor took this serial number a moment ago: take the next free one (never for a kept serial).
+        if (keptSerial || attempt >= 6 || !isUniqueViolation(err) || !/serial/i.test(String((err as { constraint?: string; cause?: { constraint?: string } }).constraint ?? (err as { cause?: { constraint?: string } }).cause?.constraint ?? err))) throw err;
+        serial = await nextSerial();
+        reviewValues.serialNo = serial;
+      }
+    }
 
     await db
       .update(stationChecklist)

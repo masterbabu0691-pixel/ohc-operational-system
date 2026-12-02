@@ -6,7 +6,7 @@
 //  file     – report files, in parts of up to 3 MB.
 //  finish   – "Camp finished": last data in, camp unlocked, unused UHIDs returned (issued first afterwards).
 import crypto from "crypto";
-import bcrypt from "bcryptjs";
+import { verifyPassword } from "@/lib/password";
 import { nanoid } from "nanoid";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -34,7 +34,7 @@ export async function verifyLinker(email: string, password: string) {
   const u = (await db.select().from(users).where(eq(users.email, String(email || "").toLowerCase().trim())).limit(1))[0];
   if (!u || !u.isActive) throw new SyncError(401, "Wrong email or password.");
   if (u.lockedUntil && u.lockedUntil > new Date()) throw new SyncError(401, "This account is locked. Try again later or ask the Super Admin.");
-  if (!(await bcrypt.compare(String(password || ""), u.passwordHash))) {
+  if (!(await verifyPassword(String(password || ""), u.passwordHash))) {
     const attempts = (u.failedAttempts ?? 0) + 1;
     await db
       .update(users)

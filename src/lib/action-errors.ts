@@ -28,8 +28,12 @@ export function errorRef(): string {
 export function toActionError(err: unknown, fallback = "The operation could not be completed. Please try again."): string {
   if (err instanceof AuthError || err instanceof ValidationError) return err.message;
   const code = pgCode(err);
-  if (code === "23505") return "Duplicate value: a record with this value already exists.";
-  if (code === "23503") return "A referenced record does not exist.";
+  if (code === "23505" || code === "23503") {
+    // Shown plainly to the user, but always written to the server log (the cause was invisible before).
+    const ref = errorRef();
+    console.error(`[server action error] ref=${ref} code=${code}`, err);
+    return code === "23505" ? `Duplicate value: a record with this value already exists. (Ref: ${ref})` : `A referenced record does not exist. (Ref: ${ref})`;
+  }
   // Never show program details to the user: a short reference code, the full error only in the server log.
   const ref = errorRef();
   console.error(`[server action error] ref=${ref}`, err);

@@ -14,7 +14,7 @@
 import * as dotenv from "dotenv";
 dotenv.config({ path: ".env.local" });
 
-import bcrypt from "bcryptjs";
+
 import { eq, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
@@ -34,7 +34,8 @@ async function main() {
     throw new Error(`BOOTSTRAP_ADMIN_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters.`);
   }
 
-  const passwordHash = await bcrypt.hash(password, 12);
+  const { hashPassword } = await import("../src/lib/password");
+  const passwordHash = await hashPassword(password);
   const existing = (await db.select().from(users).where(eq(users.email, email)).limit(1))[0];
 
   if (existing) {

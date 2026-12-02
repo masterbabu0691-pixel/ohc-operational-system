@@ -48,10 +48,13 @@ describe("error messages", () => {
     spy.mockRestore();
   });
   it("maps unique violations to a safe message", () => {
-    expect(toActionError({ code: "23505", detail: "Key (lab_kit_barcode)=(X) exists" })).toBe(
-      "Duplicate value: a record with this value already exists."
-    );
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const m = toActionError({ code: "23505", detail: "Key (lab_kit_barcode)=(X) exists" });
+    expect(m).toMatch(/^Duplicate value: a record with this value already exists\. \(Ref: [A-Z0-9]{4,8}\)$/);
+    expect(m).not.toContain("lab_kit_barcode");
     expect(toActionError({ cause: { code: "23505" } })).toContain("Duplicate value");
+    expect(spy).toHaveBeenCalled(); // the real cause reaches the server log
+    spy.mockRestore();
   });
   it("passes validation messages through", () => {
     expect(toActionError(new ValidationError("Height is required."))).toBe("Height is required.");

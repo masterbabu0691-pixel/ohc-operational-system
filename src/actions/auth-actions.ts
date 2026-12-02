@@ -5,7 +5,7 @@ import { loadDesk } from "@/lib/desk-store";
 import { db } from "@/db";
 import { users, loginAttempts } from "@/db/schema";
 import { and, eq, gte, sql } from "drizzle-orm";
-import bcrypt from "bcryptjs";
+import { dummyHash, hashPassword, needsUpgrade, verifyPassword } from "@/lib/password";
 import { createSession, destroySession } from "@/lib/auth";
 import { getCurrentUser, requireUser } from "@/lib/authz";
 import { writeAudit, getRequestMeta } from "@/lib/audit";
@@ -35,7 +35,6 @@ function lockedMessage(until: Date) {
 }
 
 // Pre-computed hash so unknown-email logins take the same time as real ones.
-const DUMMY_HASH = bcrypt.hashSync("timing-equaliser-not-a-real-password", 10);
 
 async function recordAttempt(email: string, ipAddress: string | null, success: boolean) {
   try {
@@ -79,7 +78,7 @@ export async function loginUser(email: string, passwordPlain: string) {
     const user = userRecords[0];
 
     if (!user) {
-      await bcrypt.compare(password, DUMMY_HASH);
+      await verifyPassword(password, await dummyHash());
       await recordAttempt(cleanEmail, ipAddress, false);
       return { success: false, error: GENERIC_LOGIN_ERROR };
     }
@@ -90,7 +89,7 @@ export async function loginUser(email: string, passwordPlain: string) {
       return { success: false, locked: true, error: lockedMessage(user.lockedUntil) };
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
+    const isPasswordValid = await verifyPassword(password, user.passwordHash);
 
     if (!isPasswordValid || !user.isActive) {
       await recordAttempt(cleanEmail, ipAddress, false);
@@ -111,9 +110,11 @@ export async function loginUser(email: string, passwordPlain: string) {
       return { success: false, attemptsLeft: MAX_FAILED_ATTEMPTS - attempts, error: wrongPasswordMessage(attempts) };
     }
 
+    // Old-format password (bcrypt) -> stored again in the new format on this successful sign-in.
+    const upgraded = needsUpgrade(user.passwordHash) ? await hashPassword(password) : null;
     await db
       .update(users)
-      .set({ failedAttempts: 0, lockedUntil: null, lastLoginAt: now })
+      .set({ failedAttempts: 0, lockedUntil: null, lastLoginAt: now, ...(upgraded ? { passwordHash: upgraded } : {}) })
       .where(eq(users.id, user.id));
     await recordAttempt(cleanEmail, ipAddress, true);
 

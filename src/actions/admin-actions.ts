@@ -23,7 +23,7 @@ import {
 import { eq, sql, and, desc, isNull, inArray, ilike, or, notInArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
-import bcrypt from "bcryptjs";
+import { hashPassword } from "@/lib/password";
 import { assertCampAccess, requireUser, forgetCachedUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import {
@@ -326,7 +326,7 @@ export async function createOrUpdateUser(data: {
       if (password.length < MIN_PASSWORD_LENGTH) {
         throw new ValidationError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters.`);
       }
-      passwordHash = await bcrypt.hash(password, 12);
+      passwordHash = await hashPassword(password);
     } else if (!passwordHash) {
       throw new ValidationError(`A password (min ${MIN_PASSWORD_LENGTH} characters) is required for new accounts.`);
     }
