@@ -31,6 +31,8 @@ import {
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { notify } from "@/lib/notify";
 export default function LaboratoryQueuePage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -72,15 +74,18 @@ export default function LaboratoryQueuePage() {
     load();
   }, []);
 
-  const loadQueue = async () => {
+  const loadQueue = async (o?: { silent?: boolean }) => {
     if (!selectedCampId) return;
     const list = await getLabQueue(selectedCampId);
     setQueue(list);
-    if (selectedEmp) {
+    if (selectedEmp && !o?.silent) {
       const updated = list.find((e) => e.employeeId === selectedEmp.employeeId);
       if (updated) setSelectedEmp(updated);
     }
   };
+
+  // Live queue: samples handed over / reports pending show up by themselves.
+  useLiveRefresh(loadQueue, { enabled: Boolean(selectedCampId), paused: isSaving });
 
   useEffect(() => {
     loadQueue();
@@ -234,7 +239,7 @@ export default function LaboratoryQueuePage() {
 
     if (res.success) {
       clearJob(selectedEmp.employeeId);
-      alert(`Lab values saved for ${selectedEmp.fullName}!`);
+      notify(`Lab values saved for ${selectedEmp.fullName}.`);
       setSelectedEmp(null);
       loadQueue();
     } else {
@@ -252,7 +257,7 @@ export default function LaboratoryQueuePage() {
       station: "PATHOLOGY_LAB",
       reason,
     });
-    alert("Correction request sent to Camp Coordinator.");
+    notify("Correction request sent to Camp Coordinator.");
   };
 
   const filtered = queue.filter(

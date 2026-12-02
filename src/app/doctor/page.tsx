@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
 export default function DoctorPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -67,6 +68,9 @@ export default function DoctorPage() {
       setSelectedEmp(q[0]);
     }
   };
+
+  // Live queue.
+  useLiveRefresh(loadQueueData, { enabled: Boolean(selectedCampId), paused: isSaving });
 
   useEffect(() => {
     loadQueueData();

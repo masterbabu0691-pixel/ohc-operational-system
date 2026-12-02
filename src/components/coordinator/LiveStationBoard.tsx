@@ -1,17 +1,17 @@
 // src/components/coordinator/LiveStationBoard.tsx
 // Real-time station status for the Camp Coordinator: who is done, waiting, not yet arrived,
-// or ESCAPED (left the camp with the station still pending). Refreshes every 15 seconds.
+// or ESCAPED (left the camp with the station still pending). Refreshes every few seconds while visible (live desk lists, 02-12-2026).
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { Activity, Download, RefreshCw } from "lucide-react";
 import { getLiveStationBoard, type BoardPerson } from "@/actions/exit-actions";
+import { useLiveRefresh } from "@/lib/use-live-refresh";
 
 type Board = NonNullable<Awaited<ReturnType<typeof getLiveStationBoard>>>;
 type View = "escaped" | "inQueue" | "notArrived";
 
-const REFRESH_MS = 15000;
 const label = (s: string) => s.replace(/_/g, " ");
 
 export function LiveStationBoard({ campId }: { campId: string }) {
@@ -20,9 +20,9 @@ export function LiveStationBoard({ campId }: { campId: string }) {
   const [department, setDepartment] = useState("");
   const [open, setOpen] = useState<{ station: string; view: View } | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (o?: { silent?: boolean }) => {
     if (!campId) return;
-    setLoading(true);
+    if (!o?.silent) setLoading(true);
     const b = await getLiveStationBoard(campId);
     setBoard(b);
     setLoading(false);
@@ -30,9 +30,8 @@ export function LiveStationBoard({ campId }: { campId: string }) {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, REFRESH_MS);
-    return () => clearInterval(t);
   }, [load]);
+  useLiveRefresh(load, { enabled: Boolean(campId) });
 
   const departments = useMemo(() => {
     const set = new Set<string>();
@@ -87,7 +86,7 @@ export function LiveStationBoard({ campId }: { campId: string }) {
               </option>
             ))}
           </select>
-          <button onClick={load} className="px-2.5 py-1.5 border border-slate-300 rounded-lg inline-flex items-center gap-1">
+          <button onClick={() => load()} className="px-2.5 py-1.5 border border-slate-300 rounded-lg inline-flex items-center gap-1">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
           </button>
           <button

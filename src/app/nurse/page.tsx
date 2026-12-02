@@ -26,6 +26,8 @@ import {
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { notify } from "@/lib/notify";
 // Owner decision 25-11-2026: vitals and vision are separate desks, usually run by two nurses.
 type Desk = "VITALS" | "VISION";
 const DESK_STATION: Record<Desk, "NURSING_STATION" | "VISION_SCREENING"> = {
@@ -82,14 +84,18 @@ export default function NurseStationPage() {
     load();
   }, []);
 
-  const loadList = async () => {
+  const loadList = async (o?: { silent?: boolean }) => {
     try {
     if (!selectedCampId) return;
-    const list = await getStationEmployeesWithStatus(selectedCampId, station, { tab: queueTab, search: searchQuery, limit: 100 });
-    setCounts(await getStationCounts(selectedCampId, station));
+    // List + counts together (one wait instead of two).
+    const [list, c] = await Promise.all([
+      getStationEmployeesWithStatus(selectedCampId, station, { tab: queueTab, search: searchQuery, limit: 100 }),
+      getStationCounts(selectedCampId, station),
+    ]);
+    setCounts(c);
     // Vision desk: only employees whose package includes vision (they have a Vision station).
     setEmployees(desk === "VISION" ? list.filter((e) => e.checklistId) : list);
-    if (selectedEmp) {
+    if (selectedEmp && !o?.silent) {
       const updated = list.find((e) => e.id === selectedEmp.id);
       if (updated) setSelectedEmp(updated);
     }
@@ -98,6 +104,9 @@ export default function NurseStationPage() {
       return undefined;
     }
   };
+
+  // Live list: new arrivals / finished people show up by themselves (every few seconds).
+  useLiveRefresh(loadList, { enabled: Boolean(selectedCampId), paused: isSaving });
 
   useEffect(() => {
     setSelectedEmp(null);
@@ -181,7 +190,8 @@ export default function NurseStationPage() {
     setIsSaving(false);
 
     if (res.success) {
-      alert(res.queued ? `${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.` : `${desk === "VITALS" ? "Vitals" : "Vision"} recorded for ${selectedEmp.fullName}.`);
+      if (res.queued) alert(`${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.`);
+      else notify(`${desk === "VITALS" ? "Vitals" : "Vision"} recorded for ${selectedEmp.fullName}.`);
       setSelectedEmp(null);
       loadList();
     } else {
@@ -198,7 +208,7 @@ export default function NurseStationPage() {
       reason: unlockReason,
     });
     if (res.success) {
-      alert("Correction request sent to Camp Coordinator Desk.");
+      notify("Correction request sent to Camp Coordinator Desk.");
       setShowUnlockModal(false);
       setUnlockReason("");
     }

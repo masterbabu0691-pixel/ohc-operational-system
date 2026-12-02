@@ -25,6 +25,8 @@ import { Search, Building2, Edit3, CheckCircle2, Clock, Lock, AlertTriangle } fr
 import { BackButton } from "@/components/shared/BackButton";
 import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
+import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { notify } from "@/lib/notify";
 import {
   TemplateBanner,
   TemplateNote,
@@ -95,13 +97,17 @@ export default function FieldDoctorPortal() {
     load();
   }, []);
 
-  const loadList = async () => {
+  const loadList = async (o?: { silent?: boolean }) => {
     try {
     if (!selectedCampId) return;
-    const list = await getStationEmployeesWithStatus(selectedCampId, "FIELD_DOCTOR_EXAM", { tab: queueTab, search: searchQuery, limit: 100 });
-    setCounts(await getStationCounts(selectedCampId, "FIELD_DOCTOR_EXAM"));
+    // List + counts together (one wait instead of two).
+    const [list, c] = await Promise.all([
+      getStationEmployeesWithStatus(selectedCampId, "FIELD_DOCTOR_EXAM", { tab: queueTab, search: searchQuery, limit: 100 }),
+      getStationCounts(selectedCampId, "FIELD_DOCTOR_EXAM"),
+    ]);
+    setCounts(c);
     setEmployees(list);
-    if (selectedEmp) {
+    if (selectedEmp && !o?.silent) {
       const updated = list.find((e) => e.id === selectedEmp.id);
       if (updated) setSelectedEmp(updated);
     }
@@ -110,6 +116,9 @@ export default function FieldDoctorPortal() {
       return undefined;
     }
   };
+
+  // Live list: new arrivals / finished people show up by themselves (every few seconds).
+  useLiveRefresh(loadList, { enabled: Boolean(selectedCampId), paused: isSaving });
 
   useEffect(() => {
     loadList();
@@ -168,7 +177,7 @@ export default function FieldDoctorPortal() {
       station: "FIELD_DOCTOR_EXAM",
       reason,
     });
-    if (res.success) alert("Correction request sent to Camp Coordinator.");
+    if (res.success) notify("Correction request sent to Camp Coordinator.");
   };
 
   const handleSubmitExam = async (e: React.FormEvent) => {
@@ -208,7 +217,8 @@ export default function FieldDoctorPortal() {
     setIsSaving(false);
 
     if (res.success) {
-      alert(res.queued ? `${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.` : `Physical exam completed for ${selectedEmp.fullName}!`);
+      if (res.queued) alert(`${selectedEmp.fullName}: Saved on this device (no network) – it will be sent automatically when the network returns.`);
+      else notify(`Physical exam completed for ${selectedEmp.fullName}.`);
       setSelectedEmp(null);
       loadList();
     } else {

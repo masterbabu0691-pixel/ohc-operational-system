@@ -11,6 +11,7 @@ import { ReportViewer } from "@/components/shared/ReportViewer";
 import { fileUrl } from "@/lib/upload-client";
 import { ChevronLeft, ChevronRight, Settings, X } from "lucide-react";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
 type Row = Awaited<ReturnType<typeof getSpecialistQueue>>[number];
 const LABEL: Record<string, string> = { SPIROMETRY_PFT: "PFT", AUDIOMETRY: "Audiometry", ECG: "ECG", VISION_SCREENING: "Vision", CHEST_XRAY: "Chest X-Ray" };
 const selectCls = "px-2 py-1.5 border border-slate-300 rounded-lg text-xs bg-white text-slate-900 max-w-[12rem]";
@@ -30,13 +31,20 @@ export default function SpecialistPage() {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [fileIdx, setFileIdx] = useState(0);
 
-  const load = async () => {
+  const load = async (o?: { silent?: boolean }) => {
+    if (o?.silent) {
+      setRows(await getSpecialistQueue());
+      return;
+    }
     setLoading(true);
     const [q, s] = await Promise.all([getSpecialistQueue(), getMySignature()]);
     setRows(q);
     setSig(s);
     setLoading(false);
   };
+  // Live list: reports waiting for my signature show up by themselves.
+  useLiveRefresh(load, { paused: Boolean(busy) });
+
   useEffect(() => {
     load();
   }, []);

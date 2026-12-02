@@ -23,6 +23,8 @@ import { listDesks } from "@/actions/desk-actions";
 import { deskResultText, type CustomDesk } from "@/lib/desks";
 import { getCms } from "@/actions/cms-actions";
 import { DEFAULT_CMS, stationName, type CmsContent } from "@/lib/cms";
+import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { notify } from "@/lib/notify";
 import {
   TemplateBanner,
   TemplateNote,
@@ -190,6 +192,9 @@ export default function OfficeDoctorPortal() {
     setEmployees(await getSignOffQueue(selectedCampId));
   }, [selectedCampId]);
 
+  // Live sign-off queue: people becoming ready to sign show up by themselves.
+  useLiveRefresh(loadList, { enabled: Boolean(selectedCampId), paused: isSubmitting });
+
   useEffect(() => {
     loadList();
   }, [loadList]);
@@ -276,7 +281,7 @@ export default function OfficeDoctorPortal() {
       spo2: editSpo2,
     });
     if (res.success) {
-      alert("Clinical details updated & logged.");
+      notify("Clinical details updated & logged.");
     } else {
       alert(res.error);
     }

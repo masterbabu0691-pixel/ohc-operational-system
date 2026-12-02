@@ -35,6 +35,7 @@ import {
 import { BackButton } from "@/components/shared/BackButton";
 import { PossibleMatchesPanel } from "@/components/persons/PossibleMatchesPanel";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
 // Big camps: the list shows at most this many people; search finds anyone.
 const LIST_LIMIT = 100;
 
@@ -90,10 +91,20 @@ export default function ReceptionPage() {
     loadCamps();
   }, []);
 
-  const loadEmployees = async () => {
+  const loadEmployees = async (o?: { silent?: boolean }) => {
     try {
     if (!selectedCampId) return;
     // Only this tab + search, first 100 (big camps load fast); counts come separately.
+    if (o?.silent) {
+      // Live refresh: only the list + counts (package / agencies do not change during the day).
+      const [list, c] = await Promise.all([
+        getCampReceptionList(selectedCampId, { tab: activeTab, search: searchQuery, limit: LIST_LIMIT }),
+        getCampReceptionCounts(selectedCampId),
+      ]);
+      setEmployees(list);
+      setCounts(c);
+      return;
+    }
     const [list, meta, c] = await Promise.all([
       getCampReceptionList(selectedCampId, { tab: activeTab, search: searchQuery, limit: LIST_LIMIT }),
       getCampPackageAndAgencies(selectedCampId),
@@ -109,6 +120,9 @@ export default function ReceptionPage() {
       return undefined;
     }
   };
+
+  // Live list: other reception desks' check-ins show up by themselves.
+  useLiveRefresh(loadEmployees, { enabled: Boolean(selectedCampId), paused: isSubmitting });
 
   useEffect(() => {
     loadEmployees();
@@ -328,7 +342,7 @@ export default function ReceptionPage() {
             </button>
 
             <button
-              onClick={loadEmployees}
+              onClick={() => loadEmployees()}
               className="p-3 sm:p-2 border border-slate-300 bg-white rounded-xl hover:bg-slate-50 text-slate-600 shadow-xs"
               title="Refresh Queue"
             >

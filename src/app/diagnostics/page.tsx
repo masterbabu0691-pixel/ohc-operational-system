@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
 type StationKey = "SPIROMETRY_PFT" | "AUDIOMETRY" | "ECG" | "CHEST_XRAY";
 
 const VALID_STATIONS: StationKey[] = ["SPIROMETRY_PFT", "AUDIOMETRY", "ECG", "CHEST_XRAY"];
@@ -128,7 +129,7 @@ function DiagnosticsContent() {
     load();
   }, []);
 
-  const loadQueue = async () => {
+  const loadQueue = async (o?: { silent?: boolean }) => {
     try {
     if (!selectedCampId) return;
     const [q, pending] = await Promise.all([
@@ -137,7 +138,7 @@ function DiagnosticsContent() {
     ]);
     setQueue(q);
     setPendingList(pending);
-    if (selectedEmp) {
+    if (selectedEmp && !o?.silent) {
       const updated = q.find(
         (item) => item.employeeId === (selectedEmp.employeeId || selectedEmp.id)
       );
@@ -161,6 +162,9 @@ function DiagnosticsContent() {
     resetIdCheck();
     setStationRecord(null);
   }, [activeStation]);
+
+  // Live queue (silent: never resets the report being entered).
+  useLiveRefresh(loadQueue, { enabled: Boolean(selectedCampId), paused: isSaving });
 
   const handleSelectEmployee = async (emp: any) => {
     setSelectedEmp(emp);

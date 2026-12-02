@@ -42,6 +42,7 @@ import {
 import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
 type PhleboMode = "COLLECTION" | "VERIFY_URINE" | "HANDOVER";
 
 export default function PhlebotomyStationPage() {
@@ -179,13 +180,17 @@ export default function PhlebotomyStationPage() {
     load();
   }, []);
 
-  const loadList = async () => {
+  const loadList = async (o?: { silent?: boolean }) => {
     try {
     if (!selectedCampId) return;
-    const list = await getStationEmployeesWithStatus(selectedCampId, "PHLEBOTOMY", { tab: queueTab, search: searchQuery, limit: 100 });
-    setCounts(await getStationCounts(selectedCampId, "PHLEBOTOMY"));
+    // List + counts together (one wait instead of two).
+    const [list, c] = await Promise.all([
+      getStationEmployeesWithStatus(selectedCampId, "PHLEBOTOMY", { tab: queueTab, search: searchQuery, limit: 100 }),
+      getStationCounts(selectedCampId, "PHLEBOTOMY"),
+    ]);
+    setCounts(c);
     setEmployees(list);
-    if (selectedEmp) {
+    if (selectedEmp && !o?.silent) {
       const updated = list.find((e) => e.id === selectedEmp.id);
       if (updated) setSelectedEmp(updated);
     }
@@ -194,6 +199,9 @@ export default function PhlebotomyStationPage() {
       return undefined;
     }
   };
+
+  // Live list: new arrivals / finished people show up by themselves (every few seconds).
+  useLiveRefresh(loadList, { enabled: Boolean(selectedCampId), paused: isSubmitting });
 
   useEffect(() => {
     loadList();

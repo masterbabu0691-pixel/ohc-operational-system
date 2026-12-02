@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 
+import { useLiveRefresh } from "@/lib/use-live-refresh";
 export default function MrdPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -40,6 +41,9 @@ export default function MrdPage() {
     const data = await getCampMrdRecords(selectedCampId);
     setMrdData(data);
   };
+
+  // Live list (paused while a file location is being typed).
+  useLiveRefresh(loadCampData, { enabled: Boolean(selectedCampId), paused: Boolean(editingLocEmpId) });
 
   useEffect(() => {
     loadCampData();
