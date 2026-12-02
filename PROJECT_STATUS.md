@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 02-12-2026 11:35 IST · branch `phase-1-security` (pushed to GitHub) · latest commit: see `git log -1`
+**Last updated:** 02-12-2026 14:01 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app (main = phase-1-security)
 **Tests (01-12-2026):** 312 unit tests + production build passing; Vercel trial smoke test passing (login, 8 desk pages, upload → R2, combined PDF). Earlier: 386 end-to-end checks + 35-check zero-internet camp rehearsal.
 
 ## Done before 01-12
@@ -31,15 +31,16 @@ Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) ·
 | Tests | Unit 331 · HR 24/24 · Recycle bin 21/21 · e2e 383/386 (3 = internet drops to the test DB, re-checked OK) |
 
 ## Pending
-**Tomorrow – go-live (owner decision: Neon + Vercel both in Singapore, R2, Vercel Hobby)**
-1. Neon (owner): Roles → `neondb_owner` → **Reset password** (old one was exposed in a tool log) → production branch Connect, pooling OFF → paste into `.env.golive` `LIVE_DATABASE_URL=`.
-2. Claude: count rows → apply 0001→0025 to live exactly as rehearsed (0003 + 0023 whole, rest split; never 0000; 0024 + 0025 already on the rehearsal copy) → verify counts → create Super Admin.
-3. Vercel Production settings: DATABASE_URL + DIRECT_URL (new password), new JWT_SECRET, APP_BASE_URL; R2 settings already present.
-4. Merge `phase-1-security` → `main` → production deploy.
-5. Smoke test on https://ohc-operational-system.vercel.app → switch off default accounts (admin@ohc.com, reception@, doctor@, phlebo@, arjun@) → delete duplicate Vercel projects → Deployment Protection back on.
-Safety: Neon branch `pre-golive-backup` = untouched copy of live (rollback).
+**Go-live – DONE 02-12-2026:** live DB updated 0001→0025 (287 steps, nothing lost: 1,592 visits, 9 camps, 5 clients), Super Admin created, Production settings set, new code on main, live smoke test passed (login, desks, upload → R2, PDF), test file removed, old default accounts switched off, duplicate Vercel projects deleted. Rollback: Neon branch `pre-golive-backup`.
 
-After go-live: Super Admin fills **Contact details** (HR Messages page) and deletes dummy clients via the Recycle bin.
+**Owner – security finish**
+1. Neon: **delete branch `golive-rehearsal`** (old leaked password still opens it) and **reset the password on `pre-golive-backup`** (keep it ~2 weeks, then delete).
+2. Vercel: delete the Preview variables for `phase-1-security`; Deployment Protection back on; know Firewall → Attack Challenge Mode.
+3. Decide about old project `vyora-camp-system` (delete if unused).
+4. Live: fill Contact details (HR Messages), delete dummy clients/camps (Recycle Bin), create real staff logins, install the app on phones.
+
+**Next (Claude)**
+5. Camp laptop: do not copy Super Admin / Admin / client logins (their password hashes) to the camp laptop – fix + camp rehearsal.
 
 **Zero-internet camp – remaining**
 6. Full offline pen-drive package (no internet at install) – after go-live; test on the real laptop + router; internet-off test (owner).
