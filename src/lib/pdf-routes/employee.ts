@@ -1,3 +1,4 @@
+// Served through /api/pdf/[...parts] (one function holds the PDF maker – smaller deployments).
 // src/app/api/reports/employee-pdf/route.ts — one employee's combined PDF (A4 summary + all reports,
 // specialist-signed copies where signed). Client logins: only after the Office Doctor has signed.
 import { NextResponse } from "next/server";
@@ -9,10 +10,8 @@ import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES, isClientScoped } from "@/lib/policy";
 import { buildEmployeePdf, launchBrowser, summaryPdf, watermarkFor } from "@/lib/combined-pdf";
 
-export const runtime = "nodejs";
-export const maxDuration = 120;
 
-export async function GET(req: Request) {
+export async function employeePdf(req: Request) {
   try {
     const url = new URL(req.url);
     const campId = url.searchParams.get("camp") || "";

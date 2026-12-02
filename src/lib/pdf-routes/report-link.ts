@@ -1,3 +1,4 @@
+// Served through /api/pdf/[...parts] (one function holds the PDF maker – smaller deployments).
 // Client report link (no login): ZIP of all SIGNED employee PDFs of the camp, built now (latest reports).
 import { NextResponse } from "next/server";
 import { writeAudit } from "@/lib/audit";
@@ -5,11 +6,9 @@ import { buildCampZip } from "@/lib/combined-pdf";
 import { createPrintPass, PRINT_PASS_COOKIE } from "@/lib/print-pass";
 import { linkActor, recordLinkDownload, resolveReportLink } from "@/lib/report-links";
 
-export const runtime = "nodejs";
-export const maxDuration = 300;
 
-export async function GET(req: Request, { params }: { params: Promise<{ token: string }> }) {
-  const link = await resolveReportLink((await params).token);
+export async function reportLinkPdfs(req: Request, token: string) {
+  const link = await resolveReportLink(token);
   if (!link) return NextResponse.json({ error: "This link has expired or is not valid. Please ask Vyora Healthcare for a new one." }, { status: 404 });
   try {
     const base = process.env.INTERNAL_BASE_URL || new URL(req.url).origin;

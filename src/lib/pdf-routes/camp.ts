@@ -1,3 +1,4 @@
+// Served through /api/pdf/[...parts] (one function holds the PDF maker – smaller deployments).
 // src/app/api/reports/camp-pdfs/route.ts — ZIP of combined PDFs (one per employee) for a camp.
 // Only employees whose final report is signed. Same roles as printing; client HR: own camps.
 import { NextResponse } from "next/server";
@@ -10,10 +11,8 @@ import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES } from "@/lib/policy";
 import { buildEmployeePdf, launchBrowser, summaryPdf, watermarkFor } from "@/lib/combined-pdf";
 
-export const runtime = "nodejs";
-export const maxDuration = 300;
 
-export async function GET(req: Request) {
+export async function campPdfs(req: Request) {
   try {
     const url = new URL(req.url);
     const campId = url.searchParams.get("camp") || "";

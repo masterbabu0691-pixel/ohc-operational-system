@@ -27,10 +27,20 @@ const nextConfig: NextConfig = {
   // PDFs online (Vercel): the cloud Chromium and the browser driver stay real packages, and the Chromium
   // files are shipped with the PDF routes (they are read from disk at run time, not imported).
   serverExternalPackages: ["@sparticuz/chromium", "puppeteer-core"],
+  // All PDF downloads run in ONE function (the cloud Chrome is 64 MB – shipped once, not three times).
   outputFileTracingIncludes: {
-    "/api/reports/employee-pdf": ["./node_modules/@sparticuz/chromium/bin/**"],
-    "/api/reports/camp-pdfs": ["./node_modules/@sparticuz/chromium/bin/**"],
-    "/api/public/report-link/[token]/pdfs": ["./node_modules/@sparticuz/chromium/bin/**"],
+    "/api/pdf/[...parts]": ["./node_modules/@sparticuz/chromium/bin/**"],
+  },
+  async rewrites() {
+    return {
+      beforeFiles: [
+        { source: "/api/reports/employee-pdf", destination: "/api/pdf/employee" },
+        { source: "/api/reports/camp-pdfs", destination: "/api/pdf/camp" },
+        { source: "/api/public/report-link/:token/pdfs", destination: "/api/pdf/report-link/:token" },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
   },
 };
 
