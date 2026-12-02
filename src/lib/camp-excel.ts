@@ -17,6 +17,7 @@ import { loadLabLibrary } from "@/lib/lab-library";
 import { CARD_LABELS, isUrineKey, resolveFieldKey } from "@/lib/lab-params";
 import { buildSummaries, fitnessLabel, type SummaryData } from "@/lib/summary-report";
 
+import { campTestCounts } from "@/lib/visit-test-change";
 const NAVY = "FF002642";
 const TEAL = "FF0E8F8A";
 const ABN_FILL = "FFFDE2E2";
@@ -144,7 +145,9 @@ export async function buildCampExcel(campId: string, opts?: { watermark?: string
     const x = d.desks.find((y) => y.code === code);
     return c(x?.value ?? "—", Boolean(x?.abnormal));
   };
-  const st = (d: SummaryData, station: string) => d.xl.stations[station] ?? (pkgStations.has(station) ? "Pending" : "—");
+  // 0026: a package test this person was not selected for = "Not advised" (never "Pending").
+  const st = (d: SummaryData, station: string) =>
+    d.xl.stations[station] ?? (d.xl.myStations.includes(station) ? "Pending" : pkgStations.has(station) ? "Not advised" : "—");
   const fitText = (d: SummaryData) => (d.signed && d.xl.fitness ? fitnessLabel(d.xl.fitness) : "Pending");
   const vit = (d: SummaryData) => d.card.vitals;
   const exam = (d: SummaryData, label: string) => d.exam.find((r) => r.label === label)?.value ?? "";
@@ -359,6 +362,19 @@ export async function buildCampExcel(campId: string, opts?: { watermark?: string
     });
     widths(ws, head.map((h) => (["Employee Name", "Doctor Conclusion", "Diagnostic Remarks", "Past History", "Comorbidities"].includes(h) ? 28 : h === "UHID" ? 20 : 13)));
     ws.views = [{ state: "frozen", xSplit: 3, ySplit: 2 }];
+  }
+
+  // ---------------- 6. Test counts (0026): per test – assigned / done / extra (camp-day additions) for billing
+  {
+    const counts = await campTestCounts(campId);
+    if (counts.length) {
+      const ws = wb.addWorksheet("Test_Counts");
+      const head = ["Test", "Planned for", "Assigned", "Done", "Extra (added on camp day)"];
+      title(ws, `${info.clientName.toUpperCase()} — TESTS PER EMPLOYEE (COUNTS FOR BILLING)`, head.length);
+      headerRow(ws, 2, head);
+      counts.forEach((r, i) => dataRow(ws, 3 + i, [c(r.name), c(r.selectedOnly ? "Selected employees" : "Everyone"), c(r.assigned), c(r.done), c(r.extra, r.extra > 0)]));
+      widths(ws, [32, 20, 12, 12, 24]);
+    }
   }
 
   // Client downloads (owner 02-12-2026): every sheet's printed footer + the file properties name who downloaded it.

@@ -26,6 +26,7 @@ import {
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { getHrDashboard, getHrEmployees, getMyHrMessages, getVyoraContact, sendHrMessage } from "@/actions/hr-actions";
 import { notify } from "@/lib/notify";
+import { getEmployeeTestsForClient, listTestChangeRequests, requestTestChange } from "@/actions/visit-test-actions";
 
 type Dash = Extract<Awaited<ReturnType<typeof getHrDashboard>>, { clientList: unknown }>;
 type Emp = Awaited<ReturnType<typeof getHrEmployees>>["rows"][number];
@@ -266,7 +267,12 @@ export default function HrDashboardPage() {
             </>
           )}
 
-          {dash?.client && section === "employees" && <EmployeesSection clientId={clientId} campId={campId} hidden={hidden} />}
+          {dash?.client && section === "employees" && (
+            <>
+              {!isAdmin && <MyTestRequests />}
+              <EmployeesSection clientId={clientId} campId={campId} hidden={hidden} />
+            </>
+          )}
           {dash?.client && section === "followups" && !hidden && <FollowUpsSection dash={dash} />}
           {dash?.client && section === "downloads" && <DownloadsSection dash={dash} campId={campId} setCampId={setCampId} />}
           {section === "contact" && <ContactSection contact={contact} canMessage={!isAdmin} campId={campId} />}
@@ -341,6 +347,7 @@ function EmployeesSection({ clientId, campId, hidden }: { clientId: string; camp
               )}
               {e.fitness && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white" style={{ background: FIT_COLOR[e.fitness] ?? "#64748b" }}>{FIT_LABEL[e.fitness] ?? e.fitness}</span>}
               {e.validTill && <span className="text-[10px] text-slate-400">valid till {d(e.validTill)}</span>}
+              {!e.signed && <TestRequestButton employeeId={e.id} name={e.name} />}
               {e.signed && (
                 <>
                   <a href={`/api/reports/employee-pdf?camp=${encodeURIComponent(e.campId)}&employee=${encodeURIComponent(e.id)}`} className="px-2.5 py-1.5 rounded-lg bg-[#002642] text-white text-[11px] font-bold inline-flex items-center gap-1">
@@ -522,6 +529,84 @@ function ContactSection({ contact, canMessage, campId }: { contact: Contact | nu
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Client HR asks Vyora to add / remove a test for one employee (Vyora approves). */
+function TestRequestButton({ employeeId, name }: { employeeId: string; name: string }) {
+  const [open, setOpen] = useState(false);
+  const [tests, setTests] = useState<Awaited<ReturnType<typeof getEmployeeTestsForClient>>>([]);
+  const [pick, setPick] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) getEmployeeTestsForClient(employeeId).then(setTests);
+  }, [open, employeeId]);
+  const t = tests.find((x) => x.id === pick);
+  const send = async () => {
+    if (!t) return;
+    setBusy(true);
+    const r = await requestTestChange({ employeeId, serviceId: t.id, action: t.has ? "REMOVE" : "ADD", note });
+    setBusy(false);
+    if (!r.success) return alert(r.error);
+    notify(`Request sent: ${t.has ? "remove" : "add"} ${t.name} for ${name}. Vyora will confirm.`, { title: "Sent", scrollTop: false });
+    setOpen(false);
+    setPick("");
+    setNote("");
+  };
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px] font-bold text-[#002642]">
+        Request test change
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/50 flex items-end sm:items-center justify-center p-3" onClick={() => !busy && setOpen(false)}>
+          <div className="w-full max-w-md bg-white rounded-2xl p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="text-base font-black text-[#002642]">Request a test change</div>
+            <div className="text-xs text-slate-500">{name} · Vyora confirms the change.</div>
+            <div className="flex flex-wrap gap-1.5">
+              {tests.map((x) => (
+                <button key={x.id} type="button" onClick={() => setPick(x.id)} className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${pick === x.id ? "bg-[#002642] text-white border-[#002642]" : x.has ? "bg-teal-50 border-teal-200 text-teal-900" : "border-dashed border-slate-300 text-slate-600"}`}>
+                  {x.has ? "✓ " : "+ "}
+                  {x.name}
+                </button>
+              ))}
+              {tests.length === 0 && <span className="text-xs text-slate-400">Loading…</span>}
+            </div>
+            {t && <div className="text-sm font-bold">{t.has ? `Remove ${t.name}` : `Add ${t.name}`}</div>}
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+            <div className="flex gap-2 justify-end">
+              <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold">Cancel</button>
+              <button type="button" disabled={!t || busy} onClick={send} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold disabled:opacity-40">{busy ? "Sending…" : "Send request"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Client HR: their test-change requests and Vyora's decisions. */
+function MyTestRequests() {
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof listTestChangeRequests>>>([]);
+  useEffect(() => {
+    listTestChangeRequests("all").then(setRows);
+  }, []);
+  if (!rows.length) return null;
+  return (
+    <div className="bg-white rounded-2xl p-4 shadow-lg shadow-slate-200/60 border border-slate-100 space-y-2">
+      <div className="text-sm font-black text-[#002642]">Your test-change requests</div>
+      {rows.slice(0, 20).map((r) => (
+        <div key={r.id} className="flex items-center justify-between gap-2 text-xs border-b border-slate-100 py-1.5">
+          <span className="min-w-0 break-words">
+            {r.action === "ADD" ? "Add" : "Remove"} <b>{r.testName}</b> – {r.employeeName} ({r.empCode})
+          </span>
+          <span className={`shrink-0 px-2 py-0.5 rounded-full font-bold ${r.status === "OPEN" ? "bg-amber-100 text-amber-700" : r.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+            {r.status === "OPEN" ? "Waiting" : r.status === "APPROVED" ? "Approved" : "Rejected"}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

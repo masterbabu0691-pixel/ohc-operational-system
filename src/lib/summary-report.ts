@@ -76,6 +76,8 @@ export interface SummaryData {
     lab: Record<string, { value: string; abnormal: boolean }>;
     /** Station status by station: "Done" | "Arrived" | "Pending" | "Not in package". */
     stations: Record<string, string>;
+    /** 0026: desks of this person's own tests (a package desk not in here = "Not advised"). */
+    myStations: string[];
     bloodCollected: boolean;
     urineCollected: boolean;
     /** Samples added in settings that this person needs: name -> collected. */
@@ -363,6 +365,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         lab: Object.fromEntries(
           Object.entries(labValues).map(([k, v]) => [k, { value: v, abnormal: (lab?.abnormalKeys ?? []).includes(k) || isParamAbnormal(v, libByKey.get(k), e.gender) }])
         ),
+        myStations: Array.from(pkgStations),
         stations: Object.fromEntries(
           checklist
             .filter((c) => c.employeeId === e.id)

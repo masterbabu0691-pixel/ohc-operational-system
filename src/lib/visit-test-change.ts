@@ -80,3 +80,29 @@ export async function applyVisitTestChange(
   });
   return { isExtra, tests: after };
 }
+
+/** Per-test counts for billing: assigned / done / extra (camp-day additions). */
+export async function campTestCounts(campId: string) {
+  const cfg = await getCampServiceConfig(campId);
+  const visits = await db
+    .select({ id: employees.id, assigned: employees.assignedServiceIds, planned: employees.plannedServiceIds, status: employees.checkInStatus })
+    .from(employees)
+    .where(eq(employees.campId, campId));
+  const doneRows = await db.select({ employeeId: stationChecklist.employeeId, station: stationChecklist.station }).from(stationChecklist).where(and(eq(stationChecklist.campId, campId), eq(stationChecklist.arrivalStatus, "COMPLETED")));
+  const doneBy = new Map<string, Set<string>>();
+  doneRows.forEach((d) => (doneBy.get(d.employeeId) ?? doneBy.set(d.employeeId, new Set()).get(d.employeeId)!).add(d.station));
+  const ids = new Set<string>(cfg.serviceIds);
+  visits.forEach((v) => (v.assigned ?? []).forEach((id) => ids.add(id)));
+  const srv = ids.size ? await db.select({ id: services.id, name: services.name, station: services.station }).from(services).where(inArray(services.id, Array.from(ids))) : [];
+  return srv.map((s) => {
+    let assigned = 0, done = 0, extra = 0;
+    for (const v of visits) {
+      const cur = visitTests(v.assigned, cfg.serviceIds, cfg.optionalServiceIds);
+      if (!cur.includes(s.id)) continue;
+      assigned++;
+      if (doneBy.get(v.id)?.has(s.station)) done++;
+      if (!plannedTests(v.planned, cfg.serviceIds, cfg.optionalServiceIds).includes(s.id)) extra++;
+    }
+    return { serviceId: s.id, name: s.name, assigned, done, extra, selectedOnly: cfg.optionalServiceIds.includes(s.id) };
+  }).filter((r) => r.assigned > 0);
+}

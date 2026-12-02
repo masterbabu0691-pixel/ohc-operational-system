@@ -18,6 +18,7 @@ import { CampCompletionPanel } from "@/components/coordinator/CampCompletionPane
 import { EmailReportsPanel } from "@/components/coordinator/EmailReportsPanel";
 import { TechnicianDesksPanel } from "@/components/coordinator/TechnicianDesksPanel";
 
+import { VisitTestsPanel } from "@/components/shared/VisitTestsPanel";
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -202,6 +203,7 @@ export default function CampCoordinatorPage() {
 
           {empResult?.employee && (
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 text-xs">
+              <VisitTestsPanel employeeId={empResult.employee.id} campId={selectedCampId} />
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <span className="font-black text-sm text-[#002642]">{empResult.employee.fullName}</span>{" "}

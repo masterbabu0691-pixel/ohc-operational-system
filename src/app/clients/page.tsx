@@ -129,6 +129,9 @@ export default function ClientsPage() {
   const [hideClientName, setHideClientName] = useState(false);
   const [hideAgencyName, setHideAgencyName] = useState(false);
   const [fitnessInStamp, setFitnessInStamp] = useState(false);
+  // 0026: tests only for selected employees, and printing the date of joining
+  const [optionalServices, setOptionalServices] = useState<string[]>([]);
+  const [printDoj, setPrintDoj] = useState(false);
   // Specialist sign-off: tests needing it for this client + default specialist { [station]: userId }
   const [specialistDefaults, setSpecialistDefaults] = useState<Record<string, string>>({});
   const [specRules, setSpecRules] = useState<{ station: string; specialty: string }[]>([]);
@@ -204,6 +207,8 @@ export default function ClientsPage() {
     setAgenciesInput("Direct Payroll, Apex Labor Services");
     setPackageName("Standard Health Checkup Package");
     setSelectedServices(["srv_vitals", "srv_doc_exam"]);
+    setOptionalServices([]);
+    setPrintDoj(false);
   };
 
   const handleEditClient = (c: any) => {
@@ -224,6 +229,8 @@ export default function ClientsPage() {
     setHideClientName(Boolean(c.hideClientNameOnReports));
     setHideAgencyName(Boolean(c.hideAgencyNameOnReports));
     setFitnessInStamp(Boolean(c.showFitnessInStamp));
+    setPrintDoj(Boolean(c.printDoj));
+    setOptionalServices(Array.isArray(c.optionalServiceIds) ? c.optionalServiceIds : []);
     setSpecialistDefaults(c.specialistDefaults && typeof c.specialistDefaults === "object" ? c.specialistDefaults : {});
     setValidityMonths(String(c.defaultValidityMonths ?? 12));
     setAdditionalContacts(Array.isArray(c.additionalContacts) ? c.additionalContacts : []);
@@ -311,6 +318,8 @@ export default function ClientsPage() {
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
+          printDoj,
+          optionalServiceIds: optionalServices,
           specialistDefaults,
           defaultValidityMonths: validityMonths,
           additionalContacts,
@@ -347,6 +356,8 @@ export default function ClientsPage() {
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
+          printDoj,
+          optionalServiceIds: optionalServices,
           specialistDefaults,
           defaultValidityMonths: validityMonths,
           additionalContacts,
@@ -568,6 +579,10 @@ export default function ClientsPage() {
                 <input type="checkbox" checked={fitnessInStamp} onChange={(e) => setFitnessInStamp(e.target.checked)} className="mt-0.5" />
                 <span>Show fitness word in the round stamp (e.g. FIT)</span>
               </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={printDoj} onChange={(e) => setPrintDoj(e.target.checked)} className="mt-0.5" />
+                <span>Print date of joining on summary and card (always stored)</span>
+              </label>
               <label className="flex items-center gap-2">
                 <span>Certificate valid for</span>
                 <input
@@ -746,9 +761,30 @@ export default function ClientsPage() {
                                   >
                                     {isChecked && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                                   </div>
-                                  <div className="min-w-0">
+                                  <div className="min-w-0 flex-1">
                                     <div className="text-sm font-semibold truncate">{srv.name}</div>
                                     <div className="text-xs text-slate-400 font-mono mt-0.5">{srv.code}</div>
+                                    {isChecked && (
+                                      // 0026: for everyone, or only for employees the client selects (import / camp day)
+                                      <div className="mt-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold" onClick={(e) => e.stopPropagation()}>
+                                        {[
+                                          { v: false, label: "Everyone" },
+                                          { v: true, label: "Selected only" },
+                                        ].map((o) => {
+                                          const on = optionalServices.includes(srv.id) === o.v;
+                                          return (
+                                            <button
+                                              key={o.label}
+                                              type="button"
+                                              onClick={() => setOptionalServices((prev) => (o.v ? Array.from(new Set([...prev, srv.id])) : prev.filter((x) => x !== srv.id)))}
+                                              className={`px-2 py-1 rounded-md ${on ? (o.v ? "bg-amber-500 text-white" : "bg-indigo-600 text-white") : "text-slate-500"}`}
+                                            >
+                                              {o.label}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                               );

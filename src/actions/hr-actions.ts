@@ -239,7 +239,9 @@ export async function getHrInbox(filter: "open" | "all" = "open") {
 export async function getHrInboxCount() {
   try {
     await requireUser(["SUPER_ADMIN", "ADMIN"]);
-    return (await db.select({ n: sql<number>`count(*)::int` }).from(hrMessages).where(eq(hrMessages.status, "OPEN")))[0]?.n ?? 0;
+    // messages waiting + client test-change requests waiting (0026)
+    const r = await db.execute(sql`select (select count(*)::int from hr_messages where status = 'OPEN') + (select count(*)::int from test_change_requests where status = 'OPEN') n`);
+    return Number(((r as unknown as { rows?: { n: number }[] }).rows ?? (r as unknown as { n: number }[]))[0]?.n ?? 0);
   } catch {
     return 0;
   }

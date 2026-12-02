@@ -56,6 +56,7 @@ export async function getAllClientsWithDetails() {
         packageId: pkg?.id || null,
         packageName: pkg?.name || "Standard Health Checkup Package",
         selectedServiceIds: Array.isArray(pkg?.activeServiceIds) ? pkg.activeServiceIds : [],
+        optionalServiceIds: Array.isArray(pkg?.optionalServiceIds) ? pkg.optionalServiceIds : [],
       };
     });
   } catch (error) {
@@ -83,6 +84,10 @@ export async function createClientWithPackage(formData: {
   hideAgencyNameOnReports?: boolean;
   /** Print the fitness word inside the round stamp. */
   showFitnessInStamp?: boolean;
+  /** 0026: print the date of joining on summary / card. */
+  printDoj?: boolean;
+  /** 0026: package tests only for SELECTED employees (subset of selectedServiceIds). */
+  optionalServiceIds?: string[];
   /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
   specialistDefaults?: Record<string, string>;
   /** Default certificate validity in months (employees may have their own). */
@@ -147,6 +152,7 @@ export async function createClientWithPackage(formData: {
       hideClientNameOnReports: Boolean(formData.hideClientNameOnReports),
       hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports),
       showFitnessInStamp: Boolean(formData.showFitnessInStamp),
+      printDoj: Boolean(formData.printDoj),
       specialistDefaults: await cleanAssignments(formData.specialistDefaults, false),
       defaultValidityMonths: clientValidity(formData.defaultValidityMonths) ?? 12,
       additionalContacts: cleanContacts,
@@ -172,6 +178,7 @@ export async function createClientWithPackage(formData: {
       clientId: clientId,
       name: formData.packageName || "Standard Camp Package",
       activeServiceIds: formData.selectedServiceIds,
+      optionalServiceIds: (formData.optionalServiceIds ?? []).filter((id) => formData.selectedServiceIds.includes(id)),
     });
 
     await writeAudit(actor, {
@@ -216,6 +223,10 @@ export async function updateClientWithPackage(formData: {
   hideAgencyNameOnReports?: boolean;
   /** Print the fitness word inside the round stamp. */
   showFitnessInStamp?: boolean;
+  /** 0026: print the date of joining on summary / card. */
+  printDoj?: boolean;
+  /** 0026: package tests only for SELECTED employees (subset of selectedServiceIds). */
+  optionalServiceIds?: string[];
   /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
   specialistDefaults?: Record<string, string>;
   /** Default certificate validity in months (employees may have their own). */
@@ -267,6 +278,7 @@ export async function updateClientWithPackage(formData: {
         ...(formData.hideClientNameOnReports !== undefined ? { hideClientNameOnReports: Boolean(formData.hideClientNameOnReports) } : {}),
         ...(formData.hideAgencyNameOnReports !== undefined ? { hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports) } : {}),
         ...(formData.showFitnessInStamp !== undefined ? { showFitnessInStamp: Boolean(formData.showFitnessInStamp) } : {}),
+        ...(formData.printDoj !== undefined ? { printDoj: Boolean(formData.printDoj) } : {}),
         ...(formData.specialistDefaults !== undefined ? { specialistDefaults: await cleanAssignments(formData.specialistDefaults, false) } : {}),
         ...(clientValidity(formData.defaultValidityMonths) !== null ? { defaultValidityMonths: clientValidity(formData.defaultValidityMonths)! } : {}),
         additionalContacts: cleanContacts,
@@ -303,6 +315,7 @@ export async function updateClientWithPackage(formData: {
         .set({
           name: formData.packageName.trim() || "Standard Camp Package",
           activeServiceIds: formData.selectedServiceIds,
+      optionalServiceIds: (formData.optionalServiceIds ?? []).filter((id) => formData.selectedServiceIds.includes(id)),
         })
         .where(eq(clientPackages.id, formData.packageId));
     } else {
@@ -311,6 +324,7 @@ export async function updateClientWithPackage(formData: {
         clientId: formData.id,
         name: formData.packageName.trim() || "Standard Camp Package",
         activeServiceIds: formData.selectedServiceIds,
+      optionalServiceIds: (formData.optionalServiceIds ?? []).filter((id) => formData.selectedServiceIds.includes(id)),
       });
     }
 

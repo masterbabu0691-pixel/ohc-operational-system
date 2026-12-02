@@ -25,6 +25,7 @@ import { getCms } from "@/actions/cms-actions";
 import { DEFAULT_CMS, stationName, type CmsContent } from "@/lib/cms";
 import { useLiveRefresh } from "@/lib/use-live-refresh";
 import { notify } from "@/lib/notify";
+import { VisitTestsPanel } from "@/components/shared/VisitTestsPanel";
 import {
   TemplateBanner,
   TemplateNote,
@@ -629,6 +630,7 @@ export default function OfficeDoctorPortal() {
         </button>
         {showHistory && selectedEmp && <PreviousVisitsPanel employeeId={selectedEmp.id} />}
       </div>
+      {selectedEmp && <VisitTestsPanel employeeId={selectedEmp.id} campId={selectedCampId} compact />}
     </div>
   );
 

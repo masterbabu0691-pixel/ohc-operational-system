@@ -62,6 +62,7 @@ export async function getCampReceptionList(campId: string, opts?: { tab?: "pendi
         bmi: employees.bmi,
         hazardProfile: employees.hazardProfile,
         assignedServiceIds: employees.assignedServiceIds,
+        plannedServiceIds: employees.plannedServiceIds,
         validityMonths: employees.validityMonths,
         specialContainerRequired: employees.specialContainerRequired,
         specialContainerName: employees.specialContainerName,

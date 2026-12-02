@@ -13,7 +13,7 @@ import { writeAudit } from "@/lib/audit";
 import { ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig } from "@/lib/camp-config";
 import { checkInEditDecision, isClientScoped } from "@/lib/policy";
-import { applyVisitTestChange, type TestChangeSource } from "@/lib/visit-test-change";
+import { applyVisitTestChange, campTestCounts, type TestChangeSource } from "@/lib/visit-test-change";
 import { extraTests, plannedTests, visitTests } from "@/lib/visit-tests";
 
 const CHANGE_ROLES = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "RECEPTIONIST", "FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"] as const;
@@ -77,6 +77,21 @@ export async function changeVisitTest(input: { employeeId: string; campId: strin
 }
 
 // ---------------------------------------------------------------- client HR requests
+/** Client HR: the package tests of one of their employees (which ones the person has). */
+export async function getEmployeeTestsForClient(employeeId: string) {
+  try {
+    const user = await requireUser(["CLIENT_HR", "CLIENT_COORDINATOR"]);
+    const emp = (await db.select({ campId: employees.campId, clientId: employees.clientId, assigned: employees.assignedServiceIds }).from(employees).where(eq(employees.id, employeeId)).limit(1))[0];
+    if (!emp?.campId || emp.clientId !== user.assignedClientId) return [];
+    await assertEmployeeInCamp(user, employeeId, emp.campId);
+    const cfg = await getCampServiceConfig(emp.campId);
+    const mine = new Set(visitTests(emp.assigned, cfg.serviceIds, cfg.optionalServiceIds));
+    return cfg.services.map((s) => ({ id: s.id, name: s.name, has: mine.has(s.id), selectedOnly: cfg.optionalServiceIds.includes(s.id) }));
+  } catch {
+    return [];
+  }
+}
+
 export async function requestTestChange(input: { employeeId: string; serviceId: string; action: "ADD" | "REMOVE"; note?: string }) {
   try {
     const user = await requireUser(["CLIENT_HR", "CLIENT_COORDINATOR"]);
@@ -166,29 +181,4 @@ export async function getCampTestCounts(campId: string) {
   } catch {
     return [];
   }
-}
-
-async function campTestCounts(campId: string) {
-  const cfg = await getCampServiceConfig(campId);
-  const visits = await db
-    .select({ id: employees.id, assigned: employees.assignedServiceIds, planned: employees.plannedServiceIds, status: employees.checkInStatus })
-    .from(employees)
-    .where(eq(employees.campId, campId));
-  const doneRows = await db.select({ employeeId: stationChecklist.employeeId, station: stationChecklist.station }).from(stationChecklist).where(and(eq(stationChecklist.campId, campId), eq(stationChecklist.arrivalStatus, "COMPLETED")));
-  const doneBy = new Map<string, Set<string>>();
-  doneRows.forEach((d) => (doneBy.get(d.employeeId) ?? doneBy.set(d.employeeId, new Set()).get(d.employeeId)!).add(d.station));
-  const ids = new Set<string>(cfg.serviceIds);
-  visits.forEach((v) => (v.assigned ?? []).forEach((id) => ids.add(id)));
-  const srv = ids.size ? await db.select({ id: services.id, name: services.name, station: services.station }).from(services).where(inArray(services.id, Array.from(ids))) : [];
-  return srv.map((s) => {
-    let assigned = 0, done = 0, extra = 0;
-    for (const v of visits) {
-      const cur = visitTests(v.assigned, cfg.serviceIds, cfg.optionalServiceIds);
-      if (!cur.includes(s.id)) continue;
-      assigned++;
-      if (doneBy.get(v.id)?.has(s.station)) done++;
-      if (!plannedTests(v.planned, cfg.serviceIds, cfg.optionalServiceIds).includes(s.id)) extra++;
-    }
-    return { serviceId: s.id, name: s.name, assigned, done, extra, selectedOnly: cfg.optionalServiceIds.includes(s.id) };
-  }).filter((r) => r.assigned > 0);
 }

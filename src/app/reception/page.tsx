@@ -45,6 +45,9 @@ export default function ReceptionPage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [campAgencies, setCampAgencies] = useState<any[]>([]);
   const [packageServiceIds, setPackageServiceIds] = useState<string[]>([]);
+  // 0026: package tests only for selected employees, and the full contracted list
+  const [optionalIds, setOptionalIds] = useState<string[]>([]);
+  const [contractedIds, setContractedIds] = useState<string[]>([]);
   const [allServices, setAllServices] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"pending" | "checked_in">("pending");
@@ -114,6 +117,8 @@ export default function ReceptionPage() {
     setCounts(c);
     setCampAgencies(meta.agencies || []);
     setPackageServiceIds(meta.packageServiceIds || []);
+    setOptionalIds((meta as { optionalServiceIds?: string[] }).optionalServiceIds || []);
+    setContractedIds((meta as { contractedServiceIds?: string[] }).contractedServiceIds || []);
     setAllServices(meta.allServices || []);
     } catch {
       // No network: keep showing the current list (saves are kept and sent later).
@@ -598,9 +603,18 @@ export default function ReceptionPage() {
                   </span>
                   <span className="text-[10px] text-slate-400">{assignedServiceIds.length} selected</span>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-2 bg-slate-50 rounded-xl border border-slate-200">
-                  {allServices.map((srv) => {
+                <div className="text-[10px] text-slate-500">
+                  <span className="text-amber-700 font-bold">selected only</span> = only for employees the client chose ·{" "}
+                  <span className="text-rose-700 font-bold">EXTRA</span> = not in the client&apos;s plan for this person (billed separately)
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto p-2 bg-slate-50 rounded-xl border border-slate-200">
+                  {[...allServices]
+                    .sort((a, b) => Number(contractedIds.includes(b.id)) - Number(contractedIds.includes(a.id)))
+                    .map((srv) => {
                     const checked = assignedServiceIds.includes(srv.id);
+                    const plan: string[] =
+                      selectedEmp && Array.isArray(selectedEmp.plannedServiceIds) && selectedEmp.plannedServiceIds.length ? selectedEmp.plannedServiceIds : packageServiceIds;
+                    const extra = checked && !plan.includes(srv.id);
                     return (
                       <label
                         key={srv.id}
@@ -613,6 +627,8 @@ export default function ReceptionPage() {
                           className="rounded text-[#008C8C]"
                         />
                         <span className="truncate font-medium text-slate-700">{srv.name}</span>
+                        {optionalIds.includes(srv.id) && <span className="text-[9px] font-bold text-amber-700 shrink-0">selected only</span>}
+                        {extra && <span className="text-[9px] font-black text-rose-700 shrink-0">EXTRA</span>}
                       </label>
                     );
                   })}
