@@ -93,7 +93,7 @@ export async function loadExcelLayout(): Promise<ExcelLayout> {
   return normalizeExcelLayout(row[0]?.value);
 }
 
-export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; fileName: string; count: number }> {
+export async function buildCampExcel(campId: string, opts?: { watermark?: string }): Promise<{ buffer: Buffer; fileName: string; count: number }> {
   const info = (
     await db
       .select({ campName: camps.name, clientName: clients.name, clientCode: clients.code, hideJudgement: clients.hideJudgementOnReports, completedAt: camps.completedAt, completedBy: camps.completedByName, completionNote: camps.completionNote })
@@ -361,6 +361,20 @@ export async function buildCampExcel(campId: string): Promise<{ buffer: Buffer; 
     ws.views = [{ state: "frozen", xSplit: 3, ySplit: 2 }];
   }
 
+  // Client downloads (owner 02-12-2026): every sheet's printed footer + the file properties name who downloaded it.
+  if (opts?.watermark) {
+    wb.description = opts.watermark;
+    wb.eachSheet((ws) => {
+      ws.headerFooter = { ...(ws.headerFooter || {}), oddFooter: `&8${opts.watermark!.replace(/&/g, "&&")}`, evenFooter: `&8${opts.watermark!.replace(/&/g, "&&")}` };
+    });
+    // …and a visible line under the first sheet (the footer only shows when printed).
+    const first = wb.worksheets[0];
+    if (first) {
+      const row = first.getRow(first.rowCount + 2);
+      row.getCell(1).value = opts.watermark;
+      row.getCell(1).font = { italic: true, size: 9, color: { argb: "FF64748B" } };
+    }
+  }
   const buffer = Buffer.from(await wb.xlsx.writeBuffer());
   const safe = (s: string) => s.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "");
   return { buffer, fileName: `${safe(info.clientName)}_${safe(info.campName)}_camp_report.xlsx`, count: N };

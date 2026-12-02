@@ -20,7 +20,7 @@ import {
   stationTypeEnum,
   roleEnum,
 } from "@/db/schema";
-import { eq, sql, and, desc, isNull, inArray, ilike, or } from "drizzle-orm";
+import { eq, sql, and, desc, isNull, inArray, ilike, or, notInArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import bcrypt from "bcryptjs";
@@ -39,7 +39,8 @@ import {
 import { assertKnownStation, loadDesk } from "@/lib/desk-store";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 import { loadSpecialistConfig } from "@/lib/specialist-config";
-import { getCampServiceConfig } from "@/lib/camp-config";
+import { HIDDEN_CAMP_STATUSES, getCampServiceConfig } from "@/lib/camp-config";
+import { purgeExpired } from "@/lib/recycle-bin";
 
 const MIN_PASSWORD_LENGTH = 10;
 
@@ -721,16 +722,20 @@ export async function getCampMonitorMetrics(
   try {
     const user = await requireUser(OVERSIGHT_READ_ROLES);
     if (selectedCampId !== "all") await assertCampAccess(user, selectedCampId);
+    // Recycle bin: erase what has been deleted for 30 days (quick when there is nothing to erase).
+    if (user.role === "SUPER_ADMIN") await purgeExpired().catch(() => undefined);
 
     const [allClients, allCamps] = await Promise.all([
       db
         .select({ id: clients.id, name: clients.name, code: clients.code })
         .from(clients)
-        .where(eq(clients.isActive, true)),
+        .where(and(eq(clients.isActive, true), isNull(clients.deletedAt))),
       db
         .select({ id: camps.id, name: camps.name, clientId: camps.clientId, packageId: camps.packageId })
-        .from(camps),
+        .from(camps)
+        .where(notInArray(camps.status, HIDDEN_CAMP_STATUSES)), // recycle bin + archived demo camps left out
     ]);
+    const visibleCampIds = new Set(allCamps.map((c) => c.id));
 
     let targetClientId: string | null = selectedClientId !== "all" ? selectedClientId : null;
     const targetCampId: string | null = selectedCampId !== "all" ? selectedCampId : null;
@@ -771,11 +776,13 @@ export async function getCampMonitorMetrics(
       nurseRecordedAt: employees.nurseRecordedAt,
     };
 
-    const allEmps = targetCampId
+    const rawEmps = targetCampId
       ? await db.select(empSelect).from(employees).where(eq(employees.campId, targetCampId))
       : targetClientId
       ? await db.select(empSelect).from(employees).where(eq(employees.clientId, targetClientId))
       : await db.select(empSelect).from(employees);
+    // People of deleted / archived camps never count on the dashboard.
+    const allEmps = rawEmps.filter((e) => e.campId !== null && visibleCampIds.has(e.campId));
 
     const totalRoster = allEmps.length;
     const preRegistered = allEmps.filter((e) => e.checkInStatus === "PRE_REGISTERED").length;

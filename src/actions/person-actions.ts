@@ -4,7 +4,7 @@
 // see a person's visits at other clients; client users never can.
 "use server";
 
-import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, sql, notInArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db, withTransaction } from "@/db";
 import {
@@ -21,7 +21,7 @@ import { writeAudit } from "@/lib/audit";
 import { PERSON_HISTORY_ROLES, PERSON_LINK_ROLES, UNLOCK_APPROVER_ROLES, hasRole } from "@/lib/policy";
 import { MATCH_SUGGEST_THRESHOLD, maskPhone, normalizeName, phoneKey, scoreMatch } from "@/lib/persons";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
-import { ARCHIVED_CAMP_STATUS } from "@/lib/camp-config";
+import { HIDDEN_CAMP_STATUSES } from "@/lib/camp-config";
 
 async function loadVisit(employeeId: string) {
   return (
@@ -89,7 +89,7 @@ export async function getPossibleMatches(employeeId: string) {
       .from(employees)
       .innerJoin(camps, eq(employees.campId, camps.id))
       .innerJoin(clients, eq(employees.clientId, clients.id))
-      .where(inArray(employees.personId, ids))
+      .where(and(inArray(employees.personId, ids), notInArray(camps.status, HIDDEN_CAMP_STATUSES)))
       .orderBy(desc(camps.startDate));
 
     return scored
@@ -250,7 +250,7 @@ export async function getPersonHistory(employeeId: string) {
           eq(employees.personId, visit.personId),
           ne(employees.id, employeeId),
           eq(employees.checkInStatus, "CHECKED_IN"),
-          ne(camps.status, ARCHIVED_CAMP_STATUS)
+          notInArray(camps.status, HIDDEN_CAMP_STATUSES)
         )
       )
       .orderBy(desc(camps.startDate))

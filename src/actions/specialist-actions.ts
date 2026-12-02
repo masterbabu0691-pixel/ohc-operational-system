@@ -3,7 +3,7 @@
 // Specialist sign-off (owner decisions 27-11-2026). Specialists see only the tests of camps they are
 // assigned to, open the uploaded report, and sign it: their approved signature block is stamped on
 // a copy of the report (original kept). Office Doctor sign-off waits until they have signed.
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, notInArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
@@ -12,7 +12,7 @@ import { assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES } from "@/lib/policy";
 import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
-import { ARCHIVED_CAMP_STATUS } from "@/lib/camp-config";
+import { HIDDEN_CAMP_STATUSES } from "@/lib/camp-config";
 import { SIGN_POSITIONS, SPECIALIST_CONFIG_KEY, loadSpecialistConfig, mergeSpecialistConfig, signableStations, type SpecialistConfig } from "@/lib/specialist-config";
 import {
   cleanAssignments,
@@ -103,7 +103,7 @@ export async function getSpecialistQueue() {
       .select({ id: camps.id, name: camps.name, status: camps.status, clientName: clients.name, client: clients.specialistDefaults, camp: camps.specialistAssignments })
       .from(camps)
       .innerJoin(clients, eq(camps.clientId, clients.id))
-      .where(ne(camps.status, ARCHIVED_CAMP_STATUS));
+      .where(notInArray(camps.status, HIDDEN_CAMP_STATUSES));
     const mine: { campId: string; campName: string; clientName: string; station: string }[] = [];
     for (const c of all) {
       const merged: Record<string, string> = { ...(c.client ?? {}) };

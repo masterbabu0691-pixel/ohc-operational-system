@@ -9,6 +9,7 @@ import * as XLSX from "xlsx";
 import { Calendar, Upload, FileSpreadsheet, Plus, Check, Download } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 
+import { DeleteToBinButton } from "@/components/admin/DeleteToBinButton";
 export default function CampsPage() {
   const [clients, setClients] = useState<any[]>([]);
   const [camps, setCamps] = useState<any[]>([]);
@@ -351,6 +352,20 @@ export default function CampsPage() {
                 </select>
               </div>
 
+              {targetCampId && (
+                <div className="flex justify-end">
+                  <DeleteToBinButton
+                    kind="camp"
+                    id={targetCampId}
+                    name={camps.find((c) => c.id === targetCampId)?.name ?? ""}
+                    compact
+                    onDeleted={() => {
+                      setTargetCampId("");
+                      refreshData();
+                    }}
+                  />
+                </div>
+              )}
               {targetCampId && <CampSpecialistsPanel campId={targetCampId} />}
 
               <div className="border-2 border-dashed border-slate-300 hover:border-indigo-500 rounded-lg p-6 text-center transition cursor-pointer bg-slate-50">

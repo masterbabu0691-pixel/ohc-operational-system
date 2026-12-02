@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 
+import { DeleteToBinButton } from "@/components/admin/DeleteToBinButton";
 interface ServiceItem {
   id: string;
   code: string;
@@ -852,6 +853,9 @@ export default function ClientsPage() {
                     <Pencil className="w-3.5 h-3.5" />
                     <span>Edit Client</span>
                   </button>
+                  <div className="self-start md:self-center">
+                    <DeleteToBinButton kind="client" id={c.id} name={c.name} onDeleted={loadData} />
+                  </div>
                 </div>
               ))}
             </div>

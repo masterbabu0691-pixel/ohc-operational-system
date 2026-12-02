@@ -3,12 +3,12 @@
 // Owner rule (25-11-2026): within a client, one Emp Code always means exactly one person.
 // A returning employee is linked to the same person (same UHID); a different person
 // reusing an existing Emp Code is rejected.
-import { and, eq, gte, inArray, lte, ne } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, ne, notInArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db, type Tx } from "@/db";
 import { camps, clientEmployees, employees, persons } from "@/db/schema";
 import { namesCompatible, normalizeName, phoneKey } from "@/lib/persons";
-import { ARCHIVED_CAMP_STATUS } from "@/lib/camp-config";
+import { HIDDEN_CAMP_STATUSES } from "@/lib/camp-config";
 import { ValidationError } from "@/lib/action-errors";
 
 export interface IdentityInput {
@@ -140,7 +140,7 @@ export async function overlappingSiteCampIds(campId: string): Promise<string[]> 
       and(
         eq(camps.clientId, me.clientId),
         ne(camps.id, campId),
-        ne(camps.status, ARCHIVED_CAMP_STATUS), // archived demo camps never count as another site
+        notInArray(camps.status, HIDDEN_CAMP_STATUSES), // archived demo camps never count as another site
         lte(camps.startDate, me.endDate),
         gte(camps.endDate, me.startDate)
       )

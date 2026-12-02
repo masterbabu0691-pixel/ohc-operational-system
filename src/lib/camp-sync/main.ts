@@ -50,7 +50,7 @@ export async function verifyLinker(email: string, password: string) {
 export async function linkableCamps(u: { role: string; assignedClientId: string | null }) {
   const list = await rows<{ id: string; name: string; client_id: string; client_name: string; offline_link_id: string | null; completed_at: string | null; status: string }>(
     sql`select c.id, c.name, c.client_id, k.name as client_name, c.offline_link_id, c.completed_at, c.status
-        from camps c join clients k on k.id = c.client_id where c.status <> 'ARCHIVED_DEMO' order by c.created_at desc`
+        from camps c join clients k on k.id = c.client_id where c.status not in ('ARCHIVED_DEMO', 'DELETED') and k.deleted_at is null order by c.created_at desc`
   );
   return list
     .filter((c) => canAccessClient(u as never, c.client_id))

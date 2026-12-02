@@ -23,7 +23,8 @@ export function SessionChip() {
   // Phones / tablets: a slim row of its own at the top (it used to float over the page and hide the
   // "Back" button / header buttons – owner 02-12-2026); laptops: floating bottom-right as before.
   return (
-    <div className="flex justify-end px-2 pt-2 lg:p-0 lg:fixed lg:bottom-3 lg:right-3 z-50 print:hidden">
+    // HR dashboard has its own Sign out in the laptop menu → the chip only on phones there.
+    <div className={`flex justify-end px-2 pt-2 lg:p-0 lg:fixed lg:bottom-3 lg:right-3 z-50 print:hidden ${pathname.startsWith("/hr") ? "lg:hidden" : ""}`}>
       <form
         action={logoutUser}
         onSubmit={(e) => {

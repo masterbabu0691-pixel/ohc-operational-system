@@ -8,7 +8,7 @@ import { doctorReviews, employees } from "@/db/schema";
 import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES } from "@/lib/policy";
-import { buildEmployeePdf, launchBrowser, summaryPdf } from "@/lib/combined-pdf";
+import { buildEmployeePdf, launchBrowser, summaryPdf, watermarkFor } from "@/lib/combined-pdf";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -19,7 +19,8 @@ export async function GET(req: Request) {
     const campId = url.searchParams.get("camp") || "";
     const user = await requireUser(PRINT_ROLES);
     if (!campId) return NextResponse.json({ error: "Choose a camp." }, { status: 400 });
-    await assertCampAccess(user, campId);
+    const camp = await assertCampAccess(user, campId);
+    const watermark = await watermarkFor(user, camp.clientId);
     const list = await db
       .select({ id: employees.id, uhid: employees.uhid, name: employees.fullName })
       .from(employees)
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
     try {
       for (const e of list) {
         const summary = await summaryPdf(browser, base, req.headers.get("cookie") || "", campId, e.id);
-        const { pdf } = await buildEmployeePdf(summary, e.id, campId);
+        const { pdf } = await buildEmployeePdf(summary, e.id, campId, watermark);
         zip.file(`${e.uhid}_${e.name.replace(/[^A-Za-z0-9]+/g, "_")}.pdf`.replace(/_+\.pdf$/, ".pdf"), pdf);
       }
     } finally {

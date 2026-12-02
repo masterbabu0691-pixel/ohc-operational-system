@@ -5,7 +5,7 @@
 // (CHROME_PATH can point to it); the merge is done with pdf-lib.
 import fs from "fs";
 import { and, desc, eq } from "drizzle-orm";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { Browser } from "puppeteer-core";
 import { db } from "@/db";
 import JSZip from "jszip";
@@ -122,7 +122,36 @@ async function appendFile(target: PDFDocument, fileId: string) {
 }
 
 /** Summary + reports merged into one PDF. */
-export async function buildEmployeePdf(summary: Buffer, employeeId: string, campId: string): Promise<{ pdf: Buffer; reports: number }> {
+/** The watermark for a download by a client login (HR / client coordinator); none for Vyora staff. */
+export async function watermarkFor(user: { role: string; name: string }, clientId: string): Promise<string | undefined> {
+  const { isClientScoped } = await import("@/lib/policy");
+  if (!isClientScoped(user.role)) return undefined;
+  const { clients } = await import("@/db/schema");
+  const c = (await db.select({ n: clients.name }).from(clients).where(eq(clients.id, clientId)).limit(1))[0];
+  return clientWatermark(user.name, c?.n);
+}
+
+/** Text for files a client login downloads: who, when (IST) – so a leaked copy can be traced. */
+export function clientWatermark(userName: string, clientName: string | null | undefined) {
+  const when = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+  return `Confidential – downloaded by ${userName}${clientName ? ` (${clientName})` : ""} on ${when} – Vyora Healthcare Pvt. Ltd.`;
+}
+
+/** Small grey line at the foot of every page + in the file properties. */
+async function stampWatermark(doc: PDFDocument, text: string) {
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const safe = text.replace(/[^ -~]/g, "-"); // standard PDF fonts: plain characters only
+  for (const page of doc.getPages()) {
+    const { width } = page.getSize();
+    const size = 6.5;
+    const w = font.widthOfTextAtSize(safe, size);
+    page.drawText(safe, { x: Math.max(8, (width - w) / 2), y: 6, size, font, color: rgb(0.45, 0.47, 0.5), opacity: 0.85 });
+  }
+  doc.setSubject(safe);
+  doc.setProducer("Vyora Healthcare OHC");
+}
+
+export async function buildEmployeePdf(summary: Buffer, employeeId: string, campId: string, watermark?: string): Promise<{ pdf: Buffer; reports: number }> {
   const out = await PDFDocument.create();
   const sum = await PDFDocument.load(summary);
   (await out.copyPages(sum, sum.getPageIndices())).forEach((p) => out.addPage(p));
@@ -134,6 +163,7 @@ export async function buildEmployeePdf(summary: Buffer, employeeId: string, camp
       console.error("[combined pdf] skipped file", r.fileId, err);
     }
   }
+  if (watermark) await stampWatermark(out, watermark);
   return { pdf: Buffer.from(await out.save()), reports: list.length };
 }
 

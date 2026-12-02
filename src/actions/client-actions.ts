@@ -3,7 +3,7 @@
 
 import { db } from "@/db";
 import { clients, agencies, clientPackages, services } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/authz";
@@ -41,7 +41,7 @@ export async function getAllClientsWithDetails() {
   try {
     await requireUser(COORDINATOR_ROLES);
     const [clientRows, agencyRows, packageRows] = await Promise.all([
-      db.select().from(clients).orderBy(desc(clients.createdAt)),
+      db.select().from(clients).where(isNull(clients.deletedAt)).orderBy(desc(clients.createdAt)), // recycle bin: deleted ones are listed there
       db.select().from(agencies),
       db.select().from(clientPackages),
     ]);

@@ -107,6 +107,11 @@ export const clients = pgTable("clients", {
     .default([]),
   isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  // 0024 recycle bin: hidden everywhere while set; erased for good 30 days later.
+  deletedAt: timestamp("deleted_at"),
+  deletedByName: text("deleted_by_name"),
+  deleteReason: text("delete_reason"),
+  deleteMeta: jsonb("delete_meta").$type<{ campIds: string[]; userIds: string[]; wasActive: boolean }>(),
 });
 
 export const agencies = pgTable("agencies", {
@@ -166,6 +171,11 @@ export const camps = pgTable("camps", {
   // 0022: while set, this camp runs on a camp server (zero-internet camp) and is view-only online.
   offlineLinkId: text("offline_link_id"),
   offlineSince: timestamp("offline_since"),
+  // 0024 recycle bin (status = 'DELETED' while in the bin; the earlier status comes back on restore).
+  deletedAt: timestamp("deleted_at"),
+  deletedByName: text("deleted_by_name"),
+  deleteReason: text("delete_reason"),
+  deletedPrevStatus: text("deleted_prev_status"),
 });
 
 export interface CampConfigSnapshot {
@@ -817,4 +827,27 @@ export const emailOutbox = pgTable(
     sentAt: timestamp("sent_at"),
   },
   (t) => ({ campIdx: index("email_outbox_camp_idx").on(t.campId) })
+);
+
+// 0024: messages from a client's HR to Vyora ("Contact us" on the HR dashboard).
+export const hrMessages = pgTable(
+  "hr_messages",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").references(() => clients.id).notNull(),
+    campId: text("camp_id"),
+    fromUserId: text("from_user_id").notNull(),
+    fromName: text("from_name").notNull(),
+    subject: text("subject").notNull(),
+    message: text("message").notNull(),
+    status: text("status").default("OPEN").notNull(), // OPEN | ANSWERED | CLOSED
+    reply: text("reply"),
+    repliedByName: text("replied_by_name"),
+    repliedAt: timestamp("replied_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => ({
+    clientIdx: index("hr_messages_client_idx").on(t.clientId, t.createdAt),
+    statusIdx: index("hr_messages_status_idx").on(t.status),
+  })
 );

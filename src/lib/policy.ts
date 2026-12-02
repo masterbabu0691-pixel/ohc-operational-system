@@ -241,6 +241,7 @@ const ALL_PAGES = [
   "/diagnostics",
   "/doctor",
   "/mrd",
+  "/hr",
   "/coordinator",
   "/exit",
   "/templates",
@@ -276,8 +277,9 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
   LAB_TECHNICIAN: ["/lab", "/phlebotomy", "/desk"],
   DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk"],
   MRD_OFFICER: ["/mrd", "/print"],
-  CLIENT_HR: ["/mrd", "/print"],
-  CLIENT_COORDINATOR: ["/mrd", "/print"],
+  // Client logins land on their own HR dashboard (owner 02-12-2026); MRD list stays available.
+  CLIENT_HR: ["/hr", "/mrd", "/print"],
+  CLIENT_COORDINATOR: ["/hr", "/mrd", "/print"],
   AUDITOR: ["/admin", "/mrd", "/print"],
   SPECIALIST_DOCTOR: ["/specialist"],
   // A desk added in settings with its own new role: only that desk (server pins the desk).

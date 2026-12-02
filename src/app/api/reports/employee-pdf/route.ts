@@ -7,7 +7,7 @@ import { doctorReviews, employees } from "@/db/schema";
 import { AuthError, assertCampAccess, assertEmployeeInCamp, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { PRINT_ROLES, isClientScoped } from "@/lib/policy";
-import { buildEmployeePdf, launchBrowser, summaryPdf } from "@/lib/combined-pdf";
+import { buildEmployeePdf, launchBrowser, summaryPdf, watermarkFor } from "@/lib/combined-pdf";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     const employeeId = url.searchParams.get("employee") || "";
     const user = await requireUser(PRINT_ROLES);
     if (!campId || !employeeId) return NextResponse.json({ error: "Choose a camp and an employee." }, { status: 400 });
-    await assertCampAccess(user, campId);
+    const camp = await assertCampAccess(user, campId);
     await assertEmployeeInCamp(user, employeeId, campId);
     const review = (await db.select({ signed: doctorReviews.isSigned }).from(doctorReviews).where(eq(doctorReviews.employeeId, employeeId)).limit(1))[0];
     if (isClientScoped(user.role) && !review?.signed) {
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
     const browser = await launchBrowser();
     try {
       const summary = await summaryPdf(browser, base, req.headers.get("cookie") || "", campId, employeeId);
-      const { pdf, reports } = await buildEmployeePdf(summary, employeeId, campId);
+      const { pdf, reports } = await buildEmployeePdf(summary, employeeId, campId, await watermarkFor(user, camp.clientId));
       await writeAudit(user, { action: "EMPLOYEE_PDF_DOWNLOADED", entityType: "EMPLOYEE", entityId: employeeId, newState: { campId, reports } });
       const safe = `${emp?.uhid || employeeId}_${(emp?.name || "").replace(/[^A-Za-z0-9]+/g, "_")}`.replace(/_+$/, "");
       return new Response(new Uint8Array(pdf), {

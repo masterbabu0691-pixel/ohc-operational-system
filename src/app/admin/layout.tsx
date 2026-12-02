@@ -24,10 +24,14 @@ import {
   LogOut,
   Menu,
   X,
+  Trash2,
+  Inbox,
+  Building,
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { canAccessPath } from "@/lib/policy";
 import { myDesks } from "@/actions/desk-actions";
+import { getHrInboxCount } from "@/actions/hr-actions";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -44,6 +48,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     getCurrentUserSummary().then(setMe);
     myDesks().then(setDesks);
   }, []);
+  // Red badge: client HR messages waiting for a reply (checked on every page change).
+  const [inboxCount, setInboxCount] = useState(0);
+  useEffect(() => {
+    getHrInboxCount().then(setInboxCount).catch(() => undefined);
+  }, [pathname]);
 
   const routineItems = [
     { title: "Dashboard Home", href: "/admin", icon: LayoutDashboard },
@@ -66,13 +75,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Card & Report Settings", href: "/admin/settings", icon: ShieldAlert, color: "text-teal-300" },
     { title: "Desks & Samples", href: "/admin/desks", icon: ClipboardList, color: "text-teal-300", superAdminOnly: true },
     { title: "Lists & Content", href: "/admin/content", icon: FileEdit, color: "text-teal-300", superAdminOnly: true },
+    { title: "Recycle Bin", href: "/admin/recycle-bin", icon: Trash2, color: "text-rose-300", superAdminOnly: true },
+    { title: "HR Messages", href: "/admin/messages", icon: Inbox, color: "text-teal-300", adminOnly: true },
+    { title: "Client HR Dashboard", href: "/hr", icon: Building, color: "text-teal-300", adminOnly: true },
   ];
 
   // Navigation is filtered by role for convenience; the server enforces access on every action.
   const visibleItems = me
     ? [
         ...routineItems.filter(
-          (item) => canAccessPath(me.role, item.href.split("?")[0]) && (!("superAdminOnly" in item) || me.role === "SUPER_ADMIN")
+          (item) =>
+            canAccessPath(me.role, item.href.split("?")[0]) &&
+            (!("superAdminOnly" in item) || me.role === "SUPER_ADMIN") &&
+            (!("adminOnly" in item) || me.role === "SUPER_ADMIN" || me.role === "ADMIN")
         ),
         // Own desks only; a "tab inside" desk opens from its parent desk.
         ...desks.filter((d) => !d.parent).map((d) => ({ title: d.name, href: `/desk?code=${d.code}`, icon: ClipboardList, color: "text-lime-300" })),
@@ -144,7 +159,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                   }`}
                 >
                   <Icon className={`w-3.5 h-3.5 shrink-0 ${item.color || "text-slate-300"}`} />
-                  <span className="truncate text-sm md:text-[11px]">{item.title}</span>
+                  <span className="truncate text-sm md:text-[11px] flex-1">{item.title}</span>
+                  {item.href === "/admin/messages" && inboxCount > 0 && (
+                    <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow-[0_0_10px_rgba(244,63,94,.7)]">{inboxCount}</span>
+                  )}
                 </Link>
               );
             })}

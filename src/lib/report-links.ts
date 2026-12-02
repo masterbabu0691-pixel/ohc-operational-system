@@ -4,7 +4,7 @@
 import crypto from "crypto";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { reportLinks } from "@/db/schema";
+import { reportLinks, camps, clients } from "@/db/schema";
 
 export const hashToken = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
 
@@ -26,7 +26,18 @@ export async function resolveReportLink(token: string | undefined | null) {
       .where(and(eq(reportLinks.tokenHash, hashToken(token)), isNull(reportLinks.revokedAt), gt(reportLinks.expiresAt, new Date())))
       .limit(1)
   )[0];
-  return row ?? null;
+  if (!row) return null;
+  // Recycle bin (0024): links of a deleted camp / client stop working at once.
+  const camp = (
+    await db
+      .select({ status: camps.status, clientDeleted: clients.deletedAt })
+      .from(camps)
+      .innerJoin(clients, eq(camps.clientId, clients.id))
+      .where(eq(camps.id, row.campId))
+      .limit(1)
+  )[0];
+  if (!camp || camp.status === "DELETED" || camp.clientDeleted) return null;
+  return row;
 }
 
 export async function recordLinkDownload(linkId: string) {

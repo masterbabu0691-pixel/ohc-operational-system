@@ -5,13 +5,13 @@ import { db, withTransaction } from "@/db";
 import { camps, clients, clientPackages, agencies, employees, services, clientEmployees, persons } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
-import { eq, desc, and, inArray, ne } from "drizzle-orm";
+import { eq, desc, and, inArray, ne, isNull } from "drizzle-orm";
 import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser, assertCampWritable } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES, RECEPTION_ROLES, SIGNED_REOPEN_ROLES } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
 import { parseValidityMonths } from "@/lib/validity";
-import { ARCHIVED_CAMP_STATUS, buildCampSnapshot, getCampServiceConfig } from "@/lib/camp-config";
+import { ARCHIVED_CAMP_STATUS, DELETED_CAMP_STATUS, buildCampSnapshot, getCampServiceConfig } from "@/lib/camp-config";
 import { namesCompatible } from "@/lib/persons";
 import { ATTENDED_OTHER_SITE, newPersonRow, overlappingSiteCampIds } from "@/lib/visits";
 
@@ -27,7 +27,7 @@ export async function getClientsForCamp() {
     const allClients = await db
       .select()
       .from(clients)
-      .where(scope ? and(eq(clients.isActive, true), eq(clients.id, scope)) : eq(clients.isActive, true));
+      .where(scope ? and(eq(clients.isActive, true), isNull(clients.deletedAt), eq(clients.id, scope)) : and(eq(clients.isActive, true), isNull(clients.deletedAt)));
     if (allClients.length === 0) return [];
 
     const ids = allClients.map((c) => c.id);
@@ -139,6 +139,9 @@ export async function getCampsList(opts?: { includeArchived?: boolean }) {
     const showAll = Boolean(opts?.includeArchived) && (user.role === "SUPER_ADMIN" || user.role === "ADMIN");
     const filters = [
       ...(scope ? [eq(camps.clientId, scope)] : []),
+      // Recycle bin: deleted camps / clients never show, not even with "show all".
+      ne(camps.status, DELETED_CAMP_STATUS),
+      isNull(clients.deletedAt),
       ...(showAll ? [] : [ne(camps.status, ARCHIVED_CAMP_STATUS), eq(clients.isActive, true)]),
     ];
     const q = db

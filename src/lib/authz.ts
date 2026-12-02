@@ -201,7 +201,8 @@ export async function assertCampAccess(user: AuthUser, campId: string | null | u
     camp = rows[0] ?? null;
     if (camp) campMemo.set(campId, { camp, at: Date.now() }); // missing camps are never remembered
   }
-  if (!camp) throw new AuthError("NOT_FOUND", "Camp not found.");
+  // Recycle bin (0024): a deleted camp is not found for everyone until it is restored.
+  if (!camp || camp.status === "DELETED") throw new AuthError("NOT_FOUND", "Camp not found.");
   assertClientAccess(user, camp.clientId);
   return camp;
 }

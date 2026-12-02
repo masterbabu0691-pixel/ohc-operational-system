@@ -9,6 +9,11 @@ export type SnapshotService = CampConfigSnapshot["services"][number];
 
 /** Camps archived as demo/test data are hidden from every desk and report (never deleted). */
 export const ARCHIVED_CAMP_STATUS = "ARCHIVED_DEMO";
+/** Camps in the recycle bin (0024): hidden everywhere, restorable for 30 days, then erased. */
+export const DELETED_CAMP_STATUS = "DELETED";
+/** Statuses never shown on desks, lists, history or reports. */
+export const HIDDEN_CAMP_STATUSES = [ARCHIVED_CAMP_STATUS, DELETED_CAMP_STATUS];
+export const RECYCLE_BIN_DAYS = 30;
 
 export async function buildCampSnapshot(packageId: string, source: string): Promise<CampConfigSnapshot> {
   const pkg = (await db.select().from(clientPackages).where(eq(clientPackages.id, packageId)).limit(1))[0];
