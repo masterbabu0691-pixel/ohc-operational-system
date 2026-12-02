@@ -1,59 +1,59 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 02-12-2026 14:01 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app (main = phase-1-security)
-**Tests (01-12-2026):** 312 unit tests + production build passing; Vercel trial smoke test passing (login, 8 desk pages, upload → R2, combined PDF). Earlier: 386 end-to-end checks + 35-check zero-internet camp rehearsal.
+**Last updated:** 02-12-2026 16:04 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
+**Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
 ## Done before 01-12
-Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) · all desks, lab reading, attach-later (Phase 3) · Office Doctor cockpit, signatures, specialist sign-off · A4 summary, health card, client Excel, combined PDF, camp ZIP, camp completion · phone-friendly pages · Lists & Content (Super Admin) · email to clients · 30-11 fix round (reception edit + double check-in, handover Excel per batch, diagnostics own desk, lab reader Lal PathLabs / Healthians + MISMATCH tick, specialist viewer, login lock + new login page) · speed (~110 ms screens) · zero-internet camp server.
+Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) · all desks, lab reading, attach-later (Phase 3) · Office Doctor cockpit, signatures, specialist sign-off · A4 summary, health card, client Excel, combined PDF, camp ZIP, camp completion · phone-friendly pages · Lists & Content · email to clients (code; provider not chosen) · 30-11 fix round · zero-internet camp server.
 
 ## Done on 01-12-2026
-| Area | What was done |
-|---|---|
-| Camp database | Starts with PostgreSQL's own pg_ctl – no more extra console windows |
-| Camp laptop from scratch | Tested a fresh install: fixed first start (build needs camp settings) and automatic creation of camp database tables; `npm run camp:package` makes `D:\Vyora-Camp-Server.zip` (program only, no passwords / data); complete guide **`CAMP_SERVER_GUIDE.md`** |
-| Online files | Uploads stored in **Cloudflare R2** (bucket `vyora-filesohc`, `STORAGE_DRIVER=r2`); never overwrites; tested |
-| Online PDFs | Cloud Chromium on Vercel (combined PDF, camp ZIP, report links) – tested on the trial |
-| Upload limit online | Vercel takes max ~4.5 MB per upload → clear "file too large (max 4 MB)" message |
-| Live DB rehearsal | On Neon branch `golive-rehearsal` (copy of live): all 23 updates applied, no errors, nothing lost (1,592 visits, 9 camps, 5 clients, 5 users → 1,592 persons created), re-run safe |
-| Vercel trial | Project **`ohc-operational-system`** (chosen; `-powc` and `-pcsk` are duplicates → delete after go-live). Preview settings for branch phase-1-security; Deployment Protection switched off for the trial |
-| Super Admin | Real Super Admin created on the copy (email/password in private `.env.golive`) |
+Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install fixes + `CAMP_SERVER_GUIDE.md` + `npm run camp:package` · Cloudflare R2 file storage · cloud PDFs on Vercel · 4 MB upload message · live-data rehearsal on a Neon copy · Vercel trial.
 
 ## Done on 02-12-2026
 | Area | What was done |
 |---|---|
-| Live desk lists | Every station's waiting / completed / signed lists update by themselves every 8 s (and at once when the screen is opened again), without resetting the form being filled; list + counts in one go; Coordinator board 15 s → 8 s. Proven: a Reception check-in shows on the Nurse screen by itself in 7.4 s |
-| No OK tap | "Saved" message = top-centre card with neon-green glow that fades; screen returns to the top after a save (errors + offline saves still show a popup) |
-| Phone | Admin dashboard scrolls to the end; installable as an app (full screen, no Chrome bar; "Install Vyora app" on login); name / Sign out bar in its own row; Diagnostics fits; Back button never shows the login form (it looked like a logout); admin screen bottom no longer cut off |
-| Recycle bin | Super Admin deletes a client / camp → hidden everywhere (desks, lists, history, dashboard, report links, HR logins off); restore within 30 days; erased for good after 30 days (incl. files); reason + typed name; logged. Migration **0024** |
-| Client HR dashboard | `/hr` (HR's home page): progress, fitness donut, departments, camps, employees + signed PDF / card, follow-ups + Excel, downloads, Contact Vyora (WhatsApp / call / email set by Super Admin + messages). Vyora side: **HR Messages** inbox with red badge. Own company only (server-checked) |
-| Test categories | Live data had every test as "Pathology → Blood Test" (old column default), so the client package screen showed one card; **0025** sets the right category from each test's desk (logged, rollback ready); new tests were already right |
-| Protection | Client downloads watermarked (name, company, date); security headers (no framing, no source maps, no powered-by) |
-| Tests | Unit 331 · HR 24/24 · Recycle bin 21/21 · e2e 383/386 (3 = internet drops to the test DB, re-checked OK) |
+| **Go-live** | Live DB 0001→0025 (287 steps, nothing lost: 1,592 visits, 9 camps, 5 clients); Super Admin created; Production settings; new code on `main`; live smoke test; old default accounts off; duplicate Vercel projects deleted; old leaked DB password rotated; rehearsal branch deleted; Deployment Protection = Standard |
+| Live desk lists | All stations refresh every 8 s by themselves (proven 7.4 s Reception → Nurse) |
+| Phone & app | Top "saved" card (neon green), return to top after save, admin page scrolls, name/Sign-out bar own row, Back button never shows login, installable app (full screen) |
+| Recycle Bin | Delete client/camp (Super Admin), restore 30 days, erase after 30 days – migration 0024 |
+| Client HR dashboard | `/hr` + HR Messages inbox (red badge) + contact details |
+| Test categories | 0025 fixed live tests all showing as "Pathology → Blood Test" |
+| Security | Download watermark, security headers, branded error pages with reference codes (no program details shown), old start page replaced by redirect |
+| Vercel storage | All PDFs in one function (cloud Chrome ×1 instead of ×3) |
+| **Heavy-load test** | 6 camps / 4 companies / 55 logins at once → 0 errors; fixed sign-off serial clash, slow logins (bcrypt → scrypt, passwords upgrade on sign-in), UHID taken last inside check-in, duplicate errors logged. Report: `D:\Vyora-Load-Test-Report-02-12-2026.pdf` |
+| Source ZIP | `D:\Vyora-OHC-System-Source-02-12-2026.zip` (no secrets, no patient data) |
+| **Handover docs** | 33 files in `docs/production-handover/` (overview, architecture + diagrams, database, API, roles, SOPs, offline camp, sync, deployment, env vars, backup, DR, security audit, privacy, testing, known bugs, troubleshooting, costs, manuals, developer handover, monitoring, changelog, roadmap, clinical audit, incident response, account inventory) |
 
 ## Pending
-**Go-live – DONE 02-12-2026:** live DB updated 0001→0025 (287 steps, nothing lost: 1,592 visits, 9 camps, 5 clients), Super Admin created, Production settings set, new code on main, live smoke test passed (login, desks, upload → R2, PDF), test file removed, old default accounts switched off, duplicate Vercel projects deleted. Rollback: Neon branch `pre-golive-backup`.
+**Owner – do first (security & ownership)**
+1. Move secrets to a password manager; delete `.env.golive` and `.env.vercel-production` from this PC; change the Super Admin password.
+2. MFA on GitHub, Vercel, Neon, Cloudflare; add a second trusted admin on each; create a second Super Admin in Vyora.
+3. Vercel: delete old Preview deployments, set Deployment Retention (Preview shortest), optional "Ignored Build Step" (build only `main`). Functions Storage was ~7.8/10 GB.
+4. Neon: reset password on `pre-golive-backup` (keep ~2 weeks, then delete).
+5. Decide: delete old project `vyora-camp-system`; Vercel Pro + paid Neon before several camps a day.
+6. Live: fill Contact details (HR Messages), delete dummy clients/camps (Recycle Bin), create real staff logins, reinstall the app from the live address.
+7. Provide: Neon plan/restore window, email provider, record-retention period, incident contacts (docs 28.5).
 
-**Heavy-load (storm) test – DONE 02-12-2026** (report: `D:\Vyora-Load-Test-Report-02-12-2026.pdf`): 6 camps / 4 companies / 55 logins at once / every screen auto-refreshing → 0 errors in 12,494 requests, integrity clean; double load 15,539 requests, 0.01 %. Fixed: sign-off serial clash, slow logins (bcrypt → scrypt), UHID taken last inside check-in, duplicate errors logged. Live since 02-12. Advice: Vercel Pro + paid Neon before several camps per day.
-
-**Owner – security finish**
-1. Neon: **delete branch `golive-rehearsal`** (old leaked password still opens it) and **reset the password on `pre-golive-backup`** (keep it ~2 weeks, then delete).
-2. Vercel: delete the Preview variables for `phase-1-security`; Deployment Protection back on; know Firewall → Attack Challenge Mode.
-3. Decide about old project `vyora-camp-system` (delete if unused).
-4. Live: fill Contact details (HR Messages), delete dummy clients/camps (Recycle Bin), create real staff logins, install the app on phones.
-
-**Next (Claude)**
-5. Camp laptop: do not copy Super Admin / Admin / client logins (their password hashes) to the camp laptop – fix + camp rehearsal.
+**Claude – next (needs owner approval)**
+8. Fix offline-sync **blood-group overwrite** (High, offline camps only).
+9. Camp laptop: do not copy Super Admin / Admin / client password data (High) + camp rehearsal.
+10. Move scratch test scripts (recycle bin, HR, PDF routes) into `scripts/test-env`.
+11. Restore drill on a Neon branch; monthly `pg_dump` + R2 second copy.
+12. Camp ZIP in parts; faster MRD + Lab lists; email provider set-up.
+13. Uptime monitoring / error alerts; MFA for Super Admin in the app; replace `xlsx` for imports.
+14. Version tag v1.0.0 and changelog routine.
 
 **Zero-internet camp – remaining**
-6. Full offline pen-drive package (no internet at install) – after go-live; test on the real laptop + router; internet-off test (owner).
-
-**After go-live**
-7. Save errors under load → fix, then a 5,000-person test day. 8. Camp ZIP in parts; faster MRD + Lab lists. 9. Email sender (not decided). 10. Optional later: move to Supabase Pro Mumbai.
+15. Full offline pen-drive package; test on the real laptop + router (owner to buy: 16 GB laptop + Wi-Fi router with battery).
 
 ## Needed from owner
-Neon password reset (tomorrow) · camp laptop (16 GB, SSD) + Wi-Fi router · email sender · Lal PathLabs CBC + urine report.
+Password manager + MFA · second admin · hosting plan decision · email sender · camp laptop + router · Lal PathLabs CBC + urine report sample.
+
+## Rules learnt today
+Push only to `main` and in batches (each push = a Vercel build) · never protect the production domain in Deployment Protection · never `source` env files in bash (test tools fell back to live once – guarded now).
 
 ## Running on this PC
-* Demo `D:/ohc-manual-test` (on `0f9281d` + 0024, updated 02-12): http://localhost:3000 · phones https://10.28.115.113:3443
-* Camp server (own copy `D:/ohc-camp-server`): http://localhost:3200 · phones https://10.28.115.113:3444 – holds **LOAD TEST Site A**
+* Demo `D:/ohc-manual-test` (on `0f9281d` + 0024): http://localhost:3000 · phones https://10.28.115.113:3443 (running)
+* Camp server (own copy `D:/ohc-camp-server`, older version): http://localhost:3200 – holds **LOAD TEST Site A** (not running now)
 * PC address changes with the hotspot – check with `ipconfig`.
