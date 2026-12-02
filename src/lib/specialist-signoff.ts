@@ -16,6 +16,7 @@ import { ValidationError } from "@/lib/action-errors";
 import { inArray } from "drizzle-orm";
 import { users } from "@/db/schema";
 
+import { visitTests } from "@/lib/visit-tests";
 export interface RequiredSignoff {
   station: string;
   specialistId: string;
@@ -55,7 +56,7 @@ export async function requiredSignoffs(employeeId: string, campId: string): Prom
   ]);
   const stationOf = new Map<string, string>(live.map((s) => [s.id, s.station as string]));
   for (const s of campConfig.services) stationOf.set(s.id, s.station);
-  const ids = Array.isArray(emp[0]?.assigned) && emp[0].assigned.length ? emp[0].assigned : campConfig.serviceIds;
+  const ids = visitTests(emp[0]?.assigned, campConfig.serviceIds, campConfig.optionalServiceIds); // 0026
   const inPackage = new Set(ids.map((id) => stationOf.get(id)).filter(Boolean) as string[]);
   const doneStations = new Set(records.map((r) => r.station as string));
   const out: RequiredSignoff[] = [];

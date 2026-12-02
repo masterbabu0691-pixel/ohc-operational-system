@@ -6,22 +6,7 @@ import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
 import { phleboComplete } from "@/lib/samples";
 import { assertKnownStation } from "@/lib/desk-store";
 import { db, withTransaction } from "@/db";
-import {
-  employees,
-  camps,
-  clients,
-  agencies,
-  persons,
-  services,
-  stationChecklist,
-  fieldDoctorExams,
-  doctorReviews,
-  phlebotomyHandovers,
-  correctionRequests,
-  stationTypeEnum,
-  systemSettings,
-  users,
-} from "@/db/schema";
+import { employees, camps, clients, agencies, persons, services, stationChecklist, fieldDoctorExams, doctorReviews, phlebotomyHandovers, correctionRequests, stationTypeEnum, systemSettings, users, visitTestChanges } from "@/db/schema";
 import { eq, and, desc, inArray, sql, or, ilike } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { cleanTemplateFields } from "@/lib/templates";
@@ -55,6 +40,8 @@ import {
   type PastHistoryEntry,
 } from "@/lib/clinical-lists";
 import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds } from "@/lib/visits";
+import { plannedTests, testChanges, visitTests } from "@/lib/visit-tests";
+import { applyVisitTestChange } from "@/lib/visit-test-change";
 import {
   SIGNED_REPORT_LOCKED_MESSAGE,
   isSignedReportReopenedSince,
@@ -164,6 +151,7 @@ export async function receptionCheckIn(params: {
           weightKg: employees.weightKg,
           bmi: employees.bmi,
           assignedServiceIds: employees.assignedServiceIds,
+          plannedServiceIds: employees.plannedServiceIds,
           campCompletedAt: camps.completedAt,
         })
         .from(employees)
@@ -227,7 +215,12 @@ export async function receptionCheckIn(params: {
 
     // Routing comes from THIS camp's frozen package (Phase 2), plus any person-specific extras.
     const campConfig = await getCampServiceConfig(params.campId);
-    const activeServiceIds = customServiceIds && customServiceIds.length > 0 ? customServiceIds : campConfig.serviceIds;
+    // 0026: default = this person's tests (planned at import, else the package's "for everyone" tests);
+    // ticks changed at reception replace them and are logged (tests outside the client's plan = extras).
+    const beforeTests = visitTests(current.assignedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
+    const activeServiceIds = customServiceIds && customServiceIds.length > 0 ? customServiceIds : beforeTests;
+    const planForPerson = plannedTests(current.plannedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
+    const testDiff = testChanges(beforeTests, activeServiceIds);
     // Desks that actually perform each contracted service (owner decision 25-11-2026).
     const stationsSet = new Set<StationType>(
       stationsForServiceStations((await resolveServices(params.campId, activeServiceIds)).map((s) => s.station))
@@ -309,6 +302,14 @@ export async function receptionCheckIn(params: {
       // Pre-registrations at the company's other overlapping sites → "Attended at other site".
       if (current.personId) await markAttendedOtherSite(tx, current.personId, otherSiteCampIds);
 
+      // Reception changed this person's tests: log each change (extra = not in the client's plan).
+      if (testDiff.added.length || testDiff.removed.length) {
+        await tx.insert(visitTestChanges).values([
+          ...testDiff.added.map((sid) => ({ id: `vtc_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, serviceId: sid, action: "ADD", source: "RECEPTION", isExtra: !planForPerson.includes(sid), byUserId: actor.id, byName: actor.name })),
+          ...testDiff.removed.map((sid) => ({ id: `vtc_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, serviceId: sid, action: "REMOVE", source: "RECEPTION", isExtra: false, byUserId: actor.id, byName: actor.name })),
+        ]);
+      }
+
       // LAST: the UHID number. Taking it locks the number counter until this save ends, so it comes after
       // everything else – the lock is held as briefly as possible and many desks can check in at once.
       if (needsNewUhid) uhid = await generateNextUhid(tx);
@@ -322,7 +323,7 @@ export async function receptionCheckIn(params: {
           heightCm,
           weightKg,
           bmi: calculatedBmi,
-          assignedServiceIds: customServiceIds,
+          assignedServiceIds: activeServiceIds,
           ...(validityMonths !== undefined ? { validityMonths } : {}),
           ...(params.specialContainerRequired !== undefined
             ? {
@@ -1885,38 +1886,18 @@ export async function coordinatorDirectTestOverride(params: {
 
     let previousServiceIds: string[] | null = null;
     if (params.serviceId) {
-      const [empRows, srvRows] = await Promise.all([
-        db.select({ assignedServiceIds: employees.assignedServiceIds }).from(employees).where(eq(employees.id, params.employeeId)).limit(1),
-        db.select().from(services).where(eq(services.id, params.serviceId)).limit(1),
-      ]);
-      const srv = srvRows[0];
-      if (!srv) return { success: false, error: "Service not found." };
-
-      previousServiceIds = empRows[0]?.assignedServiceIds || [];
-      const nextIds = Array.from(new Set([...previousServiceIds, srv.id]));
-      await db.update(employees).set({ assignedServiceIds: nextIds }).where(eq(employees.id, params.employeeId));
-
-      const alreadyHasStation = await db
-        .select({ id: stationChecklist.id })
-        .from(stationChecklist)
-        .where(
-          and(
-            eq(stationChecklist.employeeId, params.employeeId),
-            eq(stationChecklist.campId, params.campId),
-            eq(stationChecklist.station, srv.station)
-          )
-        )
-        .limit(1);
-      if (alreadyHasStation.length === 0) {
-        await db.insert(stationChecklist).values({
-          id: `chk_${nanoid(10)}`,
-          employeeId: params.employeeId,
-          campId: params.campId,
-          station: srv.station,
-          arrivalStatus: "PENDING",
-          isLocked: false,
-        });
-      }
+      // 0026: same rules as every other test change (keeps the person's existing tests – the old code replaced
+      // a default package with just this one test), logged; an extra when the client did not plan it.
+      const before = (await db.select({ a: employees.assignedServiceIds }).from(employees).where(eq(employees.id, params.employeeId)).limit(1))[0];
+      previousServiceIds = before?.a ?? null;
+      await applyVisitTestChange(user, {
+        employeeId: params.employeeId,
+        campId: params.campId,
+        serviceId: params.serviceId,
+        action: "ADD",
+        reason: cleanText(params.reason) || "Direct test override",
+        source: user.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "COORDINATOR",
+      });
     }
 
     if (params.unlockStation) {

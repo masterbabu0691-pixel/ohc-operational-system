@@ -7,6 +7,7 @@ import { employees, labParameterAliases, services } from "@/db/schema";
 import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
 import { mergeLibrary, resolveFieldKey, withTypedParameterNames, type LabParameter } from "@/lib/lab-params";
 
+import { visitTests } from "@/lib/visit-tests";
 export async function loadLabLibrary(): Promise<LabParameter[]> {
   const [rows, labServices] = await Promise.all([
     db.select().from(labParameterAliases),
@@ -70,7 +71,7 @@ export async function contractedLabTests(employeeId: string, campId: string, kno
     getCampServiceConfig(campId),
     db.select().from(services).where(eq(services.station, "PATHOLOGY_LAB")),
   ]);
-  const ids = Array.isArray(emp[0]?.assigned) && emp[0].assigned.length > 0 ? emp[0].assigned : campConfig.serviceIds;
+  const ids = visitTests(emp[0]?.assigned, campConfig.serviceIds, campConfig.optionalServiceIds); // 0026
   const defs = new Map<string, SnapshotService>(live.map((s) => [s.id, { ...s, station: s.station as string }]));
   for (const s of campConfig.services) defs.set(s.id, s);
   return ids

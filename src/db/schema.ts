@@ -99,6 +99,8 @@ export const clients = pgTable("clients", {
   defaultValidityMonths: integer("default_validity_months").default(12).notNull(),
   // Print the fitness word inside the round stamp (only for clients who want it).
   showFitnessInStamp: boolean("show_fitness_in_stamp").default(false).notNull(),
+  // 0026: print the date of joining on summary / card (stored always, printed only when the client wants it).
+  printDoj: boolean("print_doj").default(false).notNull(),
   // Specialist sign-off: which tests need it for this client and the default specialist per test
   // { [station]: specialistUserId }. A camp can override (camps.specialist_assignments).
   specialistDefaults: jsonb("specialist_defaults").$type<Record<string, string>>().default({}).notNull(),
@@ -142,6 +144,8 @@ export const clientPackages = pgTable("client_packages", {
   clientId: text("client_id").references(() => clients.id).notNull(),
   name: text("name").notNull(),
   activeServiceIds: jsonb("active_service_ids").$type<string[]>().notNull(),
+  // 0026: tests done only for SELECTED employees (subset of activeServiceIds); the rest are for everyone.
+  optionalServiceIds: jsonb("optional_service_ids").$type<string[]>().default([]).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -194,6 +198,8 @@ export interface CampConfigSnapshot {
   }>;
   snapshotAt: string;
   source: string;
+  /** 0026: tests only for selected employees (missing in older snapshots = none). */
+  optionalServiceIds?: string[];
 }
 
 export const uhidSequence = pgTable("uhid_sequence", {
@@ -326,6 +332,15 @@ export const employees = pgTable(
     designation: text("designation"),
     hazardProfile: text("hazard_profile").default("ROUTINE"),
     assignedServiceIds: jsonb("assigned_service_ids").$type<string[]>(),
+    // 0026: what the client planned for this person (from the import); null = package default.
+    // Tests in assignedServiceIds but not here, added on camp day, are "extras" (see visit_test_changes).
+    plannedServiceIds: jsonb("planned_service_ids").$type<string[]>(),
+    dateOfJoining: date("date_of_joining"),
+    // Blood group as given in the client's list; the lab result (bloodGroup) wins; a difference sets the flag.
+    declaredBloodGroup: text("declared_blood_group"),
+    bloodGroupMismatch: boolean("blood_group_mismatch").default(false).notNull(),
+    // Plant / location, shift and any other column from the client's file.
+    extraDetails: jsonb("extra_details").$type<Record<string, string>>(),
     phone: text("phone"),
     email: text("email"),
     bloodGroup: text("blood_group"),
@@ -850,4 +865,48 @@ export const hrMessages = pgTable(
     clientIdx: index("hr_messages_client_idx").on(t.clientId, t.createdAt),
     statusIdx: index("hr_messages_status_idx").on(t.status),
   })
+);
+
+// 0026: every add / remove of a test for one visit (who, why, where from). Extras = added on camp day.
+export const visitTestChanges = pgTable(
+  "visit_test_changes",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    serviceId: text("service_id").notNull(),
+    action: text("action").notNull(), // ADD | REMOVE
+    source: text("source").notNull(), // IMPORT | RECEPTION | COORDINATOR | DOCTOR | SUPER_ADMIN | HR_REQUEST
+    isExtra: boolean("is_extra").default(false).notNull(),
+    reason: text("reason"),
+    byUserId: text("by_user_id"),
+    byName: text("by_name"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => ({
+    empIdx: index("visit_test_changes_emp_idx").on(t.employeeId),
+    campIdx: index("visit_test_changes_camp_idx").on(t.campId, t.isExtra),
+  })
+);
+
+// 0026: client HR asks to add / remove a test for an employee; Coordinator / Super Admin decides.
+export const testChangeRequests = pgTable(
+  "test_change_requests",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").references(() => clients.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    serviceId: text("service_id").notNull(),
+    action: text("action").notNull(), // ADD | REMOVE
+    note: text("note"),
+    status: text("status").default("OPEN").notNull(), // OPEN | APPROVED | REJECTED
+    requestedById: text("requested_by_id").notNull(),
+    requestedByName: text("requested_by_name").notNull(),
+    decidedByName: text("decided_by_name"),
+    decisionNote: text("decision_note"),
+    decidedAt: timestamp("decided_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => ({ statusIdx: index("test_change_requests_status_idx").on(t.status, t.clientId) })
 );

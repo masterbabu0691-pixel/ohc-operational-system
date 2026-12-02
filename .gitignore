@@ -43,6 +43,9 @@ next-env.d.ts
 certificates
 # Local sample files from the business (contain real employee data) — never commit
 samples/
+# Real client employee files (PII) – never commit
+files ohc client/
+docs/
 
 # Local file storage for uploaded clinical documents (never commit)
 storage-data/

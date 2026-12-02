@@ -24,6 +24,8 @@ export async function buildCampSnapshot(packageId: string, source: string): Prom
     packageId: pkg.id,
     packageName: pkg.name,
     serviceIds: ids,
+    // 0026: tests only for selected employees
+    optionalServiceIds: (Array.isArray(pkg.optionalServiceIds) ? pkg.optionalServiceIds : []).filter((id) => ids.includes(id)),
     services: rows.map((s) => ({
       id: s.id,
       code: s.code,
@@ -46,6 +48,8 @@ export async function buildCampSnapshot(packageId: string, source: string): Prom
 export async function getCampServiceConfig(campId: string): Promise<{
   packageId: string | null;
   serviceIds: string[];
+  /** 0026: tests only for selected employees (the others are for everyone). */
+  optionalServiceIds: string[];
   services: SnapshotService[];
   fromSnapshot: boolean;
 }> {
@@ -56,17 +60,18 @@ export async function getCampServiceConfig(campId: string): Promise<{
       .where(eq(camps.id, campId))
       .limit(1)
   )[0];
-  if (!camp) return { packageId: null, serviceIds: [], services: [], fromSnapshot: false };
+  if (!camp) return { packageId: null, serviceIds: [], optionalServiceIds: [], services: [], fromSnapshot: false };
   if (camp.snapshot && Array.isArray(camp.snapshot.serviceIds)) {
     return {
       packageId: camp.snapshot.packageId,
       serviceIds: camp.snapshot.serviceIds,
+      optionalServiceIds: camp.snapshot.optionalServiceIds ?? [],
       services: camp.snapshot.services ?? [],
       fromSnapshot: true,
     };
   }
   const live = await buildCampSnapshot(camp.packageId, "live-fallback");
-  return { packageId: live.packageId, serviceIds: live.serviceIds, services: live.services, fromSnapshot: false };
+  return { packageId: live.packageId, serviceIds: live.serviceIds, optionalServiceIds: live.optionalServiceIds ?? [], services: live.services, fromSnapshot: false };
 }
 
 /**

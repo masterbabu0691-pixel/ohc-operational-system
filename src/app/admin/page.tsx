@@ -5,7 +5,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { getCampMonitorMetrics } from "@/actions/admin-actions";
-import { getLabMismatchAlerts } from "@/actions/diagnostic-actions";
+import { getBloodGroupMismatchAlerts, getLabMismatchAlerts } from "@/actions/diagnostic-actions";
 import {
   Settings,
   Sliders,
@@ -21,15 +21,18 @@ export default function CampMonitorDashboardPage() {
   const [selectedCampId, setSelectedCampId] = useState<string>("all");
   const [data, setData] = useState<any | null>(null);
   const [mismatchAlerts, setMismatchAlerts] = useState<any[]>([]);
+  const [bloodAlerts, setBloodAlerts] = useState<any[]>([]);
   const [showCmsModal, setShowCmsModal] = useState<boolean>(false);
 
   const loadMetrics = async () => {
-    const [res, alerts] = await Promise.all([
+    const [res, alerts, blood] = await Promise.all([
       getCampMonitorMetrics(selectedClientId, selectedCampId),
       getLabMismatchAlerts(selectedCampId),
+      getBloodGroupMismatchAlerts(selectedCampId),
     ]);
     setData(res);
     setMismatchAlerts(alerts || []);
+    setBloodAlerts(blood || []);
   };
 
   useEffect(() => {
@@ -138,6 +141,16 @@ export default function CampMonitorDashboardPage() {
           </span>
           <span className="underline text-[11px]">Review in Lab Queue →</span>
         </Link>
+      )}
+
+      {bloodAlerts.length > 0 && (
+        <div className="px-3 py-2 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-amber-900 flex items-start gap-2 shrink-0">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <span>
+            BLOOD GROUP DIFFERS FROM CLIENT&apos;S LIST: {bloodAlerts.length} person(s) – e.g. {bloodAlerts[0].employeeName} ({bloodAlerts[0].empCode}): declared{" "}
+            {bloodAlerts[0].declared}, lab {bloodAlerts[0].tested}. Please verify (identity / sample).
+          </span>
+        </div>
       )}
 
       {/* 2. CORE CLINICAL PIPELINE (7 Cards) */}

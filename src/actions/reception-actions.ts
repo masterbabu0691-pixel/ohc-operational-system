@@ -14,6 +14,7 @@ import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { COORDINATOR_ROLES, DOCTOR_ROLES, RECEPTION_ROLES, checkInEditDecision } from "@/lib/policy";
 import { parseValidityMonths } from "@/lib/validity";
+import { everyoneTests } from "@/lib/visit-tests";
 import {
   CLINICAL_RANGES,
   ValidationError,
@@ -131,11 +132,15 @@ export async function getCampPackageAndAgencies(campId: string) {
       db.select().from(services).where(eq(services.isActive, true)),
     ]);
 
-    const packageServiceIds = campConfig.serviceIds;
+    // 0026: the default ticks at check-in / walk-in = the tests for everyone; "selected only" tests are offered
+    // (marked) but ticked only for people the client planned them for.
+    const packageServiceIds = everyoneTests(campConfig.serviceIds, campConfig.optionalServiceIds);
 
     return {
       agencies: clientAgencies,
       packageServiceIds,
+      contractedServiceIds: campConfig.serviceIds,
+      optionalServiceIds: campConfig.optionalServiceIds,
       allServices: allActiveServices,
     };
   } catch (err: unknown) {
@@ -262,6 +267,8 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
         weightKg,
         bmi,
         assignedServiceIds: serviceIds,
+        // 0026: a walk-in's ticked tests are what the client sent them for (planned, not extras).
+        plannedServiceIds: serviceIds,
         specialContainerRequired: Boolean(input.specialContainerRequired),
         specialContainerName: input.specialContainerRequired ? specialName : null,
         checkInStatus: "CHECKED_IN",

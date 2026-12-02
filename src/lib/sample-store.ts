@@ -6,6 +6,7 @@ import { employees, services, systemSettings } from "@/db/schema";
 import { getCampServiceConfig } from "@/lib/camp-config";
 import { SAMPLES_CONFIG_KEY, neededSampleKeys, normalizeSamplesConfig, type SamplesConfig } from "@/lib/samples";
 
+import { visitTests } from "@/lib/visit-tests";
 export async function loadSamplesConfig(): Promise<SamplesConfig> {
   const row = await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SAMPLES_CONFIG_KEY)).limit(1);
   return normalizeSamplesConfig(row[0]?.value);
@@ -26,7 +27,7 @@ export async function neededSamplesFor(campId: string, employeeIds: string[], co
   const missing = Array.from(allIds).filter((id) => !codeOf.has(id));
   if (missing.length) for (const s of await db.select({ id: services.id, code: services.code }).from(services).where(inArray(services.id, missing))) codeOf.set(s.id, s.code);
   for (const e of emps) {
-    const ids = Array.isArray(e.assigned) && e.assigned.length ? e.assigned : campConfig.serviceIds;
+    const ids = visitTests(e.assigned, campConfig.serviceIds, campConfig.optionalServiceIds); // 0026
     out.set(e.id, neededSampleKeys(cfg, ids.map((id) => codeOf.get(id) ?? "").filter(Boolean)));
   }
   return out;

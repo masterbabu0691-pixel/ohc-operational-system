@@ -49,6 +49,8 @@ import { redactJudgement } from "@/lib/judgement";
 import { requiredSignoffs } from "@/lib/specialist-signoff";
 import { certificateDates, clientReportOptions } from "@/lib/report-options";
 
+import { normalizeBloodGroup } from "@/lib/import-values";
+import { visitTests } from "@/lib/visit-tests";
 const PFR_CODE = "SRV_PFR";
 
 // Diagnostic desks whose findings box has a normal template (Phase 3C).
@@ -201,11 +203,12 @@ export async function getStationQueue(campId: string, station: Station) {
         db.select({ id: services.id }).from(services).where(eq(services.code, PFR_CODE)),
       ]);
       pfrIds = new Set([...pfr.map((x) => x.id), ...config.services.filter((x) => x.code === PFR_CODE).map((x) => x.id)]);
-      const campHasPfr = config.serviceIds.some((id) => pfrIds.has(id));
-      return rows.map(({ assignedServiceIds, ...r }) => ({
-        ...r,
-        needsPfr: Array.isArray(assignedServiceIds) && assignedServiceIds.length ? assignedServiceIds.some((id) => pfrIds.has(id)) : campHasPfr,
-      }));
+      // 0026: per person – PEFR (often for everyone) and spirometry (often for selected people) are separate tests.
+      const spiroIds = await spirometryServiceIds(config.services);
+      return rows.map(({ assignedServiceIds, ...r }) => {
+        const mine = visitTests(assignedServiceIds, config.serviceIds, config.optionalServiceIds);
+        return { ...r, needsPfr: mine.some((id) => pfrIds.has(id)), needsSpirometry: mine.some((id) => spiroIds.has(id)) };
+      });
     }
     return rows.map(({ assignedServiceIds: _a, ...r }) => {
       void _a;
@@ -397,7 +400,12 @@ async function storeDiagnosticResult(
       };
     } else if (station !== "PATHOLOGY_LAB" && !params.attachLater && !String(params.findingsSummary || "").trim()) {
       // Lab results are the parameter values themselves; a written summary is optional there.
-      throw new ValidationError("Enter the findings, or choose 'Done – attach report later'.");
+      // 0026: a person with PEFR only (no spirometry) is done with the PEFR value alone.
+      const pefrOnly =
+        station === "SPIROMETRY_PFT" &&
+        String((params.structuredData as Record<string, unknown> | undefined)?.pfr ?? "").trim() !== "" &&
+        !(await hasSpirometryTest(params.employeeId, params.campId));
+      if (!pefrOnly) throw new ValidationError("Enter the findings, or choose 'Done – attach report later'.");
     }
 
     const lockCheck = await db
@@ -670,10 +678,16 @@ export async function saveLabPathologyResult(params: {
     const bloodGroup = cleanText(params.bloodGroup);
     if (bloodGroup) {
       const prev = (
-        await db.select({ bloodGroup: employees.bloodGroup }).from(employees).where(eq(employees.id, params.employeeId)).limit(1)
+        await db.select({ bloodGroup: employees.bloodGroup, declared: employees.declaredBloodGroup }).from(employees).where(eq(employees.id, params.employeeId)).limit(1)
       )[0];
-      if (prev?.bloodGroup !== bloodGroup) {
-        await db.update(employees).set({ bloodGroup }).where(eq(employees.id, params.employeeId));
+      // 0026: lab result wins; a difference from the client's declared blood group is flagged for Vyora to check.
+      const declared = normalizeBloodGroup(prev?.declared);
+      const tested = normalizeBloodGroup(bloodGroup);
+      const mismatch = Boolean(declared && tested && declared !== tested);
+      if (prev?.bloodGroup !== bloodGroup || mismatch) {
+        await db.update(employees).set({ bloodGroup, bloodGroupMismatch: mismatch }).where(eq(employees.id, params.employeeId));
+        if (mismatch)
+          await writeAudit(user, { action: "BLOOD_GROUP_MISMATCH", entityType: "EMPLOYEE", entityId: params.employeeId, newState: { declared, tested } });
         await writeAudit(user, {
           action: "BLOOD_GROUP_RECORDED",
           entityType: "EMPLOYEE",
@@ -735,6 +749,21 @@ export async function getLabMismatchAlerts(campId?: string) {
   }
 }
 
+/** 0026: people whose lab blood group differs from the blood group the client declared (malpractice check). */
+export async function getBloodGroupMismatchAlerts(campId?: string) {
+  try {
+    const user = await requireUser([...OVERSIGHT_READ_ROLES, ...SIGNING_DOCTOR_ROLES]);
+    if (campId && campId !== "all") await assertCampAccess(user, campId);
+    return await db
+      .select({ employeeId: employees.id, employeeName: employees.fullName, uhid: employees.uhid, empCode: employees.empCode, campId: employees.campId, declared: employees.declaredBloodGroup, tested: employees.bloodGroup })
+      .from(employees)
+      .where(campId && campId !== "all" ? and(eq(employees.bloodGroupMismatch, true), eq(employees.campId, campId)) : eq(employees.bloodGroupMismatch, true))
+      .limit(500);
+  } catch {
+    return [];
+  }
+}
+
 export async function getEmployeeFullDossier(employeeId: string, campId: string) {
   try {
     const user = await requireUser([...MRD_READ_ROLES, "LAB_TECHNICIAN"]);
@@ -758,8 +787,8 @@ export async function getEmployeeFullDossier(employeeId: string, campId: string)
     ]);
 
     const emp = empRows[0]?.employee || null;
-    const effectiveIds =
-      emp?.assignedServiceIds && emp.assignedServiceIds.length > 0 ? emp.assignedServiceIds : campConfig.serviceIds;
+    // 0026: the person's own tests (default = the package's "for everyone" tests)
+    const effectiveIds = visitTests(emp?.assignedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
 
     // Snapshot definitions first, live catalogue only for person-specific extras.
     const defs = new Map<string, SnapshotService>(allServices.map((s) => [s.id, { ...s, station: s.station as string }]));
@@ -1072,4 +1101,19 @@ export async function replaceDiagnosticFile(params: { recordId: string; oldFileI
   } catch (err: unknown) {
     return { success: false, error: toActionError(err) };
   }
+}
+
+/** Spirometry tests = PFT-desk tests other than Peak Flow (PFR). */
+async function spirometryServiceIds(snapshot: { id: string; code: string; station: string }[]): Promise<Set<string>> {
+  const live = await db.select({ id: services.id, code: services.code }).from(services).where(eq(services.station, "SPIROMETRY_PFT"));
+  return new Set([...live, ...snapshot.filter((x) => x.station === "SPIROMETRY_PFT")].filter((x) => x.code !== PFR_CODE).map((x) => x.id));
+}
+
+async function hasSpirometryTest(employeeId: string, campId: string): Promise<boolean> {
+  const [cfg, emp] = await Promise.all([
+    getCampServiceConfig(campId),
+    db.select({ a: employees.assignedServiceIds }).from(employees).where(eq(employees.id, employeeId)).limit(1),
+  ]);
+  const spiro = await spirometryServiceIds(cfg.services);
+  return visitTests(emp[0]?.a, cfg.serviceIds, cfg.optionalServiceIds).some((id) => spiro.has(id));
 }

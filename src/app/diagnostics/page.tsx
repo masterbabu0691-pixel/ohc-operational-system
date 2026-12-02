@@ -401,11 +401,13 @@ function DiagnosticsContent() {
       alert("Please click 'Mark As Arrived' before saving test results.");
       return;
     }
-    if (!attachLater && !findingsSummary.trim()) {
-      alert("Enter the findings, or use 'Done – attach report later'.");
+    const needsPfr = activeStation === "SPIROMETRY_PFT" && Boolean(selectedEmp.needsPfr);
+    // PEFR only (no spirometry for this person): the PEFR value is enough.
+    const pefrOnly = needsPfr && selectedEmp.needsSpirometry === false;
+    if (!attachLater && !findingsSummary.trim() && !(pefrOnly && pfr.trim())) {
+      alert(pefrOnly ? "Enter the Peak Flow (PEFR) in L/min." : "Enter the findings, or use 'Done – attach report later'.");
       return;
     }
-    const needsPfr = activeStation === "SPIROMETRY_PFT" && Boolean(selectedEmp.needsPfr);
     if (needsPfr && !attachLater && !pfr.trim()) {
       alert("Enter the Peak Flow (PFR) in L/min — it is part of this client's package.");
       return;

@@ -15,6 +15,8 @@ import { ARCHIVED_CAMP_STATUS, DELETED_CAMP_STATUS, buildCampSnapshot, getCampSe
 import { namesCompatible } from "@/lib/persons";
 import { ATTENDED_OTHER_SITE, newPersonRow, overlappingSiteCampIds } from "@/lib/visits";
 
+import { everyoneTests } from "@/lib/visit-tests";
+import { ageFrom, normalizeBloodGroup, normalizeGender, parseFlexibleDate } from "@/lib/import-values";
 const MAX_IMPORT_ROWS = 5000;
 const ALLOWED_GENDERS = new Set(["MALE", "FEMALE", "OTHER"]);
 const INSERT_CHUNK = 300;
@@ -181,6 +183,12 @@ export async function bulkUploadEmployees(
     tests?: string;
     /** Certificate validity for this employee in months (blank = client default). */
     validityMonths?: number | string | null;
+    /** 0026 (standard sheet): date of birth, date of joining, plant / location, shift, other client columns. */
+    dob?: string | number | null;
+    dateOfJoining?: string | number | null;
+    plant?: string;
+    shift?: string;
+    extraDetails?: Record<string, string>;
   }>
 ) {
   try {
@@ -212,7 +220,8 @@ export async function bulkUploadEmployees(
       db.select({ empCode: employees.empCode, personId: employees.personId }).from(employees).where(eq(employees.campId, campId)),
     ]);
 
-    const basePackageServiceIds = campConfig.serviceIds;
+    // 0026: everyone gets the package's "for everyone" tests; "selected only" tests only when the row lists them.
+    const basePackageServiceIds = everyoneTests(campConfig.serviceIds, campConfig.optionalServiceIds);
     const employmentByCode = new Map(existingEmployments.map((e) => [e.empCode, e]));
     const codesInCamp = new Set(existingVisits.map((v) => v.empCode));
     const personsInCamp = new Set(existingVisits.map((v) => v.personId).filter(Boolean));
@@ -257,18 +266,18 @@ export async function bulkUploadEmployees(
           return;
         }
         age = n;
-      } else missingAge++;
+      }
 
-      let gender: string | null = null;
-      const rawGender = cleanText(row.gender)?.toUpperCase() || null;
-      if (rawGender) {
-        const normalized = rawGender === "M" ? "MALE" : rawGender === "F" ? "FEMALE" : rawGender;
-        if (!ALLOWED_GENDERS.has(normalized)) {
-          rowErrors.push(`Row ${lineNo} (${empCode}): unrecognised gender "${rawGender}".`);
-          return;
-        }
-        gender = normalized;
-      } else missingGender++;
+      // Date of birth (Excel date numbers, DD-MM-YYYY …); age from DOB when the age column is empty.
+      const dob = parseFlexibleDate(row.dob);
+      if (age === null && dob) age = ageFrom(dob);
+      if (age === null) missingAge++;
+      const dateOfJoining = parseFlexibleDate(row.dateOfJoining);
+
+      // Gender: M/F/Male/Female/Other; "N", "NA", blank → not given (asked at reception), never a rejected row.
+      const gender: string | null = normalizeGender(row.gender);
+      if (gender && !ALLOWED_GENDERS.has(gender)) return;
+      if (!gender) missingGender++;
 
       let validityMonths: number | null = null;
       try {
@@ -340,7 +349,9 @@ export async function bulkUploadEmployees(
           fullName,
           gender,
           phone: cleanText(row.phone),
-          bloodGroup: cleanText(row.bloodGroup),
+          // the client's blood group is only "declared" (kept on the visit); the person's blood group = our lab result
+          bloodGroup: null,
+          dob,
         });
         newPersons.push(person);
         employmentId = `cem_${nanoid(12)}`;
@@ -372,9 +383,14 @@ export async function bulkUploadEmployees(
         department: cleanText(row.department),
         designation: cleanText(row.designation),
         phone: cleanText(row.phone),
-        bloodGroup: cleanText(row.bloodGroup),
+        dob,
+        dateOfJoining,
+        declaredBloodGroup: normalizeBloodGroup(row.bloodGroup),
+        extraDetails: extraDetailsOf(row),
         validityMonths,
         assignedServiceIds,
+        // the client's plan for this person (null = the "for everyone" tests)
+        plannedServiceIds: assignedServiceIds,
         specialContainerRequired,
         specialContainerName,
         checkInStatus: "PRE_REGISTERED",
@@ -460,4 +476,16 @@ export async function bulkUploadEmployees(
   } catch (error: unknown) {
     return { success: false, error: toActionError(error) };
   }
+}
+
+/** Plant / location, shift and other client columns kept with the visit (shown, not used in rules). */
+function extraDetailsOf(row: { plant?: string; shift?: string; extraDetails?: Record<string, string> }): Record<string, string> | null {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(row.extraDetails ?? {})) {
+    const key = String(k).trim().slice(0, 60), val = String(v ?? "").trim().slice(0, 200);
+    if (key && val) out[key] = val;
+  }
+  if (cleanText(row.plant)) out["Plant / Location"] = cleanText(row.plant)!.slice(0, 200);
+  if (cleanText(row.shift)) out["Shift"] = cleanText(row.shift)!.slice(0, 200);
+  return Object.keys(out).length ? out : null;
 }

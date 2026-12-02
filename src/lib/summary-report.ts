@@ -18,6 +18,7 @@ import { indiaDate, validTill as computeValidTill } from "@/lib/validity";
 import { getStorage } from "@/lib/storage";
 import { files } from "@/db/schema";
 
+import { visitTests } from "@/lib/visit-tests";
 export interface SummaryRow {
   label: string;
   value: string;
@@ -210,7 +211,8 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
     const fx = exams.find((x) => x.employeeId === e.id) ?? null;
     const latest = new Map<string, (typeof diags)[number]>();
     for (const d of diags) if (d.employeeId === e.id && !latest.has(d.station)) latest.set(d.station, d);
-    const pkgIds = Array.isArray(e.assignedServiceIds) && e.assignedServiceIds.length ? e.assignedServiceIds : campConfig.serviceIds;
+    // 0026: the person's own tests (default = "for everyone" tests); not-assigned tests are not printed.
+    const pkgIds = visitTests(e.assignedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
     const pkgStations = new Set(pkgIds.map((id) => stationOf.get(id)).filter(Boolean) as string[]);
 
     // Certificate dates: fixed at sign-off; before that a draft from the same rule.

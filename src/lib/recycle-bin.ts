@@ -18,6 +18,8 @@ async function eraseCamps(campIds: string[]): Promise<string[]> {
   const keys = (await db.select({ k: files.storageKey }).from(files).where(sql`${files.campId} in (${ids}) or ${files.employeeId} in ${emp}`)).map((r) => r.k);
   await withTransaction(async (tx) => {
     const del = (table: string, where: ReturnType<typeof sql>) => tx.execute(sql`delete from ${sql.raw(`"${table}"`)} where ${where}`);
+    await del("visit_test_changes", sql`camp_id in (${ids}) or employee_id in ${emp}`);
+    await del("test_change_requests", sql`camp_id in (${ids}) or employee_id in ${emp}`);
     await del("specialist_signoffs", sql`camp_id in (${ids}) or employee_id in ${emp}`);
     await del("files", sql`camp_id in (${ids}) or employee_id in ${emp}`);
     await del("station_checklist", sql`camp_id in (${ids}) or employee_id in ${emp}`);
