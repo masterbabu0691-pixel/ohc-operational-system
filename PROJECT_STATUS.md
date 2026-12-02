@@ -26,13 +26,14 @@ Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) ·
 | Phone | Name / Sign out bar in its own row; Diagnostics fits; Back button never shows the login form (it looked like a logout); admin screen bottom no longer cut off |
 | Recycle bin | Super Admin deletes a client / camp → hidden everywhere (desks, lists, history, dashboard, report links, HR logins off); restore within 30 days; erased for good after 30 days (incl. files); reason + typed name; logged. Migration **0024** |
 | Client HR dashboard | `/hr` (HR's home page): progress, fitness donut, departments, camps, employees + signed PDF / card, follow-ups + Excel, downloads, Contact Vyora (WhatsApp / call / email set by Super Admin + messages). Vyora side: **HR Messages** inbox with red badge. Own company only (server-checked) |
+| Test categories | Live data had every test as "Pathology → Blood Test" (old column default), so the client package screen showed one card; **0025** sets the right category from each test's desk (logged, rollback ready); new tests were already right |
 | Protection | Client downloads watermarked (name, company, date); security headers (no framing, no source maps, no powered-by) |
 | Tests | Unit 331 · HR 24/24 · Recycle bin 21/21 · e2e 383/386 (3 = internet drops to the test DB, re-checked OK) |
 
 ## Pending
 **Tomorrow – go-live (owner decision: Neon + Vercel both in Singapore, R2, Vercel Hobby)**
 1. Neon (owner): Roles → `neondb_owner` → **Reset password** (old one was exposed in a tool log) → production branch Connect, pooling OFF → paste into `.env.golive` `LIVE_DATABASE_URL=`.
-2. Claude: count rows → apply 0001→0024 to live exactly as rehearsed (0003 + 0023 whole, rest split; never 0000; 0024 also on the rehearsal copy) → verify counts → create Super Admin.
+2. Claude: count rows → apply 0001→0025 to live exactly as rehearsed (0003 + 0023 whole, rest split; never 0000; 0024 + 0025 already on the rehearsal copy) → verify counts → create Super Admin.
 3. Vercel Production settings: DATABASE_URL + DIRECT_URL (new password), new JWT_SECRET, APP_BASE_URL; R2 settings already present.
 4. Merge `phase-1-security` → `main` → production deploy.
 5. Smoke test on https://ohc-operational-system.vercel.app → switch off default accounts (admin@ohc.com, reception@, doctor@, phlebo@, arjun@) → delete duplicate Vercel projects → Deployment Protection back on.
