@@ -43,6 +43,7 @@ import { BackButton } from "@/components/shared/BackButton";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 
 import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { notify } from "@/lib/notify";
 type PhleboMode = "COLLECTION" | "VERIFY_URINE" | "HANDOVER";
 
 export default function PhlebotomyStationPage() {
@@ -71,6 +72,11 @@ export default function PhlebotomyStationPage() {
   const dropSamples = sampleDefs.filter((d) => d.active && d.mode === "DROP_SCAN");
   const [errorBanner, setErrorBanner] = useState("");
   const [successBanner, setSuccessBanner] = useState("");
+  // Success messages show as the card at the top (no green box lower down the page). Scans keep the
+  // screen where it is; saves go back to the top for the next person.
+  useEffect(() => {
+    if (successBanner) notify(successBanner, { scrollTop: !/scann|received|added .* to handover|already/i.test(successBanner) });
+  }, [successBanner]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   // Handover batches of this camp (each has its own Excel with only its people).
@@ -879,13 +885,6 @@ export default function PhlebotomyStationPage() {
             <span>3. Lab Handover (Rider)</span>
           </button>
         </div>
-
-        {successBanner && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex items-center space-x-2 font-bold">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{successBanner}</span>
-          </div>
-        )}
 
         {errorBanner && (
           <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex items-center space-x-2 font-bold">

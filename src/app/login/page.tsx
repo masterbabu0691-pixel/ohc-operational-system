@@ -4,7 +4,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { loginUser } from "@/actions/auth-actions";
+import { getCurrentUserSummary, loginUser } from "@/actions/auth-actions";
 import { getCampServerBasics } from "@/actions/camp-server-actions";
 import { Lock, Mail, AlertTriangle, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 
@@ -18,6 +18,19 @@ export default function LoginPage() {
 
   // Camp server with no camp yet: there are no staff logins on it, so go to the setup screen instead.
   const [campServer, setCampServer] = useState<{ loaded: boolean; campName: string | null } | null>(null);
+  // Already signed in (e.g. staff pressed the phone's Back button): straight back to the desk, never the
+  // login form (owner 02-12-2026: it looked like a logout). The session is checked in the database.
+  useEffect(() => {
+    getCurrentUserSummary()
+      .then((me) => {
+        if (me?.landingPath) {
+          const back = new URLSearchParams(window.location.search).get("redirect");
+          window.location.replace(back && back.startsWith("/") && !back.startsWith("//") && !back.startsWith("/login") ? back : me.landingPath);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     getCampServerBasics()
       .then((b) => {
@@ -36,7 +49,8 @@ export default function LoginPage() {
     const res = await loginUser(email, password);
     setIsLoading(false);
     if (res.success) {
-      window.location.href = res.landingPath || "/";
+      // replace: the login page leaves the phone's history, so Back never shows it again.
+      window.location.replace(res.landingPath || "/");
     } else {
       setErrorMsg(res.error || "Login failed");
       setLocked(Boolean((res as { locked?: boolean }).locked));

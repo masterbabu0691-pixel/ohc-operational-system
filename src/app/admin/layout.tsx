@@ -79,8 +79,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       ]
     : [];
 
+  // 100dvh = the height phones really show (100vh includes the space under the address bar → bottom was cut off).
   return (
-    <div className="h-screen w-screen bg-[#F8FAFC] flex flex-col md:flex-row antialiased font-sans overflow-hidden">
+    <div className="h-[100dvh] w-full bg-[#F8FAFC] flex flex-col md:flex-row antialiased font-sans overflow-hidden">
       {/* Phone top bar */}
       <div className="md:hidden flex items-center justify-between bg-[#001e38] text-white px-3 py-2.5 shrink-0 print:hidden">
         <button

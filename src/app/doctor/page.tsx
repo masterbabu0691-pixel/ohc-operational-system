@@ -22,6 +22,7 @@ import {
 import { BackButton } from "@/components/shared/BackButton";
 
 import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { notify } from "@/lib/notify";
 export default function DoctorPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -41,6 +42,11 @@ export default function DoctorPage() {
   const [cns, setCns] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [successBanner, setSuccessBanner] = useState("");
+  // Success messages show as the card at the top (no green box lower down the page). Scans keep the
+  // screen where it is; saves go back to the top for the next person.
+  useEffect(() => {
+    if (successBanner) notify(successBanner, { scrollTop: !/scann|received|added .* to handover|already/i.test(successBanner) });
+  }, [successBanner]);
 
   const [showCertModal, setShowCertModal] = useState(false);
   const [showIdCardModal, setShowIdCardModal] = useState(false);
@@ -221,13 +227,6 @@ export default function DoctorPage() {
             </select>
           </div>
         </div>
-
-        {successBanner && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-lg flex items-center space-x-2 text-xs font-medium">
-            <Check className="w-4 h-4 text-emerald-600" />
-            <span>{successBanner}</span>
-          </div>
-        )}
 
         {/* Clinical Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
