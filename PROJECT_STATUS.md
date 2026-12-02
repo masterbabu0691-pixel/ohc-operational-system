@@ -23,7 +23,7 @@ Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) ·
 |---|---|
 | Live desk lists | Every station's waiting / completed / signed lists update by themselves every 8 s (and at once when the screen is opened again), without resetting the form being filled; list + counts in one go; Coordinator board 15 s → 8 s. Proven: a Reception check-in shows on the Nurse screen by itself in 7.4 s |
 | No OK tap | "Saved" message = top-centre card with neon-green glow that fades; screen returns to the top after a save (errors + offline saves still show a popup) |
-| Phone | Name / Sign out bar in its own row; Diagnostics fits; Back button never shows the login form (it looked like a logout); admin screen bottom no longer cut off |
+| Phone | Admin dashboard scrolls to the end; installable as an app (full screen, no Chrome bar; "Install Vyora app" on login); name / Sign out bar in its own row; Diagnostics fits; Back button never shows the login form (it looked like a logout); admin screen bottom no longer cut off |
 | Recycle bin | Super Admin deletes a client / camp → hidden everywhere (desks, lists, history, dashboard, report links, HR logins off); restore within 30 days; erased for good after 30 days (incl. files); reason + typed name; logged. Migration **0024** |
 | Client HR dashboard | `/hr` (HR's home page): progress, fitness donut, departments, camps, employees + signed PDF / card, follow-ups + Excel, downloads, Contact Vyora (WhatsApp / call / email set by Super Admin + messages). Vyora side: **HR Messages** inbox with red badge. Own company only (server-checked) |
 | Test categories | Live data had every test as "Pathology → Blood Test" (old column default), so the client package screen showed one card; **0025** sets the right category from each test's desk (logged, rollback ready); new tests were already right |
@@ -51,6 +51,6 @@ After go-live: Super Admin fills **Contact details** (HR Messages page) and dele
 Neon password reset (tomorrow) · camp laptop (16 GB, SSD) + Wi-Fi router · email sender · Lal PathLabs CBC + urine report.
 
 ## Running on this PC
-* Demo `D:/ohc-manual-test` (on `8ea4542` + 0024, updated 02-12): http://localhost:3000 · phones https://10.28.115.113:3443
+* Demo `D:/ohc-manual-test` (on `0f9281d` + 0024, updated 02-12): http://localhost:3000 · phones https://10.28.115.113:3443
 * Camp server (own copy `D:/ohc-camp-server`): http://localhost:3200 · phones https://10.28.115.113:3444 – holds **LOAD TEST Site A**
 * PC address changes with the hotspot – check with `ipconfig`.
