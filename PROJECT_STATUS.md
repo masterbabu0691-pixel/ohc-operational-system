@@ -33,6 +33,8 @@ Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) ·
 ## Pending
 **Go-live – DONE 02-12-2026:** live DB updated 0001→0025 (287 steps, nothing lost: 1,592 visits, 9 camps, 5 clients), Super Admin created, Production settings set, new code on main, live smoke test passed (login, desks, upload → R2, PDF), test file removed, old default accounts switched off, duplicate Vercel projects deleted. Rollback: Neon branch `pre-golive-backup`.
 
+**Heavy-load (storm) test – DONE 02-12-2026** (report: `D:\Vyora-Load-Test-Report-02-12-2026.pdf`): 6 camps / 4 companies / 55 logins at once / every screen auto-refreshing → 0 errors in 12,494 requests, integrity clean; double load 15,539 requests, 0.01 %. Fixed: sign-off serial clash, slow logins (bcrypt → scrypt), UHID taken last inside check-in, duplicate errors logged. Live since 02-12. Advice: Vercel Pro + paid Neon before several camps per day.
+
 **Owner – security finish**
 1. Neon: **delete branch `golive-rehearsal`** (old leaked password still opens it) and **reset the password on `pre-golive-backup`** (keep it ~2 weeks, then delete).
 2. Vercel: delete the Preview variables for `phase-1-security`; Deployment Protection back on; know Firewall → Attack Challenge Mode.
