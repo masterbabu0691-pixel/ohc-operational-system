@@ -135,6 +135,7 @@ export const DOWNLOAD_TABLES: PageSpec[] = [
   { table: "client_employees", where: (_c, k) => sql`client_id = ${k}` },
   { table: "employees", where: (c) => sql`camp_id = ${c}` },
   { table: "station_checklist", where: (c) => sql`camp_id = ${c}` },
+  { table: "visit_test_changes", where: (c) => sql`camp_id = ${c}` },
   { table: "field_doctor_exams", where: (c) => sql`camp_id = ${c}` },
   { table: "diagnostic_records", where: (c) => sql`camp_id = ${c}` },
   { table: "phlebotomy_handovers", where: (c) => sql`camp_id = ${c}` },

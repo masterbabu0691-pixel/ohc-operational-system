@@ -17,6 +17,7 @@ export const UPLOAD_TABLES = [
   "phlebotomy_handovers",
   "correction_requests",
   "staff_attendance",
+  "visit_test_changes", // 0026: tests added / removed on the laptop (extras for billing)
 ] as const;
 export type UploadTable = (typeof UPLOAD_TABLES)[number];
 

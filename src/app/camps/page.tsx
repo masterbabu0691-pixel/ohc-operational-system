@@ -2,7 +2,7 @@
 // src/app/camps/page.tsx
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { CampSpecialistsPanel } from "@/components/admin/CampSpecialistsPanel";
 import { getClientsForCamp, createCamp, getCampsList, bulkUploadEmployees } from "@/actions/camp-actions";
 import * as XLSX from "xlsx";
@@ -91,6 +91,9 @@ export default function CampsPage() {
       const wsname = wb.SheetNames[0];
       const ws = wb.Sheets[wsname];
       const data: any[] = XLSX.utils.sheet_to_json(ws);
+      // columns (other than the known ones) whose every cell is Y / N / blank = test columns of the standard sheet
+      const headers = Array.from(new Set(data.flatMap((r) => Object.keys(r)))).filter((h) => !KNOWN_COLS.has(h));
+      ynColumns.current = new Set(headers.filter((h) => data.every((r) => isYN(r[h])) && data.some((r) => /^(Y|YES)$/i.test(String(r[h] ?? "").trim()))));
 
       const formatted = data
         .map((row: any) => ({
@@ -104,9 +107,16 @@ export default function CampsPage() {
           agencyName: String(row["Agency"] || row["Contractor"] || ""),
           phone: String(row["Phone"] || row["Mobile"] || ""),
           bloodGroup: String(row["Blood Group"] || row["blood_group"] || ""),
-          tests: String(row["Tests"] || row["Assigned Tests"] || row["Service Codes"] || ""),
+          // Old "Tests" column + Vyora standard sheet: every other column whose cells are only Y / N is a test
+          // column (header = test name; Y = this person gets it).
+          tests: [String(row["Tests"] || row["Assigned Tests"] || row["Service Codes"] || ""), ...yesTestColumns(row)].filter(Boolean).join(", "),
           // Blank = the client's default validity.
           validityMonths: String(row["Validity (months)"] ?? row["Validity Months"] ?? row["Validity"] ?? "").trim() || null,
+          dob: row["DOB"] ?? row["Date of Birth"] ?? null,
+          dateOfJoining: row["DOJ"] ?? row["Date of Joining"] ?? null,
+          plant: String(row["Plant / Location"] ?? row["Plant"] ?? row["Location"] ?? ""),
+          shift: String(row["Shift"] ?? ""),
+          extraDetails: otherColumns(row),
         }))
         .filter((r) => r.empCode && r.fullName);
 
@@ -114,6 +124,17 @@ export default function CampsPage() {
     };
 
     reader.readAsBinaryString(file);
+  };
+
+  // Standard sheet: which columns are the known fields, which are Y/N test columns, which are kept as extra details.
+  const KNOWN_COLS = new Set(["Emp Code", "Employee Code", "emp_code", "Full Name", "Name", "full_name", "Age", "age", "Gender", "gender", "Department", "dept", "Designation", "role", "Agency", "Contractor", "Phone", "Mobile", "Blood Group", "blood_group", "Tests", "Assigned Tests", "Service Codes", "Validity (months)", "Validity Months", "Validity", "DOB", "Date of Birth", "DOJ", "Date of Joining", "Plant / Location", "Plant", "Location", "Shift", "Check note", "__rowNum__"]);
+  const isYN = (v: unknown) => /^(Y|N|YES|NO)?$/i.test(String(v ?? "").trim());
+  const ynColumns = useRef<Set<string>>(new Set());
+  const yesTestColumns = (row: Record<string, unknown>) => Object.keys(row).filter((k) => ynColumns.current.has(k) && /^(Y|YES)$/i.test(String(row[k] ?? "").trim()));
+  const otherColumns = (row: Record<string, unknown>) => {
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(row)) if (!KNOWN_COLS.has(k) && !ynColumns.current.has(k) && String(v ?? "").trim()) out[k] = String(v).trim();
+    return out;
   };
 
   const handleUploadSubmit = async () => {
@@ -219,6 +240,9 @@ export default function CampsPage() {
           <p className="text-sm text-slate-500 mt-1">
             Create on-field medical camps linked to client service packages and bulk upload employee manifests (with optional Tests column).
           </p>
+          <a href="/camps/converter" className="mt-2 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
+            Client files in a different layout? Open the Excel Converter →
+          </a>
         </div>
 
         {message && (
