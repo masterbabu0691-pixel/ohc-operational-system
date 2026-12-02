@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 01-12-2026 18:31 IST · branch `phase-1-security` (pushed to GitHub) · latest commit: see `git log -1`
+**Last updated:** 02-12-2026 09:43 IST · branch `phase-1-security` (pushed to GitHub) · latest commit: see `git log -1`
 **Tests (01-12-2026):** 312 unit tests + production build passing; Vercel trial smoke test passing (login, 8 desk pages, upload → R2, combined PDF). Earlier: 386 end-to-end checks + 35-check zero-internet camp rehearsal.
 
 ## Done before 01-12
@@ -17,6 +17,12 @@ Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) ·
 | Live DB rehearsal | On Neon branch `golive-rehearsal` (copy of live): all 23 updates applied, no errors, nothing lost (1,592 visits, 9 camps, 5 clients, 5 users → 1,592 persons created), re-run safe |
 | Vercel trial | Project **`ohc-operational-system`** (chosen; `-powc` and `-pcsk` are duplicates → delete after go-live). Preview settings for branch phase-1-security; Deployment Protection switched off for the trial |
 | Super Admin | Real Super Admin created on the copy (email/password in private `.env.golive`) |
+
+## Done on 02-12-2026
+| Area | What was done |
+|---|---|
+| Live desk lists | Every station's waiting / completed / signed lists update by themselves every 8 s (and at once when the screen is opened again), without resetting the form being filled; list + counts in one go; Coordinator board 15 s → 8 s. Proven: a Reception check-in shows on the Nurse screen by itself in 7.4 s |
+| No OK tap | "Saved" popups replaced by a short message that disappears (errors + offline saves still show a popup) |
 
 ## Pending
 **Tomorrow – go-live (owner decision: Neon + Vercel both in Singapore, R2, Vercel Hobby)**
