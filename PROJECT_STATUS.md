@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 02-12-2026 09:43 IST · branch `phase-1-security` (pushed to GitHub) · latest commit: see `git log -1`
+**Last updated:** 02-12-2026 11:35 IST · branch `phase-1-security` (pushed to GitHub) · latest commit: see `git log -1`
 **Tests (01-12-2026):** 312 unit tests + production build passing; Vercel trial smoke test passing (login, 8 desk pages, upload → R2, combined PDF). Earlier: 386 end-to-end checks + 35-check zero-internet camp rehearsal.
 
 ## Done before 01-12
@@ -22,16 +22,23 @@ Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) ·
 | Area | What was done |
 |---|---|
 | Live desk lists | Every station's waiting / completed / signed lists update by themselves every 8 s (and at once when the screen is opened again), without resetting the form being filled; list + counts in one go; Coordinator board 15 s → 8 s. Proven: a Reception check-in shows on the Nurse screen by itself in 7.4 s |
-| No OK tap | "Saved" popups replaced by a short message that disappears (errors + offline saves still show a popup) |
+| No OK tap | "Saved" message = top-centre card with neon-green glow that fades; screen returns to the top after a save (errors + offline saves still show a popup) |
+| Phone | Name / Sign out bar in its own row; Diagnostics fits; Back button never shows the login form (it looked like a logout); admin screen bottom no longer cut off |
+| Recycle bin | Super Admin deletes a client / camp → hidden everywhere (desks, lists, history, dashboard, report links, HR logins off); restore within 30 days; erased for good after 30 days (incl. files); reason + typed name; logged. Migration **0024** |
+| Client HR dashboard | `/hr` (HR's home page): progress, fitness donut, departments, camps, employees + signed PDF / card, follow-ups + Excel, downloads, Contact Vyora (WhatsApp / call / email set by Super Admin + messages). Vyora side: **HR Messages** inbox with red badge. Own company only (server-checked) |
+| Protection | Client downloads watermarked (name, company, date); security headers (no framing, no source maps, no powered-by) |
+| Tests | Unit 331 · HR 24/24 · Recycle bin 21/21 · e2e 383/386 (3 = internet drops to the test DB, re-checked OK) |
 
 ## Pending
 **Tomorrow – go-live (owner decision: Neon + Vercel both in Singapore, R2, Vercel Hobby)**
 1. Neon (owner): Roles → `neondb_owner` → **Reset password** (old one was exposed in a tool log) → production branch Connect, pooling OFF → paste into `.env.golive` `LIVE_DATABASE_URL=`.
-2. Claude: count rows → apply 0001→0023 to live exactly as rehearsed (0003 + 0023 whole, rest split; never 0000) → verify counts → create Super Admin.
+2. Claude: count rows → apply 0001→0024 to live exactly as rehearsed (0003 + 0023 whole, rest split; never 0000; 0024 also on the rehearsal copy) → verify counts → create Super Admin.
 3. Vercel Production settings: DATABASE_URL + DIRECT_URL (new password), new JWT_SECRET, APP_BASE_URL; R2 settings already present.
 4. Merge `phase-1-security` → `main` → production deploy.
 5. Smoke test on https://ohc-operational-system.vercel.app → switch off default accounts (admin@ohc.com, reception@, doctor@, phlebo@, arjun@) → delete duplicate Vercel projects → Deployment Protection back on.
 Safety: Neon branch `pre-golive-backup` = untouched copy of live (rollback).
+
+After go-live: Super Admin fills **Contact details** (HR Messages page) and deletes dummy clients via the Recycle bin.
 
 **Zero-internet camp – remaining**
 6. Full offline pen-drive package (no internet at install) – after go-live; test on the real laptop + router; internet-off test (owner).
