@@ -44,7 +44,7 @@ describe("error messages", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const msg = toActionError(new Error('relation "users" column password_hash violates ...'));
     expect(msg).not.toContain("password_hash");
-    expect(msg).toBe("The operation could not be completed. Please try again.");
+    expect(msg).toMatch(/^The operation could not be completed\. Please try again\. \(Ref: [A-Z0-9]{4,8}\)$/);
     spy.mockRestore();
   });
   it("maps unique violations to a safe message", () => {

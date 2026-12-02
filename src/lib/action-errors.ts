@@ -20,13 +20,20 @@ export function isUniqueViolation(err: unknown): boolean {
   return pgCode(err) === "23505";
 }
 
+/** Short code staff can quote to support; the same code is in the server log with the full error. */
+export function errorRef(): string {
+  return Math.random().toString(36).slice(2, 8).toUpperCase();
+}
+
 export function toActionError(err: unknown, fallback = "The operation could not be completed. Please try again."): string {
   if (err instanceof AuthError || err instanceof ValidationError) return err.message;
   const code = pgCode(err);
   if (code === "23505") return "Duplicate value: a record with this value already exists.";
   if (code === "23503") return "A referenced record does not exist.";
-  console.error("[server action error]", err);
-  return fallback;
+  // Never show program details to the user: a short reference code, the full error only in the server log.
+  const ref = errorRef();
+  console.error(`[server action error] ref=${ref}`, err);
+  return `${fallback} (Ref: ${ref})`;
 }
 
 /** Trims a string; returns null for empty/whitespace-only input. */

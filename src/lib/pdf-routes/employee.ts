@@ -1,6 +1,7 @@
 // Served through /api/pdf/[...parts] (one function holds the PDF maker – smaller deployments).
 // src/app/api/reports/employee-pdf/route.ts — one employee's combined PDF (A4 summary + all reports,
 // specialist-signed copies where signed). Client logins: only after the Office Doctor has signed.
+import { errorRef } from "@/lib/action-errors";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
@@ -40,7 +41,8 @@ export async function employeePdf(req: Request) {
     }
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.code === "UNAUTHENTICATED" ? 401 : 403 });
-    console.error("[employee pdf]", err);
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not build the PDF." }, { status: 500 });
+    const ref = errorRef();
+    console.error(`[employee pdf] ref=${ref}`, err);
+    return NextResponse.json({ error: `Could not build the PDF. Please try again. (Ref: ${ref})` }, { status: 500 });
   }
 }

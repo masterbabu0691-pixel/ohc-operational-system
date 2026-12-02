@@ -1,6 +1,7 @@
 // Served through /api/pdf/[...parts] (one function holds the PDF maker – smaller deployments).
 // src/app/api/reports/camp-pdfs/route.ts — ZIP of combined PDFs (one per employee) for a camp.
 // Only employees whose final report is signed. Same roles as printing; client HR: own camps.
+import { errorRef } from "@/lib/action-errors";
 import { NextResponse } from "next/server";
 import { and, eq } from "drizzle-orm";
 import JSZip from "jszip";
@@ -46,7 +47,8 @@ export async function campPdfs(req: Request) {
     });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.code === "UNAUTHENTICATED" ? 401 : 403 });
-    console.error("[camp pdfs]", err);
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not build the PDFs." }, { status: 500 });
+    const ref = errorRef();
+    console.error(`[camp pdfs] ref=${ref}`, err);
+    return NextResponse.json({ error: `Could not build the PDFs. Please try again. (Ref: ${ref})` }, { status: 500 });
   }
 }
