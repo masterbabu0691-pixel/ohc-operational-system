@@ -20,9 +20,10 @@ export function SessionChip() {
 
   if (hidden || !me) return null;
 
-  // Phones: top-right (the bottom is kept free for each desk's fixed Save bar); laptops: bottom-right.
+  // Phones / tablets: a slim row of its own at the top (it used to float over the page and hide the
+  // "Back" button / header buttons – owner 02-12-2026); laptops: floating bottom-right as before.
   return (
-    <div className="fixed top-2 right-2 lg:top-auto lg:bottom-3 lg:right-3 z-50 print:hidden">
+    <div className="flex justify-end px-2 pt-2 lg:p-0 lg:fixed lg:bottom-3 lg:right-3 z-50 print:hidden">
       <form
         action={logoutUser}
         onSubmit={(e) => {

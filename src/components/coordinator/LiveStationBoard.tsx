@@ -73,7 +73,7 @@ export function LiveStationBoard({ campId }: { campId: string }) {
           <Activity className="w-4 h-4 text-[#008C8C]" />
           Live station status
         </h2>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <select
             value={department}
             onChange={(e) => setDepartment(e.target.value)}
@@ -120,13 +120,13 @@ export function LiveStationBoard({ campId }: { campId: string }) {
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="text-[11px] uppercase text-slate-500 border-b">
+              <thead className="text-[10px] sm:text-[11px] uppercase text-slate-500 border-b leading-tight">
                 <tr>
                   <th className="py-2 pr-2">Station</th>
                   <th className="py-2 px-1 sm:px-2 text-right">Done</th>
                   <th className="py-2 px-1 sm:px-2 text-right">In queue</th>
                   <th className="py-2 px-1 sm:px-2 text-right">Not arrived</th>
-                  <th className="py-2 px-1 sm:px-2 text-right">ESCAPED</th>
+                  <th className="py-2 px-1 sm:px-2 text-right">Escaped</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -135,7 +135,7 @@ export function LiveStationBoard({ campId }: { campId: string }) {
                     <button
                       disabled={n === 0}
                       onClick={() => setOpen(open?.station === s.station && open.view === view ? null : { station: s.station, view })}
-                      className={`min-w-10 px-2 py-1 rounded-lg font-bold ${n ? cls : "text-slate-300"}`}
+                      className={`min-w-8 sm:min-w-10 px-1 sm:px-2 py-1 rounded-lg font-bold ${n ? cls : "text-slate-300"}`}
                     >
                       {n}
                     </button>

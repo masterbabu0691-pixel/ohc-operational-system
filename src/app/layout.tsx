@@ -32,8 +32,9 @@ export default function RootLayout({
         {/* Upper bar removed - only your left sidebar is active */}
         {/* Lab report reading continues on every page (and resumes after reopening the app). */}
         <LabReadingProvider>
-          {children}
+          {/* Phones: its own slim row above the page (never covers buttons); laptops: floating bottom-right. */}
           <SessionChip />
+          {children}
           <SaveQueueBar />
         </LabReadingProvider>
       </body>

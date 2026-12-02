@@ -487,8 +487,8 @@ function DiagnosticsContent() {
             </h1>
           </div>
 
-          <div className="flex items-center space-x-3">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 w-full md:w-auto">
+            <div className="relative w-full sm:w-auto">
               <Barcode className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
               <input
                 ref={barcodeInputRef}
@@ -497,14 +497,14 @@ function DiagnosticsContent() {
                 value={barcodeInput}
                 onChange={(e) => setBarcodeInput(e.target.value)}
                 onKeyDown={handleBarcodeScan}
-                className="pl-9 pr-3 py-2 bg-white border-2 border-indigo-500 rounded-xl text-xs font-mono font-bold focus:outline-none w-60 shadow-xs"
+                className="pl-9 pr-3 py-2 bg-white border-2 border-indigo-500 rounded-xl text-xs font-mono font-bold focus:outline-none w-full sm:w-60 shadow-xs"
               />
             </div>
 
             <select
               value={selectedCampId}
               onChange={(e) => setSelectedCampId(e.target.value)}
-              className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-[#002642] outline-none"
+              className="w-full sm:w-auto max-w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-[#002642] outline-none"
             >
               {camps.map((camp) => (
                 <option key={camp.id} value={camp.id}>
@@ -516,7 +516,8 @@ function DiagnosticsContent() {
         </div>
 
         {/* Station Navigation Tabs (RBAC Filtered) */}
-        <div className="flex space-x-2 border-b border-slate-200 overflow-x-auto pb-1">
+        {/* Phones: the desk buttons wrap onto a second line (no hidden buttons off to the side). */}
+        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
           {visibleStations.map((stn) => {
             const Icon = stn.icon;
             const isActive = activeStation === stn.key;

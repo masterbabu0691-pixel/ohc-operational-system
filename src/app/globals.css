@@ -34,3 +34,27 @@ body {
     color: #94a3b8;
   }
 }
+
+/* Phones (owner 02-12-2026): nothing may push the page wider than the screen. Long camp names in a
+   dropdown, long words / codes and pictures shrink or wrap instead of sticking out to the right. */
+@layer base {
+  select,
+  input,
+  textarea,
+  img,
+  canvas,
+  video {
+    max-width: 100%;
+  }
+  select {
+    text-overflow: ellipsis;
+  }
+  h1,
+  h2,
+  h3,
+  p,
+  td,
+  li {
+    overflow-wrap: anywhere;
+  }
+}
