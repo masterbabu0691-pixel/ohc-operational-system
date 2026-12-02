@@ -67,7 +67,7 @@ export default function CampMonitorDashboardPage() {
   const activeClientName = data?.clients?.find((c: any) => c.id === selectedClientId)?.name;
 
   return (
-    <div className="h-full flex flex-col justify-between space-y-4 select-none max-w-7xl mx-auto w-full overflow-hidden">
+    <div className="min-h-full flex flex-col justify-between space-y-4 select-none max-w-7xl mx-auto w-full">
       {/* 1. TOP HEADER & CLIENT-WISE TRACKING SELECTOR */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
         <div>

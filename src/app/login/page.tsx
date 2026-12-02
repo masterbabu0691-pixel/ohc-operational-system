@@ -8,6 +8,7 @@ import { getCurrentUserSummary, loginUser } from "@/actions/auth-actions";
 import { getCampServerBasics } from "@/actions/camp-server-actions";
 import { Lock, Mail, AlertTriangle, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 
+import { InstallAppButton } from "@/components/layout/InstallAppButton";
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -155,6 +156,7 @@ export default function LoginPage() {
                 {!isLoading && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
+            <InstallAppButton />
 
             <div className="pt-4 border-t border-slate-100 text-center text-[11px] text-slate-500 space-y-1">
               <div className="flex items-center justify-center gap-1.5 font-semibold text-slate-600">
