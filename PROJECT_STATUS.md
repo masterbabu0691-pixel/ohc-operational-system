@@ -43,6 +43,6 @@ Safety: Neon branch `pre-golive-backup` = untouched copy of live (rollback).
 Neon password reset (tomorrow) · camp laptop (16 GB, SSD) + Wi-Fi router · email sender · Lal PathLabs CBC + urine report.
 
 ## Running on this PC
-* Demo `D:/ohc-manual-test`: http://localhost:3000 · phones https://10.28.115.113:3443
+* Demo `D:/ohc-manual-test` (on `12cd502`, updated 02-12): http://localhost:3000 · phones https://10.28.115.113:3443
 * Camp server (own copy `D:/ohc-camp-server`): http://localhost:3200 · phones https://10.28.115.113:3444 – holds **LOAD TEST Site A**
 * PC address changes with the hotspot – check with `ipconfig`.
