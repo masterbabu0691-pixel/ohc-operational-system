@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 03-12-2026 17:37 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 03-12-2026 18:43 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -35,7 +35,7 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 | 5 | Date of joining printed on summary + card only when the client option is on |
 | Tests | 368 unit · 386/386 regression · 29/29 feature checks · real Ekalbara files: 1,149 people imported, every test count exact |
 
-**Excel Converter v2 + shift monitoring (branch only, one update with tests-per-employee):** DONE – engine; 5-step converter screen (files → sheets & columns → review → people → counts & import); import straight into the camp (exact tests per person, "only listed" for permanent staff, client rule "X-ray also means PFT", NOCODE-C07-0001, contractors auto-created, employee type, duty shift, Zinc special container); saved conversions (30-day auto-delete); review Excel. Shift-wise monitoring (1st / 2nd / Night / General, editable): switch per client (Super Admin / Admin / Coordinator), reception picks shift, shift view on Coordinator, client HR, /shifts. Super Admin gives "Excel converter" / "Shift monitoring" per user. Migration 0027. Real Atladara files imported to a test camp: contract 523 (X-ray 109, PFT 109, audio 76, zinc 36), permanent 71 (X-ray 63, PFT 71), 0 rejected. Tests: unit 400, converter+shifts e2e 36/36, tests-per-employee 29/29, regression 386/386. **Left:** Coordinator can put any staff on any desk; PFR on its own desk end to end; age next to Ht/Wt/BMI on every desk; Excel library security update; demo for owner review; then 0026+0027 on live (backup first) and merge.
+**Excel Converter v2 + shift monitoring (branch only, one update with tests-per-employee):** DONE – engine; 5-step converter screen (files → sheets & columns → review → people → counts & import); import straight into the camp (exact tests per person, "only listed" for permanent staff, client rule "X-ray also means PFT", NOCODE-C07-0001, contractors auto-created, employee type, duty shift, Zinc special container); saved conversions (30-day auto-delete); review Excel. Shift-wise monitoring (1st / 2nd / Night / General, editable): switch per client (Super Admin / Admin / Coordinator), reception picks shift, shift view on Coordinator, client HR, /shifts. Super Admin gives "Excel converter" / "Shift monitoring" per user. Migration 0027. Real Atladara files imported to a test camp: contract 523 (X-ray 109, PFT 109, audio 76, zinc 36), permanent 71 (X-ray 63, PFT 71), 0 rejected. Tests: unit 400, converter+shifts e2e 36/36, tests-per-employee 29/29, regression 386/386. Also DONE (03-12 evening): any staff on any non-doctor desk (Coordinator), PFR follows its desk (box, card, Excel column), age + sex + shift strip on every desk, xlsx 0.20.3 (security), own Excel through Pre-Registration ('Check-up' = Only listed tests, Employee Type, code-less rows → NOCODE), converter forces the 'not in master' choice. Tests: unit 400, converter/shifts e2e 50/50, tests-per-employee 29/29, regression 386/386. Demo `D:/ohc-manual-test` on `8c37169` (demo DB 0027). **Left:** owner tests the demo (redo the Atladara camp with 'Only these tests' + DONE = X-ray only) → on approval: backup, 0026 + 0027 on live, merge to main, one push.
 
 ## Pending
 **Owner – do first (security & ownership)**
@@ -66,6 +66,6 @@ Password manager + MFA · second admin · hosting plan decision · email sender 
 Push only to `main` and in batches (each push = a Vercel build) · never protect the production domain in Deployment Protection · never `source` env files in bash (test tools fell back to live once – guarded now).
 
 ## Running on this PC
-* Demo `D:/ohc-manual-test` (on feature branch `4d34b3d`, demo DB at 0026): http://localhost:3000 · phones https://10.28.115.113:3443 (running)
+* Demo `D:/ohc-manual-test` (on branch commit `8c37169`, demo DB at 0027): http://localhost:3000 · phones https://10.28.115.113:3443 (running)
 * Camp server (own copy `D:/ohc-camp-server`, older version): http://localhost:3200 – holds **LOAD TEST Site A** (not running now)
 * PC address changes with the hotspot – check with `ipconfig`.
