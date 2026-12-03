@@ -860,7 +860,7 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     };
     const xc = await getXl(S.coordinator);
     const names = xc.wb ? xc.wb.worksheets.map((w) => w.name) : [];
-    check("Client Excel downloads with the 5 sheets", xc.status === 200 && names.join(",") === "Summary,Fitness_Categorized,Master_All_Data,Lab_Reports,Doctor_Examination", `${xc.status} ${names.join(",")}`);
+    check("Client Excel downloads with the 5 sheets + Test_Counts (0026)", xc.status === 200 && names.filter((n) => n !== "Test_Counts").join(",") === "Summary,Fitness_Categorized,Master_All_Data,Lab_Reports,Doctor_Examination" && names.includes("Test_Counts"), `${xc.status} ${names.join(",")}`);
     const master = xc.wb?.getWorksheet("Master_All_Data");
     const headers = master ? master.getRow(3).values.filter(Boolean).map(String) : [];
     check("…lab columns come from the package + Extra tests (Hb, WBC, Widal; no unrelated tests)", headers.includes("Hb") && headers.includes("WBC") && headers.includes("Widal") && !headers.includes("HbA1c"), headers.slice(-8).join(","));
@@ -1272,7 +1272,7 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(Buffer.from(await xr.arrayBuffer()));
   const names = wb.worksheets.map((w) => w.name);
-  check("Excel follows the layout: renamed sheet, Lab sheet off", names.join(",") === "Camp Summary,Fitness_Categorized,Master_All_Data,Doctor_Examination", names.join(","));
+  check("Excel follows the layout: renamed sheet, Lab sheet off", names.filter((n) => n !== "Test_Counts").join(",") === "Camp Summary,Fitness_Categorized,Master_All_Data,Doctor_Examination", names.join(","));
   const heads = wb.getWorksheet("Master_All_Data").getRow(3).values.filter(Boolean).map(String);
   check("Master columns follow the layout (renamed first column, phone hidden, lab values kept)", heads[0] === "Name of Employee" && !heads.includes("Contact No") && heads.includes("Hb"), heads.slice(0, 6).join(","));
   const hist = await call("cms-actions.getSettingsHistory", [{ group: "settings" }], { cookie: S.superadmin, path: "/admin/content" });

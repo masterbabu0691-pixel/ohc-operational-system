@@ -4,6 +4,11 @@
 -- received. New tests already get the right category from their desk. Only rows that still carry that default
 -- while their desk is NOT the lab are corrected; each change is logged (see rollback). Safe to re-run.
 BEGIN;
+-- the change log table (created by 0004 on databases that have it; here for fresh databases)
+CREATE TABLE IF NOT EXISTS migration_data_fix_log (
+  id serial PRIMARY KEY, migration text NOT NULL, table_name text NOT NULL, row_id text NOT NULL,
+  column_name text NOT NULL, old_value jsonb, new_value jsonb, logged_at timestamp NOT NULL DEFAULT now()
+);
 INSERT INTO migration_data_fix_log (migration, table_name, row_id, column_name, old_value, new_value)
   SELECT '0025', 'services', s.id, 'main_category/sub_category',
          jsonb_build_object('mc', s.main_category, 'sc', s.sub_category), jsonb_build_object('mc', c.mc, 'sc', c.sc)
