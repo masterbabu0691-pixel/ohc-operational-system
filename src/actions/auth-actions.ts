@@ -174,7 +174,7 @@ export async function getCurrentUserSummary() {
     if (!user) return null;
     // Desk staff of a desk added in settings: show that desk's role name (e.g. "TMT Technician").
     const roleLabel = user.role === "DESK_STAFF" ? (await loadDesk(user.assignedStation ?? ""))?.roleLabel || "Desk staff" : null;
-    return { name: user.name, email: user.email, role: user.role, roleLabel, landingPath: landingPathForRole(user.role) };
+    return { name: user.name, email: user.email, role: user.role, roleLabel, landingPath: landingPathForRole(user.role), extraPermissions: user.extraPermissions };
   } catch {
     return null;
   }

@@ -33,6 +33,12 @@ export interface CmsContent {
   stationNames: Record<string, { label: string; short: string }>;
   /** Report email to the client. Placeholders: {client} {camp} {signed} {total} {pending} {link} {validTill} {newList} */
   email: { subject: string; body: string; updateSubject: string; updateBody: string; linkDays: number };
+  /** 0027: duty shifts picked at reception; aliases = how client files write them ("C", "3", "III", "NIGHT"). */
+  dutyShifts: { name: string; aliases: string[] }[];
+  /** 0027: employee types (Permanent / Contract …) set per file in the Excel converter. */
+  employeeTypes: string[];
+  /** 0027: Excel converter – what a cell in a test column means. "NO …" / "NOT …" is always "not required". */
+  converterWords: { positive: string[]; negative: string[]; done: string[]; pending: string[] };
 }
 
 export const DEFAULT_CMS: CmsContent = {
@@ -83,7 +89,29 @@ export const DEFAULT_CMS: CmsContent = {
     ].join("\n"),
     linkDays: 7,
   },
+  dutyShifts: [
+    { name: "1st Shift", aliases: ["1", "I", "A", "1ST", "FIRST", "MORNING", "SHIFT A", "A SHIFT"] },
+    { name: "2nd Shift", aliases: ["2", "II", "B", "2ND", "SECOND", "EVENING", "SHIFT B", "B SHIFT"] },
+    { name: "Night Shift", aliases: ["3", "III", "C", "3RD", "THIRD", "NIGHT", "SHIFT C", "C SHIFT", "3RD SHIFT"] },
+    { name: "General", aliases: ["G", "GEN", "GENERAL", "DAY", "GENERAL SHIFT", "G SHIFT"] },
+  ],
+  employeeTypes: ["Permanent", "Contract", "Trainee", "Apprentice"],
+  converterWords: {
+    positive: ["Y", "YES", "TRUE", "1", "REQUIRED", "REQ", "✓", "✔", "TICK", "OK"],
+    negative: ["N", "NO", "FALSE", "0", "NOT REQUIRED", "NOT REQ", "NONE", "NIL", "NA", "N/A", "-", "--", "NO NEED", "NOT APPLICABLE"],
+    done: ["DONE", "COMPLETED", "COMPLETE", "ALREADY DONE", "DONE ALREADY"],
+    pending: ["PENDING", "TO DO", "TODO", "DUE"],
+  },
 };
+
+/** The shift name for a value from a client file or reception ("C", "night", "3rd Shift") – or null. */
+export function matchShift(content: Pick<CmsContent, "dutyShifts">, raw: unknown): string | null {
+  const v = String(raw ?? "").toUpperCase().replace(/\s+/g, " ").trim();
+  if (!v) return null;
+  const key = (x: string) => x.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  for (const sh of content.dutyShifts) if (key(sh.name) === key(v) || sh.aliases.some((a) => key(a) === key(v))) return sh.name;
+  return null;
+}
 
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -131,6 +159,24 @@ export function normalizeCms(stored: unknown, legacy?: { pastHistory?: unknown; 
         linkDays: Number.isFinite(days) && days >= 1 && days <= 90 ? days : DEFAULT_CMS.email.linkDays,
       };
     })(),
+    dutyShifts: (() => {
+      const raw = Array.isArray(s.dutyShifts) ? (s.dutyShifts as { name?: unknown; aliases?: unknown }[]) : [];
+      const seen = new Set<string>();
+      const out = raw
+        .map((x) => ({ name: clean(x?.name, 30), aliases: cleanList(x?.aliases, [], 20) }))
+        .filter((x) => x.name && !seen.has(x.name.toLowerCase()) && seen.add(x.name.toLowerCase()));
+      return out.length ? out.slice(0, 12) : DEFAULT_CMS.dutyShifts.map((x) => ({ ...x, aliases: [...x.aliases] }));
+    })(),
+    employeeTypes: cleanList(s.employeeTypes, DEFAULT_CMS.employeeTypes, 20),
+    converterWords: (() => {
+      const w = (s.converterWords && typeof s.converterWords === "object" ? s.converterWords : {}) as Record<string, unknown>;
+      return {
+        positive: cleanList(w.positive, DEFAULT_CMS.converterWords.positive, 40),
+        negative: cleanList(w.negative, DEFAULT_CMS.converterWords.negative, 40),
+        done: cleanList(w.done, DEFAULT_CMS.converterWords.done, 40),
+        pending: cleanList(w.pending, DEFAULT_CMS.converterWords.pending, 40),
+      };
+    })(),
     stationNames: Object.fromEntries(
       NAMEABLE_STATIONS.map((st) => [
         st.station,
@@ -173,6 +219,9 @@ export function cmsDiff(before: CmsContent, after: CmsContent): string[] {
   for (const k of ["subject", "body", "updateSubject", "updateBody", "linkDays"] as const) {
     if (String(before.email[k]) !== String(after.email[k])) out.push(k === "linkDays" ? `Email link valid: ${before.email.linkDays} → ${after.email.linkDays} days` : `Email ${k} changed`);
   }
+  if (JSON.stringify(before.dutyShifts) !== JSON.stringify(after.dutyShifts)) out.push(`Duty shifts: ${after.dutyShifts.map((x) => x.name).join(", ")}`);
+  listDiff("Employee types", before.employeeTypes, after.employeeTypes);
+  if (JSON.stringify(before.converterWords) !== JSON.stringify(after.converterWords)) out.push("Converter words changed");
   for (const st of NAMEABLE_STATIONS) {
     const a = before.stationNames[st.station], b = after.stationNames[st.station];
     if (a?.label !== b?.label || a?.short !== b?.short) out.push(`Desk ${st.station}: "${a?.label}/${a?.short}" → "${b?.label}/${b?.short}"`);

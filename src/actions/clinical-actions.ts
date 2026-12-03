@@ -2,6 +2,7 @@
 "use server";
 
 import { loadCms } from "@/lib/cms-store";
+import { matchShift } from "@/lib/cms";
 import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
 import { phleboComplete } from "@/lib/samples";
 import { assertKnownStation } from "@/lib/desk-store";
@@ -113,6 +114,8 @@ export async function receptionCheckIn(params: {
    * person in (two receptionists, same person), it is refused and nothing is overwritten.
    */
   expectNew?: boolean;
+  /** 0027: duty shift (from the Lists & Content list). Required when the client has shift-wise monitoring on. */
+  dutyShift?: string | null;
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
@@ -127,6 +130,14 @@ export async function receptionCheckIn(params: {
         throw new ValidationError(e instanceof Error ? e.message : "Invalid validity.");
       }
     }
+
+    // Duty shift: one of the Super Admin's shifts; required for clients with shift-wise monitoring.
+    let dutyShift: string | null | undefined;
+    if (params.dutyShift !== undefined && params.dutyShift !== null && String(params.dutyShift).trim()) {
+      dutyShift = matchShift(await loadCms(), params.dutyShift);
+      if (!dutyShift) throw new ValidationError("Choose a duty shift from the list.");
+    }
+    const shiftClient = (await db.select({ on: clients.shiftMonitoring }).from(clients).where(eq(clients.id, ciCamp.clientId)).limit(1))[0];
 
     const heightCm = optionalNumber(params.heightCm, "Height (cm)", CLINICAL_RANGES.heightCm);
     const weightKg = optionalNumber(params.weightKg, "Weight (kg)", CLINICAL_RANGES.weightKg);
@@ -147,6 +158,7 @@ export async function receptionCheckIn(params: {
           checkedInAt: employees.checkedInAt,
           checkedInByName: employees.checkedInByName,
           checkedInById: employees.checkedInById,
+          dutyShift: employees.dutyShift,
           heightCm: employees.heightCm,
           weightKg: employees.weightKg,
           bmi: employees.bmi,
@@ -171,6 +183,7 @@ export async function receptionCheckIn(params: {
       const rule = checkInEditDecision(actor.role, current.checkedInAt, current.campCompletedAt);
       if (!rule.ok) throw new ValidationError(rule.reason);
     }
+    if (shiftClient?.on && !dutyShift && !current.dutyShift) throw new ValidationError("Choose the duty shift (this client has shift-wise monitoring).");
 
     // Multi-site camps (owner decision 25-11-2026): other camps of the same company whose dates overlap.
     const otherSiteCampIds = await overlappingSiteCampIds(params.campId);
@@ -324,6 +337,7 @@ export async function receptionCheckIn(params: {
           weightKg,
           bmi: calculatedBmi,
           assignedServiceIds: activeServiceIds,
+          ...(dutyShift ? { dutyShift } : {}),
           ...(validityMonths !== undefined ? { validityMonths } : {}),
           ...(params.specialContainerRequired !== undefined
             ? {
@@ -340,7 +354,7 @@ export async function receptionCheckIn(params: {
       entityType: "EMPLOYEE",
       entityId: params.employeeId,
       previousState: current,
-      newState: { uhid, heightCm, weightKg, bmi: calculatedBmi, customServiceIds, stations: Array.from(stationsSet) },
+      newState: { uhid, heightCm, weightKg, bmi: calculatedBmi, customServiceIds, stations: Array.from(stationsSet), ...(dutyShift ? { dutyShift } : {}) },
     });
 
     revalidatePath("/reception");

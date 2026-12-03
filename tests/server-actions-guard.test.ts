@@ -5,7 +5,7 @@ import fs from "fs";
 import path from "path";
 
 const ACTIONS_DIR = path.resolve(__dirname, "../src/actions");
-const AUTH_CALL = /\b(requireUser|requireStationWrite|requireStationRead|requireStationArrival|getCurrentUser|loadRecordForChange)\s*\(/;
+const AUTH_CALL = /\b(requireUser|requireUserOrPermission|requireStationWrite|requireStationRead|requireStationArrival|getCurrentUser|loadRecordForChange)\s*\(/;
 
 // Intentionally public / self-authorizing functions.
 const ALLOWLIST = new Set([

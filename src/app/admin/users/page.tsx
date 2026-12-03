@@ -14,7 +14,9 @@ import {
 import { getSpecialistConfig } from "@/actions/specialist-actions";
 import { listDesks } from "@/actions/desk-actions";
 import type { CustomDesk } from "@/lib/desks";
-import { secureUnlockAccount } from "@/actions/auth-actions";
+import { secureUnlockAccount, getCurrentUserSummary } from "@/actions/auth-actions";
+import { setUserPermissions } from "@/actions/admin-actions";
+import { EXTRA_PERMISSIONS } from "@/lib/policy";
 import { getClientsForCamp, getCampsList } from "@/actions/camp-actions";
 import { UserPlus, Check, Unlock, Upload, Clock, FileText, CheckCircle2, XCircle } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
@@ -24,6 +26,18 @@ type AdminTab = "USERS" | "ATTENDANCE" | "LOGS";
 export default function AdminUsersPage() {
   const [activeTab, setActiveTab] = useState<AdminTab>("USERS");
   const [usersList, setUsersList] = useState<any[]>([]);
+  const [isSuper, setIsSuper] = useState(false);
+  useEffect(() => {
+    getCurrentUserSummary().then((me) => setIsSuper(me?.role === "SUPER_ADMIN"));
+  }, []);
+  // Super Admin: switch an extra permission on / off for one user (saved at once, logged).
+  const togglePermission = async (u: { id: string; extraPermissions?: string[] }, key: string) => {
+    const now = Array.isArray(u.extraPermissions) ? u.extraPermissions : [];
+    const next = now.includes(key) ? now.filter((k) => k !== key) : [...now, key];
+    const r = await setUserPermissions({ userId: u.id, permissions: next });
+    if (!r.success) return alert(r.error);
+    setUsersList((list) => list.map((x) => (x.id === u.id ? { ...x, extraPermissions: next } : x)));
+  };
   const [clients, setClients] = useState<any[]>([]);
   const [camps, setCamps] = useState<any[]>([]);
   const [staffDocs, setStaffDocs] = useState<any[]>([]);
@@ -432,6 +446,25 @@ export default function AdminUsersPage() {
                           )}
                           {["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"].includes(u.role) && !u.registrationNumber && (
                             <div className="text-[10px] font-bold text-amber-700">No registration number: cannot sign</div>
+                          )}
+                          {isSuper && u.role !== "SUPER_ADMIN" && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {EXTRA_PERMISSIONS.map((p) => {
+                                const on = (u.extraPermissions ?? []).includes(p.key);
+                                return (
+                                  <button
+                                    key={p.key}
+                                    type="button"
+                                    title={p.help}
+                                    onClick={() => togglePermission(u, p.key)}
+                                    className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${on ? "bg-emerald-50 border-emerald-300 text-emerald-700" : "border-slate-200 text-slate-400"}`}
+                                  >
+                                    {on ? "✓ " : "+ "}
+                                    {p.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           )}
                           {!u.isActive && <div className="text-[10px] font-bold text-rose-700">DEACTIVATED</div>}
                           {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (

@@ -58,6 +58,10 @@ export default function ReceptionPage() {
   const [heightCm, setHeightCm] = useState("");
   // Certificate validity for this employee (blank = the client's default).
   const [validityMonths, setValidityMonths] = useState("");
+  // 0027: duty shift (required when the client has shift-wise monitoring).
+  const [dutyShift, setDutyShift] = useState("");
+  const [shiftMonitoring, setShiftMonitoring] = useState(false);
+  const [dutyShifts, setDutyShifts] = useState<string[]>([]);
   const [weightKg, setWeightKg] = useState("");
   const [isHazardousWorker, setIsHazardousWorker] = useState(false);
   const [assignedServiceIds, setAssignedServiceIds] = useState<string[]>([]);
@@ -73,6 +77,7 @@ export default function ReceptionPage() {
   const [walkInDesig, setWalkInDesig] = useState("");
   const [walkInPhone, setWalkInPhone] = useState("");
   const [walkInAgencyId, setWalkInAgencyId] = useState("");
+  const [walkInShift, setWalkInShift] = useState("");
   const [walkInHeight, setWalkInHeight] = useState("");
   const [walkInWeight, setWalkInWeight] = useState("");
   const [walkInServices, setWalkInServices] = useState<string[]>([]);
@@ -120,6 +125,8 @@ export default function ReceptionPage() {
     setOptionalIds((meta as { optionalServiceIds?: string[] }).optionalServiceIds || []);
     setContractedIds((meta as { contractedServiceIds?: string[] }).contractedServiceIds || []);
     setAllServices(meta.allServices || []);
+    setShiftMonitoring(Boolean((meta as { shiftMonitoring?: boolean }).shiftMonitoring));
+    setDutyShifts((meta as { dutyShifts?: string[] }).dutyShifts || []);
     } catch {
       // No network: keep showing the current list (saves are kept and sent later).
       return undefined;
@@ -152,6 +159,7 @@ export default function ReceptionPage() {
     setHeightCm(emp.heightCm || "");
     setWeightKg(emp.weightKg || "");
     setValidityMonths(emp.validityMonths ? String(emp.validityMonths) : "");
+    setDutyShift(emp.dutyShift || "");
     setIsHazardousWorker(emp.hazardProfile !== "ROUTINE");
     const initialServices =
       Array.isArray(emp.assignedServiceIds) && emp.assignedServiceIds.length > 0
@@ -179,6 +187,10 @@ export default function ReceptionPage() {
 
   const handleConfirmCheckIn = async () => {
     if (!selectedEmp) return;
+    if (shiftMonitoring && !dutyShift) {
+      alert("Choose the duty shift (this client has shift-wise monitoring).");
+      return;
+    }
     setIsSubmitting(true);
 
     const payload = {
@@ -188,6 +200,7 @@ export default function ReceptionPage() {
       weightKg,
       customServiceIds: assignedServiceIds,
       validityMonths,
+      ...(dutyShift ? { dutyShift } : {}),
       // New check-in: if another desk checked this person in meanwhile, nothing is overwritten.
       expectNew: true,
     };
@@ -262,7 +275,13 @@ export default function ReceptionPage() {
       assignedServiceIds: walkInServices,
       specialContainerRequired: walkInSpecialTube,
       specialContainerName: walkInSpecialTubeName,
+      ...(walkInShift ? { dutyShift: walkInShift } : {}),
     };
+    if (shiftMonitoring && !walkInShift) {
+      setIsSubmitting(false);
+      alert("Choose the duty shift (this client has shift-wise monitoring).");
+      return;
+    }
     let res = await registerWalkInEmployeeAndCheckIn(walkInPayload);
     if (!res.success && "needsConfirmation" in res && res.needsConfirmation) {
       if (window.confirm(res.error)) res = await registerWalkInEmployeeAndCheckIn({ ...walkInPayload, confirmOtherSite: true });
@@ -543,6 +562,24 @@ export default function ReceptionPage() {
                 Reception Anthropometry (Height & Weight)
               </h4>
 
+              {(shiftMonitoring || dutyShift) && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-slate-700">Duty shift {shiftMonitoring && <span className="text-rose-600">*</span>}</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {dutyShifts.map((sh) => (
+                      <button
+                        key={sh}
+                        type="button"
+                        onClick={() => setDutyShift(sh)}
+                        className={`px-3 py-2 rounded-xl border text-xs font-bold ${dutyShift === sh ? "bg-[#002642] text-white border-[#002642]" : "border-slate-300 text-slate-700 bg-white"}`}
+                      >
+                        {sh}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-medium text-slate-600">Certificate valid for</span>
                 <input
@@ -756,6 +793,17 @@ export default function ReceptionPage() {
                   ))}
                 </select>
               </div>
+              {shiftMonitoring && (
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Duty shift *</label>
+                  <select value={walkInShift} onChange={(e) => setWalkInShift(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl">
+                    <option value="">Choose…</option>
+                    {dutyShifts.map((sh) => (
+                      <option key={sh} value={sh}>{sh}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Contact No</label>
                 <input

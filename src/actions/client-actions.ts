@@ -86,6 +86,8 @@ export async function createClientWithPackage(formData: {
   showFitnessInStamp?: boolean;
   /** 0026: print the date of joining on summary / card. */
   printDoj?: boolean;
+  /** 0027: shift-wise monitoring (reception picks the duty shift). */
+  shiftMonitoring?: boolean;
   /** 0026: package tests only for SELECTED employees (subset of selectedServiceIds). */
   optionalServiceIds?: string[];
   /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
@@ -153,6 +155,7 @@ export async function createClientWithPackage(formData: {
       hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports),
       showFitnessInStamp: Boolean(formData.showFitnessInStamp),
       printDoj: Boolean(formData.printDoj),
+      shiftMonitoring: Boolean(formData.shiftMonitoring),
       specialistDefaults: await cleanAssignments(formData.specialistDefaults, false),
       defaultValidityMonths: clientValidity(formData.defaultValidityMonths) ?? 12,
       additionalContacts: cleanContacts,
@@ -225,6 +228,8 @@ export async function updateClientWithPackage(formData: {
   showFitnessInStamp?: boolean;
   /** 0026: print the date of joining on summary / card. */
   printDoj?: boolean;
+  /** 0027: shift-wise monitoring (reception picks the duty shift). */
+  shiftMonitoring?: boolean;
   /** 0026: package tests only for SELECTED employees (subset of selectedServiceIds). */
   optionalServiceIds?: string[];
   /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
@@ -279,6 +284,7 @@ export async function updateClientWithPackage(formData: {
         ...(formData.hideAgencyNameOnReports !== undefined ? { hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports) } : {}),
         ...(formData.showFitnessInStamp !== undefined ? { showFitnessInStamp: Boolean(formData.showFitnessInStamp) } : {}),
         ...(formData.printDoj !== undefined ? { printDoj: Boolean(formData.printDoj) } : {}),
+        ...(formData.shiftMonitoring !== undefined ? { shiftMonitoring: Boolean(formData.shiftMonitoring) } : {}),
         ...(formData.specialistDefaults !== undefined ? { specialistDefaults: await cleanAssignments(formData.specialistDefaults, false) } : {}),
         ...(clientValidity(formData.defaultValidityMonths) !== null ? { defaultValidityMonths: clientValidity(formData.defaultValidityMonths)! } : {}),
         additionalContacts: cleanContacts,

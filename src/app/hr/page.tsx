@@ -9,6 +9,7 @@ import {
   Activity,
   BarChart3,
   Building2,
+  Clock3,
   Download,
   FileSpreadsheet,
   FileText,
@@ -26,13 +27,14 @@ import {
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { getHrDashboard, getHrEmployees, getMyHrMessages, getVyoraContact, sendHrMessage } from "@/actions/hr-actions";
 import { notify } from "@/lib/notify";
+import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { getEmployeeTestsForClient, listTestChangeRequests, requestTestChange } from "@/actions/visit-test-actions";
 
 type Dash = Extract<Awaited<ReturnType<typeof getHrDashboard>>, { clientList: unknown }>;
 type Emp = Awaited<ReturnType<typeof getHrEmployees>>["rows"][number];
 type Contact = NonNullable<Awaited<ReturnType<typeof getVyoraContact>>>;
 type Msg = Awaited<ReturnType<typeof getMyHrMessages>>[number];
-type Section = "overview" | "employees" | "followups" | "downloads" | "contact";
+type Section = "overview" | "employees" | "shifts" | "followups" | "downloads" | "contact";
 
 const FIT_LABEL: Record<string, string> = { FIT: "Fit", FIT_WITH_CONDITION: "Fit with condition", TEMPORARILY_UNFIT_FOLLOW_UP: "Follow-up", UNFIT: "Unfit" };
 const FIT_COLOR: Record<string, string> = { FIT: "#10b981", FIT_WITH_CONDITION: "#f59e0b", TEMPORARILY_UNFIT_FOLLOW_UP: "#6366f1", UNFIT: "#ef4444" };
@@ -104,6 +106,7 @@ export default function HrDashboardPage() {
   const menu: { key: Section; label: string; icon: React.ElementType }[] = [
     { key: "overview", label: "Overview", icon: LayoutDashboard },
     { key: "employees", label: "Employees", icon: Users },
+    { key: "shifts", label: "Shifts", icon: Clock3 },
     ...(hidden ? [] : [{ key: "followups" as Section, label: "Follow-ups", icon: Stethoscope }]),
     { key: "downloads", label: "Downloads", icon: Download },
     { key: "contact", label: "Contact Vyora", icon: MessageCircle },
@@ -273,6 +276,12 @@ export default function HrDashboardPage() {
               <EmployeesSection clientId={clientId} campId={campId} hidden={hidden} />
             </>
           )}
+          {dash?.client && section === "shifts" &&
+            (campId ? (
+              <ShiftMonitor campId={campId} />
+            ) : (
+              <div className="p-4 rounded-2xl bg-white border border-slate-200 text-sm text-slate-600">Choose a camp at the top to see who is pending, not attended or absconded per shift.</div>
+            ))}
           {dash?.client && section === "followups" && !hidden && <FollowUpsSection dash={dash} />}
           {dash?.client && section === "downloads" && <DownloadsSection dash={dash} campId={campId} setCampId={setCampId} />}
           {section === "contact" && <ContactSection contact={contact} canMessage={!isAdmin} campId={campId} />}

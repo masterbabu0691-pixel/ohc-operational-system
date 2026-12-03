@@ -4,13 +4,13 @@
 
 import React, { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { LogOut } from "lucide-react";
+import { Clock3, LogOut } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { waitingCount } from "@/lib/save-queue";
 
 export function SessionChip() {
   const pathname = usePathname();
-  const [me, setMe] = useState<{ name: string; role: string; roleLabel?: string | null } | null>(null);
+  const [me, setMe] = useState<{ name: string; role: string; roleLabel?: string | null; extraPermissions?: string[] } | null>(null);
   const hidden = pathname === "/login" || pathname.startsWith("/admin");
 
   useEffect(() => {
@@ -37,6 +37,12 @@ export function SessionChip() {
           {me.name}
         </span>
         <span className="hidden sm:inline text-slate-400">{me.roleLabel || me.role.replace(/_/g, " ")}</span>
+        {/* 0027: people the Super Admin allowed to watch shifts (their own pages don't show it) */}
+        {(me.extraPermissions ?? []).includes("shift_view") && !pathname.startsWith("/shifts") && (
+          <a href="/shifts" className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-1 font-bold text-[#002642]">
+            <Clock3 className="h-3 w-3" /> Shifts
+          </a>
+        )}
         <button
           type="submit"
           className="inline-flex items-center gap-1 rounded-full bg-[#002642] px-3 py-1.5 font-bold text-white hover:bg-[#003a63]"

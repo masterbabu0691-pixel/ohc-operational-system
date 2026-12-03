@@ -31,6 +31,7 @@ import {
   CAMP_STAFF_ROLES,
   COORDINATOR_ROLES,
   DESK_ASSIGN_ROLES,
+  EXTRA_PERMISSIONS,
   OVERSIGHT_READ_ROLES,
   canManageUser,
   isClientScoped,
@@ -181,6 +182,7 @@ export async function getAdminUsers() {
         role: users.role,
         assignedStation: users.assignedStation,
         extraStations: users.extraStations,
+        extraPermissions: users.extraPermissions,
         isActive: users.isActive,
         assignedClientId: users.assignedClientId,
         clientName: clients.name,
@@ -254,6 +256,24 @@ export async function assignTechnicianDesks(input: { userId: string; assignedSta
     return { success: true };
   } catch (err: unknown) {
     return { success: false, error: toActionError(err, "Could not change the desks.") };
+  }
+}
+
+/** Super Admin only: extra permissions on top of the role (0027), e.g. Excel converter, shift monitoring. */
+export async function setUserPermissions(input: { userId: string; permissions: string[] }) {
+  try {
+    const actor = await requireUser(["SUPER_ADMIN"]);
+    const known = new Set<string>(EXTRA_PERMISSIONS.map((p) => p.key));
+    const permissions = Array.from(new Set((input.permissions ?? []).filter((p) => known.has(p))));
+    const target = (await db.select({ id: users.id, extraPermissions: users.extraPermissions }).from(users).where(eq(users.id, input.userId)).limit(1))[0];
+    if (!target) throw new ValidationError("User not found.");
+    await db.update(users).set({ extraPermissions: permissions }).where(eq(users.id, target.id));
+    forgetCachedUser(target.id);
+    await writeAudit(actor, { action: "USER_PERMISSIONS_CHANGED", entityType: "USER", entityId: target.id, previousState: { extraPermissions: target.extraPermissions }, newState: { extraPermissions: permissions } });
+    revalidatePath("/admin/users");
+    return { success: true as const };
+  } catch (err: unknown) {
+    return { success: false as const, error: toActionError(err, "Could not change the permissions.") };
   }
 }
 

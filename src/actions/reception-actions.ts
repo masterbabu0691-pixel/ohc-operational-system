@@ -1,8 +1,10 @@
 // src/actions/reception-actions.ts
 "use server";
 
+import { loadCms } from "@/lib/cms-store";
+import { matchShift } from "@/lib/cms";
 import { db, withTransaction } from "@/db";
-import { employees, camps, agencies, services, stationChecklist, persons, clientEmployees } from "@/db/schema";
+import { employees, camps, clients, agencies, services, stationChecklist, persons, clientEmployees } from "@/db/schema";
 import { eq, and, sql, ne, or, ilike } from "drizzle-orm";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
@@ -64,6 +66,7 @@ export async function getCampReceptionList(campId: string, opts?: { tab?: "pendi
         assignedServiceIds: employees.assignedServiceIds,
         plannedServiceIds: employees.plannedServiceIds,
         validityMonths: employees.validityMonths,
+        dutyShift: employees.dutyShift,
         specialContainerRequired: employees.specialContainerRequired,
         specialContainerName: employees.specialContainerName,
         checkInStatus: employees.checkInStatus,
@@ -127,10 +130,12 @@ export async function getCampPackageAndAgencies(campId: string) {
     const { clientId } = campRows[0];
 
     // Package = this camp's frozen snapshot (Phase 2); the live catalogue is offered for extras.
-    const [clientAgencies, campConfig, allActiveServices] = await Promise.all([
+    const [clientAgencies, campConfig, allActiveServices, clientRow, cms] = await Promise.all([
       db.select().from(agencies).where(eq(agencies.clientId, clientId)),
       getCampServiceConfig(campId),
       db.select().from(services).where(eq(services.isActive, true)),
+      db.select({ shiftMonitoring: clients.shiftMonitoring }).from(clients).where(eq(clients.id, clientId)).limit(1),
+      loadCms(),
     ]);
 
     // 0026: the default ticks at check-in / walk-in = the tests for everyone; "selected only" tests are offered
@@ -143,6 +148,9 @@ export async function getCampPackageAndAgencies(campId: string) {
       contractedServiceIds: campConfig.serviceIds,
       optionalServiceIds: campConfig.optionalServiceIds,
       allServices: allActiveServices,
+      // 0027: shift-wise monitoring for this client → reception must pick the duty shift.
+      shiftMonitoring: Boolean(clientRow[0]?.shiftMonitoring),
+      dutyShifts: cms.dutyShifts.map((x) => x.name),
     };
   } catch (err: unknown) {
     console.error("Error fetching camp package & agencies:", err);
@@ -168,10 +176,16 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
   specialContainerName?: string;
   /** Set after reception confirms the warning "already checked in at another site". */
   confirmOtherSite?: boolean;
+  /** 0027: duty shift (required when the client has shift-wise monitoring). */
+  dutyShift?: string | null;
 }) {
   try {
     const actor = await requireUser(RECEPTION_ROLES);
     const camp = await assertCampAccess(actor, input.campId);
+    const dutyShift = input.dutyShift ? matchShift(await loadCms(), input.dutyShift) : null;
+    if (input.dutyShift && !dutyShift) throw new ValidationError("Choose a duty shift from the list.");
+    const shiftOn = (await db.select({ on: clients.shiftMonitoring }).from(clients).where(eq(clients.id, camp.clientId)).limit(1))[0]?.on;
+    if (shiftOn && !dutyShift) throw new ValidationError("Choose the duty shift (this client has shift-wise monitoring).");
     // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
     await assertCampWritable(camp);
     const clientId = camp.clientId;
@@ -270,6 +284,7 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
         assignedServiceIds: serviceIds,
         // 0026: a walk-in's ticked tests are what the client sent them for (planned, not extras).
         plannedServiceIds: serviceIds,
+        dutyShift,
         specialContainerRequired: Boolean(input.specialContainerRequired),
         specialContainerName: input.specialContainerRequired ? specialName : null,
         checkInStatus: "CHECKED_IN",

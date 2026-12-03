@@ -132,6 +132,7 @@ export default function ClientsPage() {
   // 0026: tests only for selected employees, and printing the date of joining
   const [optionalServices, setOptionalServices] = useState<string[]>([]);
   const [printDoj, setPrintDoj] = useState(false);
+  const [shiftMonitoring, setShiftMonitoringOn] = useState(false);
   // Specialist sign-off: tests needing it for this client + default specialist { [station]: userId }
   const [specialistDefaults, setSpecialistDefaults] = useState<Record<string, string>>({});
   const [specRules, setSpecRules] = useState<{ station: string; specialty: string }[]>([]);
@@ -209,6 +210,7 @@ export default function ClientsPage() {
     setSelectedServices(["srv_vitals", "srv_doc_exam"]);
     setOptionalServices([]);
     setPrintDoj(false);
+    setShiftMonitoringOn(false);
   };
 
   const handleEditClient = (c: any) => {
@@ -230,6 +232,7 @@ export default function ClientsPage() {
     setHideAgencyName(Boolean(c.hideAgencyNameOnReports));
     setFitnessInStamp(Boolean(c.showFitnessInStamp));
     setPrintDoj(Boolean(c.printDoj));
+    setShiftMonitoringOn(Boolean(c.shiftMonitoring));
     setOptionalServices(Array.isArray(c.optionalServiceIds) ? c.optionalServiceIds : []);
     setSpecialistDefaults(c.specialistDefaults && typeof c.specialistDefaults === "object" ? c.specialistDefaults : {});
     setValidityMonths(String(c.defaultValidityMonths ?? 12));
@@ -319,6 +322,7 @@ export default function ClientsPage() {
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
           printDoj,
+          shiftMonitoring,
           optionalServiceIds: optionalServices,
           specialistDefaults,
           defaultValidityMonths: validityMonths,
@@ -357,6 +361,7 @@ export default function ClientsPage() {
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
           printDoj,
+          shiftMonitoring,
           optionalServiceIds: optionalServices,
           specialistDefaults,
           defaultValidityMonths: validityMonths,
@@ -582,6 +587,10 @@ export default function ClientsPage() {
               <label className="flex items-start gap-2 cursor-pointer">
                 <input type="checkbox" checked={printDoj} onChange={(e) => setPrintDoj(e.target.checked)} className="mt-0.5" />
                 <span>Print date of joining on summary and card (always stored)</span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={shiftMonitoring} onChange={(e) => setShiftMonitoringOn(e.target.checked)} className="mt-0.5" />
+                <span>Shift-wise monitoring (reception picks 1st / 2nd / Night / General; shift view for coordinator and HR)</span>
               </label>
               <label className="flex items-center gap-2">
                 <span>Certificate valid for</span>

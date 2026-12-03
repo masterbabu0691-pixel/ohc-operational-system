@@ -37,6 +37,8 @@ export interface AuthUser {
   assignedClientId: string | null;
   assignedStation: Station | null;
   extraStations: string[];
+  /** 0027: given by the Super Admin on top of the role (e.g. "converter", "shift_view"). */
+  extraPermissions: string[];
   qualification: string | null;
   registrationNumber: string | null;
   registrationCouncil: string | null;
@@ -56,6 +58,7 @@ type UserRow = {
   assignedClientId: string | null;
   assignedStation: Station | null;
   extraStations: string[] | null;
+  extraPermissions: string[] | null;
   isActive: boolean;
   tokenVersion: number;
   qualification: string | null;
@@ -102,6 +105,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
     assignedClientId: row.assignedClientId,
     assignedStation: row.assignedStation,
     extraStations: Array.isArray(row.extraStations) ? row.extraStations : [],
+    extraPermissions: Array.isArray(row.extraPermissions) ? row.extraPermissions : [],
     qualification: row.qualification,
     registrationNumber: row.registrationNumber,
     registrationCouncil: row.registrationCouncil,
@@ -118,6 +122,7 @@ async function loadUserRow(userId: string): Promise<UserRow | null> {
       assignedClientId: users.assignedClientId,
       assignedStation: users.assignedStation,
       extraStations: users.extraStations,
+      extraPermissions: users.extraPermissions,
       isActive: users.isActive,
       tokenVersion: users.tokenVersion,
       qualification: users.qualification,
@@ -143,6 +148,16 @@ export async function requireUser(allowed?: readonly Role[]): Promise<AuthUser> 
     throw new AuthError("FORBIDDEN", "This client account is not linked to a client. Contact an administrator.");
   }
   return user;
+}
+
+/**
+ * Requires a user whose ROLE is in `roles`, or who was given `permission` by the Super Admin (0027).
+ * The Super Admin always passes.
+ */
+export async function requireUserOrPermission(roles: readonly Role[], permission: string): Promise<AuthUser> {
+  const user = await requireUser();
+  if (user.role === "SUPER_ADMIN" || hasRole(user.role, roles) || user.extraPermissions.includes(permission)) return user;
+  throw new AuthError("FORBIDDEN", "You are not authorized to perform this action. Ask the Super Admin for access.");
 }
 
 /** For list queries: the client id a user is restricted to, or null for unrestricted staff. */

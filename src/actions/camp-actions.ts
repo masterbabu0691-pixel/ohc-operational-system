@@ -1,6 +1,8 @@
 // src/actions/camp-actions.ts
 "use server";
 
+import { loadCms } from "@/lib/cms-store";
+import { matchShift } from "@/lib/cms";
 import { db, withTransaction } from "@/db";
 import { camps, clients, clientPackages, agencies, employees, services, clientEmployees, persons } from "@/db/schema";
 import { nanoid } from "nanoid";
@@ -222,6 +224,8 @@ export async function bulkUploadEmployees(
 
     // 0026: everyone gets the package's "for everyone" tests; "selected only" tests only when the row lists them.
     const basePackageServiceIds = everyoneTests(campConfig.serviceIds, campConfig.optionalServiceIds);
+    // 0027: the client's shift words ("C", "3", "NIGHT") → the Super Admin's shift names.
+    const cmsContent = await loadCms();
     const employmentByCode = new Map(existingEmployments.map((e) => [e.empCode, e]));
     const codesInCamp = new Set(existingVisits.map((v) => v.empCode));
     const personsInCamp = new Set(existingVisits.map((v) => v.personId).filter(Boolean));
@@ -387,6 +391,7 @@ export async function bulkUploadEmployees(
         dateOfJoining,
         declaredBloodGroup: normalizeBloodGroup(row.bloodGroup),
         extraDetails: extraDetailsOf(row),
+        dutyShift: matchShift(cmsContent, row.shift),
         validityMonths,
         assignedServiceIds,
         // the client's plan for this person (null = the "for everyone" tests)

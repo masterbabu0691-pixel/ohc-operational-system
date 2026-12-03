@@ -101,6 +101,8 @@ export const clients = pgTable("clients", {
   showFitnessInStamp: boolean("show_fitness_in_stamp").default(false).notNull(),
   // 0026: print the date of joining on summary / card (stored always, printed only when the client wants it).
   printDoj: boolean("print_doj").default(false).notNull(),
+  // 0027: shift-wise monitoring – reception picks the duty shift at check-in; shift view per shift.
+  shiftMonitoring: boolean("shift_monitoring").default(false).notNull(),
   // Specialist sign-off: which tests need it for this client and the default specialist per test
   // { [station]: specialistUserId }. A camp can override (camps.specialist_assignments).
   specialistDefaults: jsonb("specialist_defaults").$type<Record<string, string>>().default({}).notNull(),
@@ -341,6 +343,9 @@ export const employees = pgTable(
     bloodGroupMismatch: boolean("blood_group_mismatch").default(false).notNull(),
     // Plant / location, shift and any other column from the client's file.
     extraDetails: jsonb("extra_details").$type<Record<string, string>>(),
+    // 0027: duty shift (1st / 2nd / 3rd / General …, list in Lists & Content) and employee type (Permanent / Contract …).
+    dutyShift: text("duty_shift"),
+    employeeType: text("employee_type"),
     phone: text("phone"),
     email: text("email"),
     bloodGroup: text("blood_group"),
@@ -670,6 +675,8 @@ export const users = pgTable("users", {
   assignedStation: text("assigned_station").$type<StationCode>(),
   // 0020: more desks this technician may work (besides assignedStation).
   extraStations: jsonb("extra_stations").$type<string[]>().default([]).notNull(),
+  // 0027: given by the Super Admin on top of the role ("converter", "shift_view").
+  extraPermissions: jsonb("extra_permissions").$type<string[]>().default([]).notNull(),
   failedAttempts: integer("failed_attempts").default(0).notNull(),
   lockedUntil: timestamp("locked_until"),
   isActive: boolean("is_active").default(true).notNull(),
@@ -890,6 +897,22 @@ export const visitTestChanges = pgTable(
 );
 
 // 0026: client HR asks to add / remove a test for an employee; Coordinator / Super Admin decides.
+// 0027: unfinished Excel conversions (deleted 30 days after import).
+export const converterProjects = pgTable("converter_projects", {
+  id: text("id").primaryKey(),
+  clientId: text("client_id").notNull().references(() => clients.id),
+  campId: text("camp_id").references(() => camps.id),
+  name: text("name").notNull(),
+  status: text("status").default("DRAFT").notNull(),
+  state: jsonb("state").$type<Record<string, unknown>>().default({}).notNull(),
+  createdBy: text("created_by"),
+  createdByName: text("created_by_name"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  importedAt: timestamp("imported_at"),
+  deleteAfter: timestamp("delete_after"),
+});
+
 export const testChangeRequests = pgTable(
   "test_change_requests",
   {

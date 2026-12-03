@@ -145,6 +145,61 @@ export default function ContentPage() {
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
         <div>
+          <div className="text-sm font-black text-[#002642]">Duty shifts (Reception · shift monitoring)</div>
+          <div className="text-[11px] text-slate-500">
+            Reception picks one of these at check-in for clients with shift-wise monitoring. “Words in client files” = how a client&apos;s Excel writes the shift (e.g. C, 3, III, NIGHT) – used to fill the shift automatically.
+          </div>
+        </div>
+        {content.dutyShifts.map((sh, i) => (
+          <div key={i} className="grid grid-cols-1 sm:grid-cols-[180px_1fr_auto] gap-2 items-center">
+            <input value={sh.name} onChange={(e) => set("dutyShifts", content.dutyShifts.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} className={inputCls} placeholder="Shift name" />
+            <input
+              value={sh.aliases.join(", ")}
+              onChange={(e) => set("dutyShifts", content.dutyShifts.map((x, j) => (j === i ? { ...x, aliases: e.target.value.split(",").map((a) => a.trim()) } : x)))}
+              className={inputCls}
+              placeholder="Words in client files, comma separated"
+            />
+            <button type="button" disabled={content.dutyShifts.length <= 1} onClick={() => set("dutyShifts", content.dutyShifts.filter((_, j) => j !== i))} className="px-2.5 py-2 border border-rose-200 text-rose-700 rounded-lg text-xs font-bold disabled:opacity-30">
+              ✕
+            </button>
+          </div>
+        ))}
+        <button type="button" onClick={() => set("dutyShifts", [...content.dutyShifts, { name: "", aliases: [] }])} className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-bold">
+          + Add shift
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <ListEditor title="Employee types (Excel converter)" help="Chosen per client file in the converter (e.g. contract list = Contract, staff list = Permanent)." items={content.employeeTypes} onChange={(v) => set("employeeTypes", v)} />
+        </div>
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div>
+            <div className="text-sm font-black text-[#002642]">Excel converter – words in test columns</div>
+            <div className="text-[11px] text-slate-500">What a cell means in a client&apos;s test column. Comma separated. Anything starting with “NO …” / “NOT …” always means not required; unknown words are shown for review, never assigned.</div>
+          </div>
+          {(
+            [
+              ["positive", "Means: do the test"],
+              ["negative", "Means: not for this person"],
+              ["done", "Means: already done – skip"],
+              ["pending", "Means: still to do"],
+            ] as const
+          ).map(([k, label]) => (
+            <label key={k} className="block text-xs space-y-1">
+              <span className="font-semibold text-slate-600">{label}</span>
+              <input
+                value={content.converterWords[k].join(", ")}
+                onChange={(e) => set("converterWords", { ...content.converterWords, [k]: e.target.value.split(",").map((a) => a.trim()) })}
+                className={inputCls}
+              />
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+        <div>
           <div className="text-sm font-black text-[#002642]">Fitness category names</div>
           <div className="text-[11px] text-slate-500">Printed on the summary, card stamp and Excel, and shown on the Office Doctor buttons. The four categories themselves stay.</div>
         </div>
