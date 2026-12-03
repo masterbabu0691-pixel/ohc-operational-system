@@ -1,10 +1,10 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 03-12-2026 night. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 03-12-2026 19:50 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
 - **Live** (https://ohc-operational-system.vercel.app) = `main` @ `0786a88`, DB at migration **0025**. Untouched by today's work.
-- **All new work** is on branch **`feature/tests-per-employee`** (local only, NOT pushed), HEAD `8829b36`.
+- **All new work** is on branch **`feature/tests-per-employee`** (local only, NOT pushed), HEAD `af1ab94` (+ this status update).
 - New migrations (branch only): **0026** tests per employee · **0027** converter / shifts / permissions / Zinc special · **0028** camp-based staff access.
 - **Demo** `D:/ohc-manual-test` = branch commit `c52edde`, demo DB at 0028. http://localhost:3000 · phones https://10.28.115.113:3443 · superadmin@test.vyora.local / superadmin@1234.
 
