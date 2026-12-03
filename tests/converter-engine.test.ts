@@ -220,3 +220,24 @@ describe("consolidation", () => {
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 });
+
+describe("owner clarification 03-12-2026 (Atladara pattern, synthetic data)", () => {
+  it("contract: full check-up + marked tests, X-ray also means PFT; permanent: only X-ray + PFT, DONE = X-ray done, PFT still due", () => {
+    const c = sheet("CONTRACT MEDICAL.xls", [["EmpCode", "EmpName", "X-RAY", "AUDIOMETRY"], ["AB1", "Con One", "X-RAY", ""], ["AB2", "Con Two", "", "AUDIOMETRY"], ["AB3", "Con Three", "", ""]]);
+    const p = sheet("EMPLOYEES X-RAY+PFT LIST.xls", [["EmpCode", "FullName", "X-RAY+PFT"], [10001, "Perm One", ""], [10002, "Perm Two", "DONE"]]);
+    const r = consolidate([c, p], [
+      cfg(c, "master", { EmpCode: "empCode", EmpName: "fullName", "X-RAY": ["test", ["xray"]], AUDIOMETRY: ["test", ["audio"]] }, { alsoAdd: { xray: ["pft"] }, constants: { employeeType: "Contract" } }),
+      cfg(p, "list", { EmpCode: "empCode", FullName: "fullName", "X-RAY+PFT": ["testStatus", ["xray"]] }, { listTestIds: ["xray", "pft"], notInMaster: "only", constants: { employeeType: "Permanent" } }),
+    ], ctx);
+    const e = (code: string) => r.employees.find((x) => x.code === code)!;
+    expect(e("AB1")).toMatchObject({ regimen: "full", assigned: ["xray", "pft"] });
+    expect(e("AB1").notes.join()).toMatch(/added by the rule/);
+    expect(e("AB2").assigned).toEqual(["audio"]);
+    expect(e("AB3")).toMatchObject({ regimen: "full", assigned: [] });
+    expect(e("10001")).toMatchObject({ regimen: "only", assigned: ["xray", "pft"] });
+    expect(e("10002")).toMatchObject({ regimen: "only", assigned: ["pft"] });
+    expect(e("10002").services.xray.final).toBe("COMPLETED");
+    expect(e("10001").fields.employeeType).toBe("Permanent");
+    expect(r.services.find((s) => s.testId === "pft")!.finalAssigned).toBe(3);
+  });
+});

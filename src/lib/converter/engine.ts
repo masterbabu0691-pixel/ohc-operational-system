@@ -34,6 +34,12 @@ export type SheetConfig = {
   notInMaster: "full" | "only";
   /** Same value for the whole sheet, e.g. plant = "Atladara", employeeType = "Contract". Used when the cell is empty. */
   constants: Partial<Record<FieldRole, string>>;
+  /**
+   * Client rule for this sheet (owner 03-12-2026, varies by client): a test also brings other tests,
+   * e.g. { xray: ["pft"] } = "X-ray also means PFT" (the client forgot to mark PFT). Applies only when the
+   * first test is REQUIRED for the row; never when it is done or not required. Confirmed by the Admin on screen.
+   */
+  alsoAdd?: Record<string, string[]>;
 };
 export type Decisions = {
   /** Row without a code → approved as the same person as this employee key. */
@@ -196,6 +202,8 @@ export function consolidate(sheets: RawSheet[], configs: SheetConfig[], ctx: Con
           if (!fields[col.role as FieldRole]) fields[col.role as FieldRole] = col.role === "dob" || col.role === "doj" ? (typeof v === "number" ? String(v) : s) : s;
         }
       }
+      for (const [from, tos] of Object.entries(cfg.alsoAdd ?? {}))
+        if (services[from]?.state === "REQUIRED") for (const to of tos) if (!services[to]) services[to] = { state: "REQUIRED", raw: `rule:${from}` };
       if (!fields.fullName) {
         const joined = [nameParts.firstName, nameParts.middleName, nameParts.lastName].filter(Boolean).join(" ");
         if (joined) fields.fullName = joined;
@@ -320,7 +328,11 @@ export function consolidate(sheets: RawSheet[], configs: SheetConfig[], ctx: Con
       } else if (states.has("REQUIRED") && states.has("NOT_REQUIRED")) {
         if (decided) { sr.final = decided; notes.push(`${testName(id)}: files disagreed – staff chose ${decided === "REQUIRED" ? "to do it" : "not to do it"}`); }
         else { sr.final = "CONFLICT"; issue("critical", "service-conflict", `${name || d.code}: ${testName(id)} is required in one file and not required in another – decide.`, sr.sources.map((x) => x.ref), d.key); }
-      } else if (states.has("REQUIRED")) sr.final = "REQUIRED";
+      } else if (states.has("REQUIRED")) {
+        sr.final = "REQUIRED";
+        const rule = sr.sources.find((x) => x.raw?.startsWith("rule:") && x.state === "REQUIRED");
+        if (rule && sr.sources.every((x) => x.raw?.startsWith("rule:"))) notes.push(`${testName(id)} added by the rule "${testName(rule.raw!.slice(5))} also means ${testName(id)}"`);
+      }
       else if (states.has("NOT_REQUIRED")) sr.final = "NOT_REQUIRED";
       else {
         sr.final = "UNKNOWN";
