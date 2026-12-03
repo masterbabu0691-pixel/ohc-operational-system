@@ -1,0 +1,32 @@
+# Start here next session (short handover – saves re-reading everything)
+
+**Written:** 03-12-2026 night. **Read this + PROJECT_STATUS.md only**, then continue.
+
+## Where things stand
+- **Live** (https://ohc-operational-system.vercel.app) = `main` @ `0786a88`, DB at migration **0025**. Untouched by today's work.
+- **All new work** is on branch **`feature/tests-per-employee`** (local only, NOT pushed), HEAD `8829b36`.
+- New migrations (branch only): **0026** tests per employee · **0027** converter / shifts / permissions / Zinc special · **0028** camp-based staff access.
+- **Demo** `D:/ohc-manual-test` = branch commit `c52edde`, demo DB at 0028. http://localhost:3000 · phones https://10.28.115.113:3443 · superadmin@test.vyora.local / superadmin@1234.
+
+## Built on the branch (all tested)
+Tests per employee (everyone / selected only, extras, HR requests, DOJ print) · Excel Converter v2 (5 steps, import into camp, NOCODE-C07-0001, contractors auto-created, "X-ray also means PFT" rule, forced "not in master" choice, review Excel) · own Excel via Pre-Registration ("Check-up = Only listed tests", Employee Type, code-less rows kept, template with camp test codes) · duty shifts 1st/2nd/Night/General + shift view (Coordinator, client HR, /shifts) · Super Admin permissions (converter, shift view, staff access approval) · any staff on any non-doctor desk · PFR follows its desk (+ Excel column) · age/sex/shift strip on every desk · xlsx 0.20.3 · camp-based staff access (assign, End duty, Allow again; Super Admin switch, off by default) · doctors can't add/remove tests.
+
+Last test run: unit 408 · camp access e2e 24/24 · converter+shifts 50/50 · tests per employee 29/29 · full regression 386/386.
+
+## Next steps
+1. Owner tests the demo (redo Atladara camp: permanent list = "Only these tests", DONE = X-ray only, contract file rule "X-ray also means PFT").
+2. On owner approval: Neon backup branch → apply 0026, 0027, 0028 to live (guarded apply script, never `source` env files) → merge branch to `main` → one push → smoke test live.
+3. Then owner's security list and the "later" list in PROJECT_STATUS.md.
+
+## How to run tests (test DB only – guarded against live)
+- Test server: `node <scratchpad>/start-ci.mjs <scratchpad>/ci-storage` (port 3100) after `npm run build`.
+- Fresh DB: `TEST_ENV_FILE=.env.ci` → `reset-test.mjs` → `seed-test.mjs` → apply 0008 0009 0010 0013 0017 0018 0021 0025 0026 0027 0028 (`apply-sql.mjs <root> split <file>`) → wait 16 s.
+- Suites: `scripts/test-env/e2e.mjs`, `tests-per-employee-e2e.mjs`, `converter-shifts-e2e.mjs`, `camp-staff-e2e.mjs`; unit `npx vitest run`. Run each suite on a FRESH DB.
+- Demo: `node <scratchpad>/demo.mjs build` / `start` (refuses any DB but the demo one).
+
+## Rules (never break)
+Push only to `main`, in batches, only after owner approval · never run tools against live (`ep-lucky-flower`) · never `source` .env files · never commit `docs/`, `samples/`, `files ohc client/` or env files · ask the owner before product decisions (use choice questions) · keep PROJECT_STATUS.md updated with IST time.
+
+## Files outside the project
+- `D:\Vyora-Samples\Vyora_Own_Excel_Sample.xlsx` – sample for writing your own Excel.
+- `D:\Vyora-Converter-Audit\` – SYSTEM_AUDIT.md, ATLADARA handover for ChatGPT, review ZIP.
