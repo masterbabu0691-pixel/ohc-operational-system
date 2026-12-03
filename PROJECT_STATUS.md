@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 03-12-2026 15:28 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 03-12-2026 17:37 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -35,7 +35,7 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 | 5 | Date of joining printed on summary + card only when the client option is on |
 | Tests | 368 unit · 386/386 regression · 29/29 feature checks · real Ekalbara files: 1,149 people imported, every test count exact |
 
-**Excel Converter v2 (resumed 03-12, branch only, one update with tests-per-employee):** decisions recorded (master = everyone, lists add tests, people only on lists: full check-up or only listed per list, NOCODE-C07-0001, contractor auto-created, master value wins, camp from list, import straight into camp, age column else DOB, employee type, Zinc = Special Test, access set by Super Admin, several packages per client = next update). Part 1 done: engine (`src/lib/converter/`, 14 tests; real Atladara files 594 people, every count exact). Next: converter screens (files, mapping, review/conflicts, employee table, counts), saved projects (30-day auto-delete), import into camp (NOCODE, contractors, employee type), rules in Lists & Content, Excel library update, Zinc special test, Coordinator can put ANY staff on any desk (e.g. PFT), PFR on its own desk works end to end, age next to Ht/Wt/BMI on every desk, then full tests + demo.
+**Excel Converter v2 + shift monitoring (branch only, one update with tests-per-employee):** DONE – engine; 5-step converter screen (files → sheets & columns → review → people → counts & import); import straight into the camp (exact tests per person, "only listed" for permanent staff, client rule "X-ray also means PFT", NOCODE-C07-0001, contractors auto-created, employee type, duty shift, Zinc special container); saved conversions (30-day auto-delete); review Excel. Shift-wise monitoring (1st / 2nd / Night / General, editable): switch per client (Super Admin / Admin / Coordinator), reception picks shift, shift view on Coordinator, client HR, /shifts. Super Admin gives "Excel converter" / "Shift monitoring" per user. Migration 0027. Real Atladara files imported to a test camp: contract 523 (X-ray 109, PFT 109, audio 76, zinc 36), permanent 71 (X-ray 63, PFT 71), 0 rejected. Tests: unit 400, converter+shifts e2e 36/36, tests-per-employee 29/29, regression 386/386. **Left:** Coordinator can put any staff on any desk; PFR on its own desk end to end; age next to Ht/Wt/BMI on every desk; Excel library security update; demo for owner review; then 0026+0027 on live (backup first) and merge.
 
 ## Pending
 **Owner – do first (security & ownership)**
