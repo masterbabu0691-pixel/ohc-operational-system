@@ -8,6 +8,7 @@ import { db } from "@/db";
 import { camps, employees, users } from "@/db/schema";
 import { getSession } from "@/lib/auth";
 import {
+  assignedDeskAllowed,
   canAccessClient,
   hasRole,
   isClientScoped,
@@ -271,7 +272,11 @@ async function deskFor(station: Station) {
 }
 
 export async function requireStationWrite(station: Station, campId: string) {
-  const user = await requireUser(stationWriteRoles(station, await deskFor(station)));
+  const user = await requireUser();
+  // role allowed at this desk, or a desk the Coordinator / Admin gave this staff member (0027)
+  if (!hasRole(user.role, stationWriteRoles(station, await deskFor(station))) && !assignedDeskAllowed(user, station)) {
+    throw new AuthError("FORBIDDEN", "You are not authorized to perform this action.");
+  }
   if (!technicianStationAllowed(user, station)) {
     throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);
   }
@@ -282,7 +287,11 @@ export async function requireStationWrite(station: Station, campId: string) {
 
 /** "Mark as Arrived" (queue management) — see stationArrivalRoles. */
 export async function requireStationArrival(station: Station, campId: string) {
-  const user = await requireUser(stationArrivalRoles(station, await deskFor(station)));
+  const user = await requireUser();
+  // role allowed at this desk, or a desk the Coordinator / Admin gave this staff member (0027)
+  if (!hasRole(user.role, stationArrivalRoles(station, await deskFor(station))) && !assignedDeskAllowed(user, station)) {
+    throw new AuthError("FORBIDDEN", "You are not authorized to perform this action.");
+  }
   if (!technicianStationAllowed(user, station)) {
     throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);
   }
@@ -292,7 +301,11 @@ export async function requireStationArrival(station: Station, campId: string) {
 }
 
 export async function requireStationRead(station: Station, campId: string) {
-  const user = await requireUser(stationReadRoles(station, await deskFor(station)));
+  const user = await requireUser();
+  // role allowed at this desk, or a desk the Coordinator / Admin gave this staff member (0027)
+  if (!hasRole(user.role, stationReadRoles(station, await deskFor(station))) && !assignedDeskAllowed(user, station)) {
+    throw new AuthError("FORBIDDEN", "You are not authorized to perform this action.");
+  }
   // A technician sees only the patients of their own desk(s) (owner 30-11-2026), not just saves.
   if (!technicianStationAllowed(user, station)) {
     throw new AuthError("FORBIDDEN", `Your account works ${technicianDesks(user).join(", ")}, not ${station}.`);

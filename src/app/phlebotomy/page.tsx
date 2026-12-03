@@ -1,6 +1,7 @@
 // src/app/phlebotomy/page.tsx
 "use client";
 
+import { PersonStrip } from "@/components/shared/PersonStrip";
 import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
@@ -941,6 +942,7 @@ export default function PhlebotomyStationPage() {
                       <div className="font-black text-[#002642] text-sm">{selectedEmp.fullName}</div>
                       <div className="text-slate-500 font-mono">UHID: {selectedEmp.uhid} | Code: {selectedEmp.empCode}</div>
                       <div className="text-indigo-700 font-bold mt-0.5">Agency: {selectedEmp.agencyName || "Direct Payroll"}</div>
+                      <PersonStrip p={selectedEmp} className="mt-1.5" />
                     </div>
                     <button type="button" onClick={handleToggleArrived} className={`px-3.5 py-1.5 text-white text-xs font-bold rounded-lg shadow-xs ${isArrived ? "bg-blue-600" : "bg-[#002642]"}`}>
                       {isArrived ? "Arrived" : "Mark As Arrived"}

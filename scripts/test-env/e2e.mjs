@@ -1066,8 +1066,10 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   S.tmt = tmtLogin.cookie;
   const mine = await call("desk-actions.myDesks", [], { cookie: S.tmt, path: "/desk" });
   check("Desk-staff login sees only its own desk", Array.isArray(mine.value) && mine.value.length === 1 && mine.value[0].code === T, JSON.stringify(mine.value));
-  const tmtPage = await fetch(baseUrl + "/nurse", { redirect: "manual", headers: { Cookie: S.tmt } });
-  check("Desk-staff login cannot open other desks' pages", tmtPage.status >= 300 && tmtPage.status < 400);
+  // 0027 (owner 03-12-2026): staff may be given any non-doctor desk, so desk PAGES open; the server still
+  // refuses to show or save other desks' patients unless the Coordinator gave that desk.
+  const tmtQueue = await call("clinical-actions.getStationEmployeesWithStatus", ["cmp_testA", "NURSING_STATION"], { cookie: S.tmt, path: "/nurse" });
+  check("Desk-staff login cannot work other desks (not given by the Coordinator)", !Array.isArray(tmtQueue.value) || tmtQueue.value.length === 0, JSON.stringify(tmtQueue.value).slice(0, 120));
   const tmtOnDental = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA1", "cmp_testA", D], { cookie: S.tmt, path: "/desk" });
   check("Desk-staff login is refused at another desk", refused(tmtOnDental) || !tmtOnDental.executed, tmtOnDental.value?.error);
   const tmtArr = await call("diagnostic-actions.markDiagnosticArrived", ["emp_testA1", "cmp_testA", T], { cookie: S.tmt, path: "/desk" });

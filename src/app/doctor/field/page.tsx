@@ -1,6 +1,7 @@
 // src/app/doctor/field/page.tsx
 "use client";
 
+import { PersonStrip } from "@/components/shared/PersonStrip";
 import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
@@ -405,6 +406,7 @@ export default function FieldDoctorPortal() {
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-teal-900 font-bold">
+                    <div>Age / Sex: {selectedEmp.age ? `${selectedEmp.age} y` : "-"} / {selectedEmp.gender ? selectedEmp.gender[0] : "-"}</div>
                     <div>Ht/Wt (Locked): {selectedEmp.heightCm || "-"}cm / {selectedEmp.weightKg || "-"}kg</div>
                     <div>BMI (Locked): {selectedEmp.bmi || "-"}</div>
                     <div>Active BP: {activeBpSys}/{activeBpDia} mmHg</div>

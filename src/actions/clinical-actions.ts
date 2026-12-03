@@ -404,6 +404,7 @@ export async function getStationEmployeesWithStatus(
         heightCm: employees.heightCm,
         weightKg: employees.weightKg,
         bmi: employees.bmi,
+        dutyShift: employees.dutyShift,
         labKitBarcode: employees.labKitBarcode,
         barcodeLocked: employees.barcodeLocked,
         bloodCollected: employees.bloodCollected,

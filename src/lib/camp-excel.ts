@@ -132,6 +132,7 @@ export async function buildCampExcel(campId: string, opts?: { watermark?: string
   ];
 
   const pkgStations = new Set(config.services.map((s) => s.station));
+  const hasPfr = config.services.some((s) => s.code === "SRV_PFR") || data.some((d) => d.card.cells.some((x) => x.label === "PFR"));
   const diagStations = [
     { st: "CHEST_XRAY", label: stationName(content, "CHEST_XRAY", "short") },
     { st: "SPIROMETRY_PFT", label: stationName(content, "SPIROMETRY_PFT", "short") },
@@ -293,6 +294,8 @@ export async function buildCampExcel(campId: string, opts?: { watermark?: string
       const group = col.id === "remarks" && !showFitness ? "REMARKS" : groupOf(col.id);
       if (col.id === "@diagStatus") {
         for (const x of diagStations) cols.push({ group, label: x.label, cell: (d) => c(st(d, x.st)) });
+        // 0027: Peak Flow value (from whichever desk did it) when this camp has the PFR test
+        if (hasPfr) cols.push({ group, label: "PFR (L/min)", cell: (d) => { const v = d.card.cells.find((x) => x.label === "PFR")?.value ?? ""; return c(v.replace(/ L\/min$/, "")); } });
       } else if (col.id === "@labValues") {
         labHead.forEach((h, k) => cols.push({ group, label: h, cell: (d) => labCells(d)[k] }));
       } else if (col.id === "@deskResults") {

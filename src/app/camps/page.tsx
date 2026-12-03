@@ -117,8 +117,14 @@ export default function CampsPage() {
           plant: String(row["Plant / Location"] ?? row["Plant"] ?? row["Location"] ?? ""),
           shift: String(row["Shift"] ?? ""),
           extraDetails: otherColumns(row),
+          // 0027: own Excel – "Check-up" = "Only listed tests" (e.g. permanent staff: only X-ray + PFT); employee type
+          onlyListed: /only/i.test(String(row["Check-up"] ?? row["Checkup"] ?? "")) || /^(N|NO)$/i.test(String(row["Regular check-up"] ?? "").trim()),
+          employeeType: String(row["Employee Type"] ?? row["Employee type"] ?? row["Type"] ?? "").trim(),
         }))
-        .filter((r) => r.empCode && r.fullName);
+        // A row with a name but no employee code is kept: it gets a temporary code NOCODE-C<camp>-0001 (never dropped).
+        .map((r) => (/^\(temporary code/i.test(r.empCode) ? { ...r, empCode: "" } : r))
+        .map((r) => (!r.empCode && r.fullName ? { ...r, noCode: true } : r))
+        .filter((r) => r.fullName);
 
       setParsedRows(formatted);
     };
@@ -127,7 +133,7 @@ export default function CampsPage() {
   };
 
   // Standard sheet: which columns are the known fields, which are Y/N test columns, which are kept as extra details.
-  const KNOWN_COLS = new Set(["Emp Code", "Employee Code", "emp_code", "Full Name", "Name", "full_name", "Age", "age", "Gender", "gender", "Department", "dept", "Designation", "role", "Agency", "Contractor", "Phone", "Mobile", "Blood Group", "blood_group", "Tests", "Assigned Tests", "Service Codes", "Validity (months)", "Validity Months", "Validity", "DOB", "Date of Birth", "DOJ", "Date of Joining", "Plant / Location", "Plant", "Location", "Shift", "Check note", "__rowNum__"]);
+  const KNOWN_COLS = new Set(["Emp Code", "Employee Code", "emp_code", "Full Name", "Name", "full_name", "Age", "age", "Gender", "gender", "Department", "dept", "Designation", "role", "Agency", "Contractor", "Phone", "Mobile", "Blood Group", "blood_group", "Tests", "Assigned Tests", "Service Codes", "Validity (months)", "Validity Months", "Validity", "DOB", "Date of Birth", "DOJ", "Date of Joining", "Plant / Location", "Plant", "Location", "Shift", "Check note", "Check-up", "Checkup", "Regular check-up", "Employee Type", "Employee type", "Type", "Camp", "__rowNum__"]);
   const isYN = (v: unknown) => /^(Y|N|YES|NO)?$/i.test(String(v ?? "").trim());
   const ynColumns = useRef<Set<string>>(new Set());
   const yesTestColumns = (row: Record<string, unknown>) => Object.keys(row).filter((k) => ynColumns.current.has(k) && /^(Y|YES)$/i.test(String(row[k] ?? "").trim()));
@@ -202,6 +208,11 @@ export default function CampsPage() {
         "Blood Group": "B+ve",
         "Tests": "SRV_XRAY, SRV_PFT",
         "Validity (months)": "",
+        "DOB": "15-06-1990",
+        "DOJ": "01-04-2015",
+        "Employee Type": "Contract",
+        "Shift": "General",
+        "Check-up": "Regular check-up + listed tests",
       },
       {
         "Emp Code": "TM-1002",
@@ -213,14 +224,31 @@ export default function CampsPage() {
         "Agency": "Apex Labor Services",
         "Phone": "9876543211",
         "Blood Group": "O+ve",
-        "Tests": "",
+        "Tests": "SRV_XRAY, SRV_PFT",
         "Validity (months)": 6,
+        "DOB": "",
+        "DOJ": "",
+        "Employee Type": "Permanent",
+        "Shift": "Night Shift",
+        "Check-up": "Only listed tests",
       },
     ];
 
     const ws = XLSX.utils.json_to_sheet(sampleData);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Employees");
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ["How to fill (only the first sheet is read)"],
+        ["Emp Code – keep exactly as the client gives it. Blank = a temporary code NOCODE-… is given (fill the real code at reception)."],
+        ["Tests – extra tests by code or name, comma separated (e.g. SRV_XRAY, SRV_PFT). Blank = the package's tests for everyone."],
+        ["Check-up – 'Only listed tests' = ONLY the tests in the Tests column (no regular check-up, e.g. permanent staff for X-ray + PFT). Blank or anything else = regular check-up + listed tests."],
+        ["Shift – 1st Shift / 2nd Shift / Night Shift / General (client words like A, B, C, G, 3, NIGHT are understood)."],
+        ["DOB / DOJ – DD-MM-YYYY or Excel dates. Age blank = worked out from DOB."],
+      ]),
+      "Read me"
+    );
     XLSX.writeFile(wb, "OHC_Employee_PreRegistration_Template.xlsx");
   };
 

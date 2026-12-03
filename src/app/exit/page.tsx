@@ -2,6 +2,7 @@
 // Exit / check-out desk. Anyone leaving with pending stations is recorded as ESCAPED.
 "use client";
 
+import { PersonStrip } from "@/components/shared/PersonStrip";
 import React, { useEffect, useRef, useState } from "react";
 import { LogOut, Search, CheckCircle2, AlertTriangle, RotateCcw, XCircle } from "lucide-react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -171,6 +172,7 @@ export default function ExitDeskPage() {
                 <div className="text-xs text-slate-500 font-mono">
                   {selected.uhid} · Emp {selected.empCode} · {selected.department || "No department"}
                 </div>
+                <PersonStrip p={selected} className="mt-1.5" />
               </div>
               {selected.exitStatus && (
                 <span

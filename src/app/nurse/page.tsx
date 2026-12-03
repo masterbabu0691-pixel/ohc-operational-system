@@ -1,6 +1,7 @@
 // src/app/nurse/page.tsx
 "use client";
 
+import { PersonStrip } from "@/components/shared/PersonStrip";
 import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
@@ -383,12 +384,8 @@ export default function NurseStationPage() {
                   </div>
                 )}
 
-                <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs flex items-center justify-between">
-                  <span className="font-bold text-teal-900">Reception Height, Weight & BMI:</span>
-                  <span className="font-mono font-bold text-teal-800">
-                    {selectedEmp.heightCm || "-"} cm / {selectedEmp.weightKg || "-"} kg (BMI: {selectedEmp.bmi || "-"})
-                  </span>
-                </div>
+                {/* Age, sex and reception's height / weight / BMI (owner 03-12-2026: on every desk) */}
+                <PersonStrip p={selectedEmp} />
 
                 {desk === "VITALS" ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

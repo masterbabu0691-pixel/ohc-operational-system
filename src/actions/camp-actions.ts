@@ -386,7 +386,12 @@ export async function bulkUploadEmployees(
             rowErrors.push(`Row ${lineNo} (${empCode}): test "${tok}" not found in the service catalogue (ignored).`);
           }
         }
-        if (extraIds.length > 0) assignedServiceIds = Array.from(new Set([...basePackageServiceIds, ...extraIds]));
+        // 0027: own Excel with a "Check-up" column = "Only listed tests" → only these tests (no regular check-up)
+        if (row.onlyListed && extraIds.length === 0) {
+          rowErrors.push(`Row ${lineNo} (${empCode}): only listed tests, but no known test is listed – not imported.`);
+          return;
+        }
+        if (extraIds.length > 0) assignedServiceIds = row.onlyListed ? Array.from(new Set(extraIds)) : Array.from(new Set([...basePackageServiceIds, ...extraIds]));
       }
 
       let personId: string;

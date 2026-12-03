@@ -181,6 +181,7 @@ export async function getStationQueue(campId: string, station: Station) {
         heightCm: employees.heightCm,
         weightKg: employees.weightKg,
         bmi: employees.bmi,
+        dutyShift: employees.dutyShift,
         labKitBarcode: employees.labKitBarcode,
         bloodCollected: employees.bloodCollected,
         urineCollected: employees.urineCollected,
@@ -195,19 +196,15 @@ export async function getStationQueue(campId: string, station: Station) {
       .leftJoin(agencies, eq(employees.agencyId, agencies.id))
       .where(and(eq(stationChecklist.campId, campId), eq(stationChecklist.station, station)))
       .orderBy(stationChecklist.arrivalStatus, employees.uhid);
-    // PFT desk: whose package includes Peak Flow (PFR) -> the desk shows a PFR box for them.
-    let pfrIds = new Set<string>();
-    if (station === "SPIROMETRY_PFT") {
-      const [config, pfr] = await Promise.all([
-        getCampServiceConfig(campId),
-        db.select({ id: services.id }).from(services).where(eq(services.code, PFR_CODE)),
-      ]);
-      pfrIds = new Set([...pfr.map((x) => x.id), ...config.services.filter((x) => x.code === PFR_CODE).map((x) => x.id)]);
-      // 0026: per person – PEFR (often for everyone) and spirometry (often for selected people) are separate tests.
-      const spiroIds = await spirometryServiceIds(config.services);
+    // The desk that does Peak Flow (PFR) – the PFT desk by default; the Super Admin may move PFR to another desk
+    // (0027) – shows a PFR box for people whose tests include it.
+    const pfr = await pfrSetup(campId);
+    if (station === pfr.station && !station.startsWith("DESK_")) {
+      // 0026: per person – PEFR (often for everyone) and the desk's other tests (often selected people) are separate.
+      const otherIds = await otherTestIdsAt(station, pfr.config.services);
       return rows.map(({ assignedServiceIds, ...r }) => {
-        const mine = visitTests(assignedServiceIds, config.serviceIds, config.optionalServiceIds);
-        return { ...r, needsPfr: mine.some((id) => pfrIds.has(id)), needsSpirometry: mine.some((id) => spiroIds.has(id)) };
+        const mine = visitTests(assignedServiceIds, pfr.config.serviceIds, pfr.config.optionalServiceIds);
+        return { ...r, needsPfr: mine.some((id) => pfr.ids.has(id)), needsSpirometry: mine.some((id) => otherIds.has(id)) };
       });
     }
     return rows.map(({ assignedServiceIds: _a, ...r }) => {
@@ -402,9 +399,9 @@ async function storeDiagnosticResult(
       // Lab results are the parameter values themselves; a written summary is optional there.
       // 0026: a person with PEFR only (no spirometry) is done with the PEFR value alone.
       const pefrOnly =
-        station === "SPIROMETRY_PFT" &&
+        station === (await pfrSetup(params.campId)).station &&
         String((params.structuredData as Record<string, unknown> | undefined)?.pfr ?? "").trim() !== "" &&
-        !(await hasSpirometryTest(params.employeeId, params.campId));
+        !(await hasOtherTestAt(params.employeeId, params.campId, station));
       if (!pefrOnly) throw new ValidationError("Enter the findings, or choose 'Done – attach report later'.");
     }
 
@@ -436,8 +433,8 @@ async function storeDiagnosticResult(
     // Phase 1: never invent a dangling service id; store NULL when the code is not catalogued.
     const serviceId = serviceRecord[0]?.id || null;
     const recordId = `diag_${nanoid(10)}`;
-    // PFT: the only structured value is Peak Flow (PFR, L/min); anything else is dropped.
-    if (station === "SPIROMETRY_PFT") {
+    // The PFR desk (PFT by default): the only structured value is Peak Flow (PFR, L/min); anything else is dropped.
+    if (station === "SPIROMETRY_PFT" || (!station.startsWith("DESK_") && station === (await pfrSetup(params.campId)).station)) {
       const raw = String((params.structuredData as Record<string, unknown> | undefined)?.pfr ?? "").trim();
       if (raw) {
         const n = Number(raw);
@@ -540,6 +537,7 @@ export async function getLabQueue(campId: string) {
           heightCm: employees.heightCm,
           weightKg: employees.weightKg,
           bmi: employees.bmi,
+          dutyShift: employees.dutyShift,
           assignedServiceIds: employees.assignedServiceIds,
           labKitBarcode: employees.labKitBarcode,
           bloodCollected: employees.bloodCollected,
@@ -1103,17 +1101,32 @@ export async function replaceDiagnosticFile(params: { recordId: string; oldFileI
   }
 }
 
-/** Spirometry tests = PFT-desk tests other than Peak Flow (PFR). */
-async function spirometryServiceIds(snapshot: { id: string; code: string; station: string }[]): Promise<Set<string>> {
-  const live = await db.select({ id: services.id, code: services.code }).from(services).where(eq(services.station, "SPIROMETRY_PFT"));
-  return new Set([...live, ...snapshot.filter((x) => x.station === "SPIROMETRY_PFT")].filter((x) => x.code !== PFR_CODE).map((x) => x.id));
+/** The camp's Peak Flow (PFR) test: its ids and the desk that does it (camp setup first, then the catalogue). */
+async function pfrSetup(campId: string) {
+  const [config, live] = await Promise.all([
+    getCampServiceConfig(campId),
+    db.select({ id: services.id, station: services.station }).from(services).where(eq(services.code, PFR_CODE)),
+  ]);
+  const snap = config.services.find((x) => x.code === PFR_CODE);
+  return {
+    config,
+    ids: new Set([...live.map((x) => x.id), ...config.services.filter((x) => x.code === PFR_CODE).map((x) => x.id)]),
+    station: (snap?.station ?? live[0]?.station ?? "SPIROMETRY_PFT") as string,
+  };
 }
 
-async function hasSpirometryTest(employeeId: string, campId: string): Promise<boolean> {
+/** Tests at a desk other than Peak Flow (e.g. spirometry at the PFT desk). */
+async function otherTestIdsAt(station: string, snapshot: { id: string; code: string; station: string }[]): Promise<Set<string>> {
+  const live = await db.select({ id: services.id, code: services.code }).from(services).where(eq(services.station, station as typeof services.$inferSelect.station));
+  return new Set([...live, ...snapshot.filter((x) => x.station === station)].filter((x) => x.code !== PFR_CODE).map((x) => x.id));
+}
+
+/** Does this person have a test at this desk besides Peak Flow? (No → the PFR value alone completes the desk.) */
+async function hasOtherTestAt(employeeId: string, campId: string, station: string): Promise<boolean> {
   const [cfg, emp] = await Promise.all([
     getCampServiceConfig(campId),
     db.select({ a: employees.assignedServiceIds }).from(employees).where(eq(employees.id, employeeId)).limit(1),
   ]);
-  const spiro = await spirometryServiceIds(cfg.services);
-  return visitTests(emp[0]?.a, cfg.serviceIds, cfg.optionalServiceIds).some((id) => spiro.has(id));
+  const other = await otherTestIdsAt(station, cfg.services);
+  return visitTests(emp[0]?.a, cfg.serviceIds, cfg.optionalServiceIds).some((id) => other.has(id));
 }

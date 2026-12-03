@@ -1,6 +1,7 @@
 // src/app/diagnostics/page.tsx
 "use client";
 
+import { PersonStrip } from "@/components/shared/PersonStrip";
 import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { IdentityCheckBanner } from "@/components/shared/IdentityCheckBanner";
 import { checkPdfIdentityMatch, readLabReportText } from "@/lib/lab-reader";
@@ -127,7 +128,8 @@ function DiagnosticsContent() {
         setSelectedCampId(campData[0].id);
       }
       const mine = (scope.desks || []).filter((d): d is StationKey => VALID_STATIONS.includes(d as StationKey));
-      if (scope.role === "DIAGNOSTIC_TECHNICIAN" && mine.length) {
+      // technicians, and other staff given a diagnostic desk by the Coordinator (0027), see only their desks
+      if (!["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR"].includes(scope.role) && mine.length) {
         setAllowedStations(mine);
         setActiveStation((cur) => (mine.includes(cur) ? cur : mine[0]));
       }
@@ -401,7 +403,7 @@ function DiagnosticsContent() {
       alert("Please click 'Mark As Arrived' before saving test results.");
       return;
     }
-    const needsPfr = activeStation === "SPIROMETRY_PFT" && Boolean(selectedEmp.needsPfr);
+    const needsPfr = Boolean(selectedEmp.needsPfr);
     // PEFR only (no spirometry for this person): the PEFR value is enough.
     const pefrOnly = needsPfr && selectedEmp.needsSpirometry === false;
     if (!attachLater && !findingsSummary.trim() && !(pefrOnly && pfr.trim())) {
@@ -431,7 +433,7 @@ function DiagnosticsContent() {
       capturedAfterCamp,
       templateFields: attachLater ? [] : tpl.templated,
       ...(attachLater ? {} : identityFields()),
-      ...(activeStation === "SPIROMETRY_PFT" && selectedEmp.needsPfr && pfr.trim() ? { structuredData: { pfr: pfr.trim() } } : {}),
+      ...(selectedEmp.needsPfr && pfr.trim() ? { structuredData: { pfr: pfr.trim() } } : {}),
     }], `${activeStation.replace(/_/g, " ")} – ${selectedEmp.fullName}`);
 
     setIsSaving(false);
@@ -699,13 +701,8 @@ function DiagnosticsContent() {
                   )}
                 </div>
 
-                {/* Reception Height, Weight & BMI Banner */}
-                <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs flex items-center justify-between">
-                  <span className="font-bold text-teal-900">Reception Height, Weight & BMI:</span>
-                  <span className="font-mono font-bold text-teal-800">
-                    {selectedEmp.heightCm || "-"} cm / {selectedEmp.weightKg || "-"} kg (BMI: {selectedEmp.bmi || "-"})
-                  </span>
-                </div>
+                {/* Age, sex and reception's height / weight / BMI (owner 03-12-2026: on every desk) */}
+                <PersonStrip p={selectedEmp} />
 
                 {selectedEmp.isLocked && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between text-xs">
@@ -862,7 +859,7 @@ function DiagnosticsContent() {
                       />
                       <TemplateNote on={tpl.isTemplated("findingsSummary")} onConfirm={() => tpl.touch("findingsSummary")} />
                     </div>
-                    {activeStation === "SPIROMETRY_PFT" && selectedEmp.needsPfr && (
+                    {selectedEmp.needsPfr && (
                       <div className="space-y-1">
                         <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">Peak Flow – PFR (L/min) *</label>
                         <input

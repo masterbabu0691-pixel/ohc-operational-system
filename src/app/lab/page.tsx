@@ -2,6 +2,7 @@
 // src/app/lab/page.tsx
 "use client";
 
+import { PersonStrip } from "@/components/shared/PersonStrip";
 import { IdentityCheckBanner } from "@/components/shared/IdentityCheckBanner";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -370,6 +371,7 @@ export default function LaboratoryQueuePage() {
                   <div>
                     <div className="font-black text-[#002642] text-sm">{selectedEmp.fullName}</div>
                     <div className="text-slate-500 font-mono">UHID: {selectedEmp.uhid} | Kit: {selectedEmp.labKitBarcode || "Not Scanned"}</div>
+                    <PersonStrip p={selectedEmp} className="mt-1.5" />
                   </div>
                   {selectedEmp.checklistStatus !== "COMPLETED" && (
                     <button

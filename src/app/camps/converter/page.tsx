@@ -23,7 +23,7 @@ import { notify } from "@/lib/notify";
 type Setup = Exclude<Awaited<ReturnType<typeof getConverterV2Setup>>, { error: string }>;
 type Project = NonNullable<Exclude<Awaited<ReturnType<typeof listConverterProjects>>, { error: string }>["projects"]>[number];
 type FileEntry = { id: string; name: string; size: number; fingerprint: string; sheets: RawSheet[] };
-type SheetUi = { headerSure: boolean };
+type SheetUi = { headerSure: boolean; /** owner 03-12: the "not in master" choice must be made on purpose (no silent default) */ notInMasterChosen?: boolean };
 
 const KIND_LABEL: Record<SheetKind, string> = {
   master: "Master list – everyone gets the regular check-up",
@@ -120,7 +120,7 @@ export default function ConverterPage() {
         const idx = h?.index ?? 0;
         const g = suggestFor(s, idx);
         const key = `${s.fileId}|${s.sheetName}`;
-        newUi[key] = { headerSure: h?.confidence === "high" };
+        newUi[key] = { headerSure: h?.confidence === "high", notInMasterChosen: Boolean(remembered?.notInMaster) };
         newConfigs.push({
           key, headerIndex: idx, columns: g.columns,
           kind: (s.rows.length ? (remembered?.kind as SheetKind) ?? g.kind : "ignore") as SheetKind,
@@ -209,8 +209,11 @@ export default function ConverterPage() {
     dob: e.dob, dateOfJoining: e.doj, plant: e.fields.plant ?? "", shift: e.fields.shift ?? "", extraDetails: e.extra,
     serviceIds: e.assigned, onlyListed: e.regimen === "only", noCode: !e.code, employeeType: e.fields.employeeType ?? "", dutyShift: e.fields.shift ?? "",
   });
+  /** People found only on this list (not on any master list) – they get the list's "not in master" choice. */
+  const listOnly = (key: string) => (result ? result.employees.filter((e) => !e.inMaster && !e.excluded && e.sources.some((x) => x.sheetKey === key)).length : 0);
   const doImport = async () => {
     if (!result || !setup) return;
+    if (unchosen.length) return alert(`Choose what people not in any master list get, for: ${unchosen.join(", ")} (step 2).`);
     const live = result.employees.filter((e) => !e.excluded);
     const noCamp = live.filter((e) => !e.campId).length;
     if (result.totals.blockingIssues) return alert("Resolve the red issues on the Review step first.");
@@ -250,7 +253,11 @@ export default function ConverterPage() {
   // ---------------------------------------------------------------- render
   if (denied) return <div className="p-6 text-sm text-slate-600">The Excel converter is available to the Super Admin and to people the Super Admin allows (Admin → Users → “Excel converter”). {denied}</div>;
   const live = result?.employees.filter((e) => !e.excluded) ?? [];
-  const blocking = result?.totals.blockingIssues ?? 0;
+  // Lists with people not in any master list whose choice was not made yet → block the import (owner 03-12-2026).
+  const unchosen = configs
+    .filter((c) => c.kind === "list" && listOnly(c.key) > 0 && !ui[c.key]?.notInMasterChosen)
+    .map((c) => sheets.find((x) => `${x.fileId}|${x.sheetName}` === c.key)?.fileName ?? c.key);
+  const blocking = (result?.totals.blockingIssues ?? 0) + unchosen.length;
 
   return (
     <div className="min-h-screen bg-slate-50 p-3 sm:p-6">
@@ -399,11 +406,13 @@ export default function ConverterPage() {
                           ))}
                         </div>
                         {c.kind === "list" && (
-                          <div className="flex flex-wrap items-center gap-3 pt-1">
-                            <span className="font-bold text-slate-600">People not in any master list:</span>
+                          <div className={`flex flex-wrap items-center gap-3 p-2 rounded-xl ${listOnly(c.key) ? "bg-amber-50 border border-amber-300" : ""}`}>
+                            <span className="font-bold text-slate-700">
+                              {listOnly(c.key) ? `${listOnly(c.key)} people on this list are not in any master list – they get:` : "People not in any master list get:"}
+                            </span>
                             {(["full", "only"] as const).map((v) => (
-                              <label key={v} className="inline-flex items-center gap-1">
-                                <input type="radio" checked={c.notInMaster === v} onChange={() => patch(c.key, { notInMaster: v })} />
+                              <label key={v} className="inline-flex items-center gap-1 font-bold">
+                                <input type="radio" checked={Boolean(ui[c.key]?.notInMasterChosen) && c.notInMaster === v} onChange={() => { patch(c.key, { notInMaster: v }); setUi((u) => ({ ...u, [c.key]: { ...u[c.key], headerSure: u[c.key]?.headerSure ?? true, notInMasterChosen: true } })); }} />
                                 {v === "full" ? "Regular check-up + these tests" : "Only these tests (no regular check-up)"}
                               </label>
                             ))}
@@ -425,7 +434,12 @@ export default function ConverterPage() {
                               </td>
                               <td className="py-1.5">
                                 {(col.role === "test" || col.role === "testStatus") ? (
-                                  <div className="flex flex-wrap gap-1">
+                                  <div className="flex flex-wrap gap-1 items-center">
+                                    {(col.testIds ?? []).length > 1 && t.records.some((r) => /^\s*(DONE|COMPLETED?)\s*$/i.test(String(r.cells[col.index] ?? ""))) && (
+                                      <span className="w-full text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                                        “DONE” here means ALL ticked tests are done ({(col.testIds ?? []).map(testName).join(" + ")}). If DONE means only one of them (e.g. X-ray done, PFT still due), untick the other.
+                                      </span>
+                                    )}
                                     {pkgTests.map((x) => (
                                       <button key={x.id} type="button" onClick={() => patchCol(c.key, col.index, { testIds: (col.testIds ?? []).includes(x.id) ? (col.testIds ?? []).filter((y) => y !== x.id) : [...(col.testIds ?? []), x.id] })} className={`px-1.5 py-0.5 rounded-full border text-[10px] ${(col.testIds ?? []).includes(x.id) ? "bg-emerald-600 text-white border-emerald-600" : "border-slate-300 text-slate-500"}`}>
                                         {x.name}
@@ -451,7 +465,16 @@ export default function ConverterPage() {
         {/* ------------------------------------------------ step 3: review */}
         {setup && result && step === 2 && (
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-            <div className="text-sm font-black text-[#002642]">Review – {result.issues.length} item(s){blocking ? ` · ${blocking} must be decided before import` : " · nothing blocks the import"}</div>
+            <div className="text-sm font-black text-[#002642]">Review – {result.issues.length + unchosen.length} item(s){blocking ? ` · ${blocking} must be decided before import` : " · nothing blocks the import"}</div>
+            {unchosen.map((f) => (
+              <div key={f} className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-xs flex flex-col sm:flex-row sm:items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <div className="flex-1">
+                  <b>{f}</b>: some people on this list are not in any master list. Choose in step 2 whether they get the <b>regular check-up + the list&apos;s tests</b> or <b>only the list&apos;s tests</b> (e.g. permanent staff for X-ray + PFT only).
+                </div>
+                <button onClick={() => setStep(1)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold">Go to step 2</button>
+              </div>
+            ))}
             {result.issues.filter((i) => !dismissed.includes(i.id + i.message)).map((i) => (
               <div key={i.id} className={`p-3 rounded-xl border text-xs space-y-2 ${i.severity === "critical" ? "border-rose-300 bg-rose-50" : i.severity === "high" ? "border-amber-300 bg-amber-50" : "border-slate-200"}`}>
                 <div className="flex items-start gap-2">

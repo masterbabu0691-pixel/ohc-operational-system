@@ -4,6 +4,7 @@
 // Used by /desk (own desk) and, later, as a tab inside an existing desk.
 "use client";
 
+import { PersonStrip } from "@/components/shared/PersonStrip";
 import { runOrQueue } from "@/lib/save-queue";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, CheckCircle2, Lock, Paperclip, Search, Upload } from "lucide-react";
@@ -264,6 +265,7 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
               <div>
                 <div className="font-black text-[#002642] text-sm">{selected.fullName}</div>
                 <div className="text-slate-500 font-mono">UHID: {selected.uhid} | Code: {selected.empCode}</div>
+                <PersonStrip p={selected} className="mt-1.5" />
                 <div className="text-slate-500">{[selected.age ? `${selected.age} y` : "", selected.gender ?? ""].filter(Boolean).join(" · ")}</div>
               </div>
               {!isDone && (

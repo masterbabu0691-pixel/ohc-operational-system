@@ -84,6 +84,19 @@ check("Employee type and duty shift saved (C → Night Shift, 1 → 1st Shift)",
 r = await call("camp-actions.bulkUploadEmployees", ["cmp_cv", "cli_testA", rows.slice(0, 2), { fromConverter: true }], coord, "/camps/converter");
 check("Importing again skips people already in the camp", r.value?.success && r.value?.count === 0 && r.value?.skippedExisting === 2, JSON.stringify(r.value));
 
+// ---- 2b. own Excel through Pre-Registration (no converter): Check-up "Only listed tests" + code-less row
+r = await call("camp-actions.bulkUploadEmployees", ["cmp_cv", "cli_testA", [
+  { empCode: "OWN-1", fullName: "Own Permanent One", gender: "MALE", age: 41, tests: "SRV_XRAY, SRV_PFT", onlyListed: true, employeeType: "Permanent" },
+  { empCode: "OWN-2", fullName: "Own Contract Two", gender: "MALE", age: 30, tests: "SRV_XRAY", employeeType: "Contract" },
+  { empCode: "", noCode: true, fullName: "Own No Code Three", gender: "FEMALE", age: 25, tests: "" },
+]], rec, "/camps");
+const own = await q(`select emp_code, assigned_service_ids a, employee_type t from employees where camp_id='cmp_cv' and (emp_code like 'OWN-%' or full_name like 'Own %') order by emp_code`);
+const ob = (c) => own.find((x) => x.emp_code === c);
+check("Own Excel: 'Only listed tests' = X-ray + PFT only (no regular check-up)", r.value?.success && sorted(ob("OWN-1")?.a) === sorted(["srv_xray", "srv_pft"]) && ob("OWN-1")?.t === "Permanent", JSON.stringify([r.value, own]));
+check("Own Excel: blank check-up = regular check-up + X-ray", sorted(ob("OWN-2")?.a) === sorted([...everyone, "srv_xray"]), JSON.stringify(ob("OWN-2")));
+check("Own Excel: row without a code is kept with a temporary code (never dropped)", own.some((x) => /^NOCODE-C\d{2}-\d{4}$/.test(x.emp_code)), JSON.stringify(own.map((x) => x.emp_code)));
+await q(`delete from employees where camp_id='cmp_cv' and (emp_code like 'OWN-%' or full_name like 'Own %')`);
+
 // ---- 3. shift monitoring
 const empId = async (code) => (await q(`select id from employees where camp_id='cmp_cv' and emp_code=$1`, [code]))[0].id;
 r = await call("clinical-actions.receptionCheckIn", [{ employeeId: await empId("CV-2"), campId: "cmp_cv", heightCm: "160", weightKg: "55", expectNew: true }], rec, "/reception");
@@ -125,6 +138,47 @@ r = await call("shift-actions.getShiftMonitor", ["cmp_cv"], nurse, "/shifts");
 check("…after the Super Admin gives 'Shift monitoring', the nurse sees it", Array.isArray(r.value?.people), JSON.stringify(r.value).slice(0, 200));
 const page = await fetch(base + "/shifts", { headers: { Cookie: nurse }, redirect: "manual" });
 check("The /shifts page opens for the nurse", page.status === 200, String(page.status));
+
+// ---- 3b. any staff on any desk (Coordinator)
+let qn = await call("diagnostic-actions.getStationQueue", ["cmp_cv", "SPIROMETRY_PFT"], nurse, "/diagnostics");
+check("A nurse cannot open the PFT desk queue before being given the desk", !Array.isArray(qn.value) || qn.value.length === 0);
+r = await call("admin-actions.assignTechnicianDesks", [{ userId: "usr_t_nurse", assignedStation: "", extraStations: ["FIELD_DOCTOR_EXAM"] }], coord, "/coordinator");
+check("A doctor desk can never be given to a nurse", r.value?.success === false && /doctor/i.test(r.value?.error ?? ""), JSON.stringify(r.value));
+r = await call("admin-actions.assignTechnicianDesks", [{ userId: "usr_t_nurse", assignedStation: "", extraStations: ["SPIROMETRY_PFT"] }], coord, "/coordinator");
+check("Coordinator puts the nurse on the PFT desk", r.value?.success, JSON.stringify(r.value));
+await wait(16000);
+qn = await call("diagnostic-actions.getStationQueue", ["cmp_cv", "SPIROMETRY_PFT"], nurse, "/diagnostics");
+check("…the nurse now sees the PFT queue", Array.isArray(qn.value) && qn.value.some((x) => x.empCode === "CV-1" || x.empCode === nocode.emp_code), JSON.stringify(qn.value).slice(0, 200));
+const pg = await fetch(base + "/diagnostics?station=SPIROMETRY_PFT", { headers: { Cookie: nurse }, redirect: "manual" });
+check("…and can open the Diagnostics page", pg.status === 200, String(pg.status));
+qn = await call("diagnostic-actions.getStationQueue", ["cmp_cv", "ECG"], nurse, "/diagnostics");
+check("…but not a desk she was not given (ECG)", !Array.isArray(qn.value) || qn.value.length === 0);
+await call("admin-actions.assignTechnicianDesks", [{ userId: "usr_t_nurse", assignedStation: "", extraStations: [] }], coord, "/coordinator");
+
+// ---- 3c. PFR on its own desk (Super Admin moved Peak Flow to the ECG desk for this camp)
+const pfrSvc = (await q(`select id, code, name, station, main_category, sub_category, schema_definition from services where code='SRV_PFR'`))[0];
+await q(`delete from diagnostic_records where camp_id='cmp_pfr'`); await q(`delete from station_checklist where camp_id='cmp_pfr'`);
+await q(`delete from employees where camp_id='cmp_pfr'`); await q(`delete from camps where id='cmp_pfr'`);
+const pkgSvcs = await q(`select id, code, name, station, main_category "mainCategory", sub_category "subCategory", schema_definition "schemaDefinition", is_active "isActive" from services where id = any($1)`, [["srv_vitals", "srv_ecg", pfrSvc.id]]);
+const moved = pkgSvcs.map((x) => (x.code === "SRV_PFR" ? { ...x, station: "ECG" } : x));
+await q(`insert into camps (id, client_id, package_id, name, location, start_date, end_date, status, config_snapshot, snapshot_at) values ('cmp_pfr','cli_testA','pkg_testA','PFR Camp','X', current_date, current_date, 'ACTIVE', $1::jsonb, now())`,
+  [JSON.stringify({ ...snap, serviceIds: ["srv_vitals", "srv_ecg", pfrSvc.id], optionalServiceIds: ["srv_ecg"], services: moved })]);
+await wait(1000);
+r = await call("camp-actions.bulkUploadEmployees", ["cmp_pfr", "cli_testA", [{ empCode: "PF-1", fullName: "Pf Only One", gender: "MALE", age: 33, serviceIds: [pfrSvc.id], onlyListed: true }], { fromConverter: true }], coord, "/camps/converter");
+const pf1 = (await q(`select id from employees where camp_id='cmp_pfr' and emp_code='PF-1'`))[0]?.id;
+r = await call("clinical-actions.receptionCheckIn", [{ employeeId: pf1, campId: "cmp_pfr", heightCm: "170", weightKg: "68", expectNew: true, dutyShift: "General" }], rec, "/reception");
+const pfDesks = (await q(`select station from station_checklist where employee_id=$1`, [pf1])).map((x) => x.station);
+check("PFR moved to the ECG desk: the person gets the ECG desk (no PFT desk)", r.value?.success && pfDesks.includes("ECG") && !pfDesks.includes("SPIROMETRY_PFT"), JSON.stringify([r.value, pfDesks]));
+await call("diagnostic-actions.markDiagnosticArrived", [pf1, "cmp_pfr", "ECG"], coord, "/diagnostics");
+const eq2 = await call("diagnostic-actions.getStationQueue", ["cmp_pfr", "ECG"], coord, "/diagnostics");
+const row = (eq2.value ?? []).find((x) => x.employeeId === pf1);
+check("ECG desk shows the PFR box for this person (PFR only)", row?.needsPfr === true && row?.needsSpirometry === false, JSON.stringify(row));
+r = await call("diagnostic-actions.saveDiagnosticResult", [{ employeeId: pf1, campId: "cmp_pfr", station: "ECG", serviceCode: "SRV_PFR", findingsSummary: "", isAbnormal: false, structuredData: { pfr: "432" } }], coord, "/diagnostics");
+check("PFR value alone completes the desk", r.value?.success, JSON.stringify(r.value));
+const card = (await (await fetch(`${base}/print/card?camp=cmp_pfr&ids=${pf1}`, { headers: { Cookie: sa } })).text()).replace(/<!-- -->/g, "");
+check("Health card prints PFR 432 L/min (read from the ECG desk)", card.includes("432 L/min"), card.length);
+const card2 = (await (await fetch(`${base}/print/card?camp=cmp_pfr&ids=${pf1}`, { headers: { Cookie: sa } })).text()).replace(/<!-- -->/g, "");
+check("Card shows the person's age", /33 Y/.test(card2));
 
 // ---- 4. saved conversions
 r = await call("converter-v2-actions.saveConverterProject", [{ clientId: "cli_testA", name: "CV test", state: { files: [], configs: [] } }], coord, "/camps/converter");

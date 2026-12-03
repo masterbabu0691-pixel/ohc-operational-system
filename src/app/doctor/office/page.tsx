@@ -489,8 +489,8 @@ export default function OfficeDoctorPortal() {
 
   const results = dossier && emp && (
     <div className={isDesktop ? "" : "space-y-2"}>
-      <Block desk={isDesktop} title="Vitals" summary={`BP ${bp} · BMI ${emp.bmi || "–"}`}>
-        BP <b>{bp}</b> · Pulse <b>{emp.doctorPulseBpm || emp.nursePulseBpm || "–"}</b> · SpO2 <b>{emp.doctorSpo2 || emp.nurseSpo2 || "–"}</b> · Ht{" "}
+      <Block desk={isDesktop} title="Vitals" summary={`${emp.age ? `${emp.age} y · ` : ""}BP ${bp} · BMI ${emp.bmi || "–"}`}>
+        Age <b>{emp.age ? `${emp.age} y` : "–"}</b> · Sex <b>{emp.gender ? emp.gender[0] + emp.gender.slice(1).toLowerCase() : "–"}</b> · BP <b>{bp}</b> · Pulse <b>{emp.doctorPulseBpm || emp.nursePulseBpm || "–"}</b> · SpO2 <b>{emp.doctorSpo2 || emp.nurseSpo2 || "–"}</b> · Ht{" "}
         <b>{emp.heightCm || "–"}</b> cm · Wt <b>{emp.weightKg || "–"}</b> kg · BMI <b>{emp.bmi || "–"}</b>
         {emp.doctorVitalsRewritten ? <span className="ml-1 text-[10px] text-amber-700">(re-measured by doctor)</span> : null}
         <button type="button" onClick={() => setShowEdit((v) => !v)} className="ml-2 text-[10px] font-bold text-[#008C8C] underline">

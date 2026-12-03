@@ -207,6 +207,15 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
     codeOf.set(s.id, s.code);
   }
   const libByKey = new Map(library.map((p) => [p.canonicalKey, p]));
+  // 0027: Peak Flow (PFR) is read from the desk that does it in this camp (the PFT desk unless the Super Admin moved it).
+  const pfrStation = campConfig.services.find((x) => x.code === "SRV_PFR")?.station ?? live.find((x) => x.code === "SRV_PFR")?.station ?? "SPIROMETRY_PFT";
+  const pfrOf = (rec: { structuredData?: unknown } | undefined): string | undefined => {
+    const d = (rec?.structuredData ?? {}) as Record<string, unknown>;
+    if (d.pfr !== undefined && String(d.pfr).trim()) return String(d.pfr);
+    // a desk added in settings: its PFR / PEFR / peak-flow field
+    const k = Object.keys(d).find((x) => /pfr|pefr|peak/i.test(x));
+    return k && String(d[k]).trim() ? String(d[k]) : undefined;
+  };
 
   const out: SummaryData[] = [];
   for (const { e, agencyName } of emps) {
@@ -271,7 +280,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
     add("CHEST_XRAY", nm("CHEST_XRAY", "short"));
     add("ECG", nm("ECG", "short"));
     add("SPIROMETRY_PFT", nm("SPIROMETRY_PFT", "short"));
-    const pfrVal = (latest.get("SPIROMETRY_PFT")?.structuredData as Record<string, string> | undefined)?.pfr;
+    const pfrVal = pfrOf(latest.get(pfrStation)) ?? (pfrStation !== "SPIROMETRY_PFT" ? pfrOf(latest.get("SPIROMETRY_PFT")) : undefined);
     if (pfrVal || pkgIds.some((id) => codeOf.get(id) === "SRV_PFR")) {
       diagCells.push({ label: "PFR", value: pfrVal ? `${pfrVal} L/min` : "Not done" });
     }

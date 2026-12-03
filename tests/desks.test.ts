@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanDesk, deskCodeFromName, deskProblems, evaluateDeskValues, isCustomStation, normalizeDesksConfig } from "@/lib/desks";
-import { canAccessPath, stationReadRoles, stationWriteRoles, technicianStationAllowed } from "@/lib/policy";
+import { canAccessPath, stationReadRoles, stationWriteRoles, technicianStationAllowed, assignedDeskAllowed } from "@/lib/policy";
 
 const dental = cleanDesk(
   {
@@ -82,7 +82,14 @@ describe("who may work at a desk added in settings", () => {
     expect(technicianStationAllowed({ role: "DESK_STAFF", assignedStation: "DESK_TMT" }, "DESK_DENTAL_CHECK_UP")).toBe(false);
     expect(technicianStationAllowed({ role: "DESK_STAFF", assignedStation: null }, "DESK_TMT")).toBe(false);
     expect(canAccessPath("DESK_STAFF", "/desk")).toBe(true);
-    expect(canAccessPath("DESK_STAFF", "/nurse")).toBe(false);
+    // 0027 (owner 03-12-2026): staff may be given any non-doctor desk, so the desk PAGES open; the server
+    // still lets them work only the desks they were given:
+    expect(canAccessPath("DESK_STAFF", "/nurse")).toBe(true);
+    expect(technicianStationAllowed({ role: "DESK_STAFF", assignedStation: "DESK_TMT" }, "NURSING_STATION")).toBe(false);
+    expect(assignedDeskAllowed({ role: "DESK_STAFF", assignedStation: "DESK_TMT", extraStations: ["SPIROMETRY_PFT"] }, "SPIROMETRY_PFT")).toBe(true);
+    expect(assignedDeskAllowed({ role: "NURSE", assignedStation: null, extraStations: ["SPIROMETRY_PFT"] }, "SPIROMETRY_PFT")).toBe(true);
+    expect(assignedDeskAllowed({ role: "NURSE", assignedStation: null, extraStations: ["FIELD_DOCTOR_EXAM"] }, "FIELD_DOCTOR_EXAM")).toBe(false);
+    expect(assignedDeskAllowed({ role: "FIELD_DOCTOR", assignedStation: null, extraStations: ["SPIROMETRY_PFT"] }, "SPIROMETRY_PFT")).toBe(false);
     expect(canAccessPath("DESK_STAFF", "/admin")).toBe(false);
   });
 

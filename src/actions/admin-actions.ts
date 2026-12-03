@@ -32,6 +32,8 @@ import {
   COORDINATOR_ROLES,
   DESK_ASSIGN_ROLES,
   EXTRA_PERMISSIONS,
+  DESK_ASSIGNABLE_ROLES,
+  isDoctorStation,
   OVERSIGHT_READ_ROLES,
   canManageUser,
   isClientScoped,
@@ -217,10 +219,11 @@ export async function getTechnicianDesks() {
   try {
     await requireUser(DESK_ASSIGN_ROLES);
     return await db
-      .select({ id: users.id, name: users.name, email: users.email, assignedStation: users.assignedStation, extraStations: users.extraStations, isActive: users.isActive })
+      .select({ id: users.id, name: users.name, email: users.email, role: users.role, assignedStation: users.assignedStation, extraStations: users.extraStations, isActive: users.isActive })
       .from(users)
-      .where(eq(users.role, "DIAGNOSTIC_TECHNICIAN"))
-      .orderBy(users.name);
+      // 0027: every staff member who can be put on a desk (technicians, nurses, phlebotomy, lab, reception, desk staff)
+      .where(inArray(users.role, [...DESK_ASSIGNABLE_ROLES]))
+      .orderBy(users.role, users.name);
   } catch {
     return [];
   }
@@ -240,10 +243,23 @@ export async function assignTechnicianDesks(input: { userId: string; assignedSta
         .where(eq(users.id, input.userId))
         .limit(1)
     )[0];
-    if (!target || target.role !== "DIAGNOSTIC_TECHNICIAN") throw new ValidationError("Desks can be changed here only for diagnostic technicians.");
-    const assignedStation = await assertKnownStation(String(input.assignedStation || ""));
-    const extraStations = await cleanExtraDesks(input.extraStations ?? [], assignedStation);
-    await db.update(users).set({ assignedStation, extraStations }).where(eq(users.id, target.id));
+    if (!target || !DESK_ASSIGNABLE_ROLES.includes(target.role)) throw new ValidationError("Desks can be given here only to staff (not doctors or admins).");
+    let assignedStation: string | null;
+    let extraStations: string[];
+    if (target.role === "DIAGNOSTIC_TECHNICIAN") {
+      assignedStation = await assertKnownStation(String(input.assignedStation || ""));
+      extraStations = await cleanExtraDesks(input.extraStations ?? [], assignedStation);
+    } else {
+      // Other staff keep their own work (and main desk, if any); these are the EXTRA desks they may also work.
+      assignedStation = target.assignedStation ?? null;
+      extraStations = [];
+      for (const d of Array.isArray(input.extraStations) ? input.extraStations : []) {
+        const code = await assertKnownStation(String(d));
+        if (isDoctorStation(code)) throw new ValidationError("Doctor desks can only be worked by doctors.");
+        if (code !== assignedStation && !extraStations.includes(code)) extraStations.push(code);
+      }
+    }
+    await db.update(users).set({ assignedStation: assignedStation as Station | null, extraStations }).where(eq(users.id, target.id));
     forgetCachedUser(target.id);
     await writeAudit(actor, {
       action: "TECHNICIAN_DESKS_CHANGED",
