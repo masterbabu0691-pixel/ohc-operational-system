@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 03-12-2026 09:23 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 03-12-2026 09:48 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -32,9 +32,10 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 | 2 | Client Manager switch + print-DOJ option; reception tags; "Tests for this person" panel; HR "Request test change" → Vyora approves; client Excel "Not advised" + Test_Counts sheet |
 | 3 | Excel Converter `/camps/converter` (client files in any layout → Vyora standard sheet; runs in the browser) |
 | 4 | Converter word fix (Audiometry no longer picked SGPT); request inbox on Coordinator screen |
-| Tests | 368 unit · 386/386 regression · 27/27 feature checks · real Ekalbara files: 1,149 people imported, every test count exact |
+| 5 | Date of joining printed on summary + card only when the client option is on |
+| Tests | 368 unit · 386/386 regression · 29/29 feature checks · real Ekalbara files: 1,149 people imported, every test count exact |
 
-**Left on this feature:** print DOJ on summary/card when the client option is on · update the demo for owner review · after approval: 0026 on live (backup first) + merge to `main`.
+**Left on this feature:** owner tries it on the demo · after approval: 0026 on live (backup first) + merge to `main`.
 
 ## Pending
 **Owner – do first (security & ownership)**
@@ -65,6 +66,6 @@ Password manager + MFA · second admin · hosting plan decision · email sender 
 Push only to `main` and in batches (each push = a Vercel build) · never protect the production domain in Deployment Protection · never `source` env files in bash (test tools fell back to live once – guarded now).
 
 ## Running on this PC
-* Demo `D:/ohc-manual-test` (on `0f9281d` + 0024): http://localhost:3000 · phones https://10.28.115.113:3443 (running)
+* Demo `D:/ohc-manual-test` (on feature branch `4d34b3d`, demo DB at 0026): http://localhost:3000 · phones https://10.28.115.113:3443 (running)
 * Camp server (own copy `D:/ohc-camp-server`, older version): http://localhost:3200 – holds **LOAD TEST Site A** (not running now)
 * PC address changes with the hotspot – check with `ipconfig`.
