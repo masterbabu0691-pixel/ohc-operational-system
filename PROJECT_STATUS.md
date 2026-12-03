@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 03-12-2026 09:48 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 03-12-2026 10:34 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -35,7 +35,7 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 | 5 | Date of joining printed on summary + card only when the client option is on |
 | Tests | 368 unit · 386/386 regression · 29/29 feature checks · real Ekalbara files: 1,149 people imported, every test count exact |
 
-**Left on this feature:** owner tries it on the demo · after approval: 0026 on live (backup first) + merge to `main`.
+**Excel Converter PAUSED (owner, 03-12):** owner will come back with the actual process. Read-only audit + review ZIP in `D:\Vyora-Converter-Audit\` (open issues listed there, none fixed yet). Nothing of this branch goes live until then.
 
 ## Pending
 **Owner – do first (security & ownership)**
