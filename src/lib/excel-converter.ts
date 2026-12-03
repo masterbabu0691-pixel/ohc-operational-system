@@ -58,17 +58,25 @@ export function testWordsFor(t: { name: string; code: string; station?: string }
   const entries = Object.entries(DEFAULT_TEST_WORDS);
   const byKey =
     entries.find(([k]) => norm(t.code).replace(/^SRV/, "") === norm(k) || norm(t.code).includes(norm(k))) ??
-    entries.find(([k, w]) => w.some((x) => norm(t.name).includes(norm(x)) && norm(x).length >= 3)) ??
+    // whole words of the test name only ("PTA" must not match inside "SGPT ALT")
+    entries.find(([, w]) => w.some((x) => words(t.name).includes(norm(x)) || norm(t.name) === norm(x))) ??
     entries.find(([k]) => k === t.station);
   return Array.from(new Set([...base, ...(byKey?.[1] ?? []), ...extra].map(norm).filter((w) => w.length >= 2)));
 }
 
 /** Tests named in a text: "X-RAY+PFT", "S-ZINC", "X-RAY & PFT", "AUDIOMETRY". */
 export function testsInText(text: unknown, tests: TestDef[]): string[] {
-  const parts = String(text ?? "").toUpperCase().split(/[+/&,;]| AND /).map(norm).filter(Boolean);
+  const raw = String(text ?? "").toUpperCase().split(/[+/&,;]| AND /).filter((x) => norm(x));
   const out = new Set<string>();
-  for (const p of parts) {
-    for (const t of tests) if (t.words.some((w) => p === w || (w.length >= 3 && p.includes(w)))) out.add(t.id);
+  for (const r of raw) {
+    const p = norm(r);
+    // whole words and runs of up to 4 words ("X RAY" -> XRAY, "SITE EMPLOYEES X-RAY PFT LIST" -> XRAY, PFT);
+    // a long word (5+ letters) may also sit inside ("SERUMZINCTEST" contains "SERUMZINC"). Short words never match
+    // inside other words ("PTA" is not in "SGPT ALT").
+    const tok = words(r);
+    const grams = new Set<string>([p]);
+    for (let i = 0; i < tok.length; i++) for (let n = 1; n <= 4 && i + n <= tok.length; n++) grams.add(tok.slice(i, i + n).join(""));
+    for (const t of tests) if (t.words.some((w) => grams.has(w) || (w.length >= 5 && p.includes(w)))) out.add(t.id);
   }
   return Array.from(out);
 }

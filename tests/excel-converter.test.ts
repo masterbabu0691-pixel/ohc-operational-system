@@ -83,3 +83,13 @@ describe("converter", () => {
     expect(std.body.find((b) => b[0] === "ABC0001")?.[xi]).toBe("Y");
   });
 });
+
+describe("no false matches", () => {
+  it("AUDIOMETRY never means SGPT (PTA inside SGPT ALT)", () => {
+    const more = [...cat, { id: "sgpt", name: "SGPT (ALT)", code: "SRV_SGPT", station: "PATHOLOGY_LAB" }, { id: "sgot", name: "SGOT (AST)", code: "SRV_SGOT", station: "PATHOLOGY_LAB" }];
+    const t2: TestDef[] = more.map((t) => ({ id: t.id, name: t.name, code: t.code, words: testWordsFor(t) }));
+    expect(testsInText("AUDIOMETRY", t2)).toEqual(["audio"]);
+    expect(testsInText("SGPT", t2)).toEqual(["sgpt"]);
+    expect(testsInText("X-RAY+PFT/AUDIOMETRY/S-ZINC", t2).sort()).toEqual(["audio", "pft", "xray", "zinc"]);
+  });
+});

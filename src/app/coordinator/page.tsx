@@ -19,6 +19,7 @@ import { EmailReportsPanel } from "@/components/coordinator/EmailReportsPanel";
 import { TechnicianDesksPanel } from "@/components/coordinator/TechnicianDesksPanel";
 
 import { VisitTestsPanel } from "@/components/shared/VisitTestsPanel";
+import { TestRequestsInbox } from "@/components/shared/TestRequestsInbox";
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -159,6 +160,7 @@ export default function CampCoordinatorPage() {
         {/* Phase 2: real-time escaped / missing employees per station */}
         {selectedCampId ? (
           <>
+            <TestRequestsInbox />
             <LiveStationBoard campId={selectedCampId} />
             <CampCompletionPanel campId={selectedCampId} />
             <EmailReportsPanel campId={selectedCampId} />
