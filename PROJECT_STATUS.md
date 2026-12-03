@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 02-12-2026 16:04 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 03-12-2026 09:23 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -24,6 +24,17 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 | **Heavy-load test** | 6 camps / 4 companies / 55 logins at once → 0 errors; fixed sign-off serial clash, slow logins (bcrypt → scrypt, passwords upgrade on sign-in), UHID taken last inside check-in, duplicate errors logged. Report: `D:\Vyora-Load-Test-Report-02-12-2026.pdf` |
 | Source ZIP | `D:\Vyora-OHC-System-Source-02-12-2026.zip` (no secrets, no patient data) |
 | **Handover docs** | 33 files in `docs/production-handover/` (overview, architecture + diagrams, database, API, roles, SOPs, offline camp, sync, deployment, env vars, backup, DR, security audit, privacy, testing, known bugs, troubleshooting, costs, manuals, developer handover, monitoring, changelog, roadmap, clinical audit, incident response, account inventory) |
+
+## In progress 03-12-2026 – "Tests per employee" (branch `feature/tests-per-employee`, NOT live, not pushed)
+| Part | What |
+|---|---|
+| 1 | Migration 0026; each test "for everyone" or "selected only"; per-person plan; change log (who/why, EXTRA); blood group declared vs lab (mismatch flag) |
+| 2 | Client Manager switch + print-DOJ option; reception tags; "Tests for this person" panel; HR "Request test change" → Vyora approves; client Excel "Not advised" + Test_Counts sheet |
+| 3 | Excel Converter `/camps/converter` (client files in any layout → Vyora standard sheet; runs in the browser) |
+| 4 | Converter word fix (Audiometry no longer picked SGPT); request inbox on Coordinator screen |
+| Tests | 368 unit · 386/386 regression · 27/27 feature checks · real Ekalbara files: 1,149 people imported, every test count exact |
+
+**Left on this feature:** print DOJ on summary/card when the client option is on · update the demo for owner review · after approval: 0026 on live (backup first) + merge to `main`.
 
 ## Pending
 **Owner – do first (security & ownership)**
