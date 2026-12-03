@@ -4,7 +4,7 @@
 
 import React, { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { Clock3, LogOut } from "lucide-react";
+import { Clock3, FileSpreadsheet, LogOut } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { waitingCount } from "@/lib/save-queue";
 
@@ -41,6 +41,11 @@ export function SessionChip() {
         {(me.extraPermissions ?? []).includes("shift_view") && !pathname.startsWith("/shifts") && (
           <a href="/shifts" className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-1 font-bold text-[#002642]">
             <Clock3 className="h-3 w-3" /> Shifts
+          </a>
+        )}
+        {(me.extraPermissions ?? []).includes("converter") && !pathname.startsWith("/camps") && (
+          <a href="/camps/converter" className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-1 font-bold text-[#002642]">
+            <FileSpreadsheet className="h-3 w-3" /> Converter
           </a>
         )}
         <button

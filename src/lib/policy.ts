@@ -260,6 +260,7 @@ const ALL_PAGES = [
   "/specialist",
   "/desk",
   "/shifts",
+  "/camps/converter",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -279,24 +280,24 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
     "/exit",
     "/print",
     "/desk",
-    "/shifts",
+    "/shifts", "/camps/converter",
   ],
-  FIELD_DOCTOR: ["/doctor/field", "/diagnostics", "/desk", "/shifts"],
-  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print", "/shifts"],
-  DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd", "/print", "/shifts"],
-  NURSE: ["/nurse", "/desk", "/shifts"],
-  RECEPTIONIST: ["/reception", "/camps", "/exit", "/desk", "/shifts"],
-  PHLEBOTOMIST: ["/phlebotomy", "/desk", "/shifts"],
-  LAB_TECHNICIAN: ["/lab", "/phlebotomy", "/desk", "/shifts"],
-  DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk", "/shifts"],
-  MRD_OFFICER: ["/mrd", "/print", "/shifts"],
+  FIELD_DOCTOR: ["/doctor/field", "/diagnostics", "/desk", "/shifts", "/camps/converter"],
+  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print", "/shifts", "/camps/converter"],
+  DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd", "/print", "/shifts", "/camps/converter"],
+  NURSE: ["/nurse", "/desk", "/shifts", "/camps/converter"],
+  RECEPTIONIST: ["/reception", "/camps", "/exit", "/desk", "/shifts", "/camps/converter"],
+  PHLEBOTOMIST: ["/phlebotomy", "/desk", "/shifts", "/camps/converter"],
+  LAB_TECHNICIAN: ["/lab", "/phlebotomy", "/desk", "/shifts", "/camps/converter"],
+  DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk", "/shifts", "/camps/converter"],
+  MRD_OFFICER: ["/mrd", "/print", "/shifts", "/camps/converter"],
   // Client logins land on their own HR dashboard (owner 02-12-2026); MRD list stays available.
-  CLIENT_HR: ["/hr", "/mrd", "/print", "/shifts"],
-  CLIENT_COORDINATOR: ["/hr", "/mrd", "/print", "/shifts"],
-  AUDITOR: ["/admin", "/mrd", "/print", "/shifts"],
-  SPECIALIST_DOCTOR: ["/specialist", "/shifts"],
+  CLIENT_HR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter"],
+  CLIENT_COORDINATOR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter"],
+  AUDITOR: ["/admin", "/mrd", "/print", "/shifts", "/camps/converter"],
+  SPECIALIST_DOCTOR: ["/specialist", "/shifts", "/camps/converter"],
   // A desk added in settings with its own new role: only that desk (server pins the desk).
-  DESK_STAFF: ["/desk", "/shifts"],
+  DESK_STAFF: ["/desk", "/shifts", "/camps/converter"],
 };
 
 function matchesPrefix(pathname: string, prefix: string): boolean {

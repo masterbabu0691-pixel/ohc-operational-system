@@ -1,122 +1,256 @@
 // src/app/camps/converter/page.tsx
-// EXCEL CONVERTER (owner 02-12-2026): upload the client's files (any layout) -> confirm what each sheet and column
-// means -> download ONE Vyora standard sheet per place -> check it in Excel -> import it in Pre-Registration.
-// Runs in the browser: the client's files are not uploaded. Confirmed choices are remembered per client.
+// EXCEL CONVERTER v2 (owner decisions 03-12-2026). Client files in any layout → confirmed sheet & column meanings →
+// one list of people with their tests → review (conflicts block) → counts → import straight into the camp.
+// Runs in the browser: files are read on this device. Saved conversions (with employee data) are kept in our
+// database only for people the Super Admin allowed, and deleted 30 days after import.
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import { ArrowLeft, Download, FileSpreadsheet, Settings2, Upload } from "lucide-react";
-import { getClientsForCamp } from "@/actions/camp-actions";
-import { getConverterSetup, saveConverterProfile, saveStandardColumns, saveTestWords, type ConverterProfile, type StandardColumn } from "@/actions/converter-actions";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Save, Trash2, Upload, X } from "lucide-react";
 import {
-  STANDARD_FIELDS, buildPlace, findHeaderRow, guessSheet, norm, standardSheet,
-  type FieldRole, type ParsedSheet, type SheetPlan, type TestDef,
-} from "@/lib/excel-converter";
+  deleteConverterProject, getConverterV2Clients, getConverterV2Setup, listConverterProjects, loadConverterProject,
+  markConverterProjectImported, saveConverterProject, saveConverterV2Profile,
+} from "@/actions/converter-v2-actions";
+import { bulkUploadEmployees } from "@/actions/camp-actions";
+import { consolidate, type Decisions, type Employee, type SheetConfig, type ColumnConfig } from "@/lib/converter/engine";
+import { detectHeader, readWorkbook, tableFrom, type RawSheet } from "@/lib/converter/read";
+import { normHeader, suggestColumn, suggestSheet, type ColumnRole, type SheetKind } from "@/lib/converter/mapping";
+import { reviewWorkbook } from "@/lib/converter/export";
+import { testsInText } from "@/lib/excel-converter";
 import { notify } from "@/lib/notify";
 
-type Setup = Extract<Awaited<ReturnType<typeof getConverterSetup>>, { client: unknown }>;
-const ROLE_LABEL: Record<FieldRole, string> = {
-  empCode: "Emp Code", fullName: "Full Name", agency: "Agency / Contractor", department: "Department", designation: "Designation",
-  dob: "Date of birth", age: "Age", gender: "Gender", bloodGroup: "Blood group (declared)", phone: "Phone", plant: "Plant / Location",
-  shift: "Shift", doj: "Date of joining", validity: "Validity (months)", test: "One test (Y / name)", testsCombined: "Tests listed in the cell",
-  testStatus: "Already done mark (DONE = skip)", keep: "Keep as extra detail", ignore: "Ignore",
+type Setup = Exclude<Awaited<ReturnType<typeof getConverterV2Setup>>, { error: string }>;
+type Project = NonNullable<Exclude<Awaited<ReturnType<typeof listConverterProjects>>, { error: string }>["projects"]>[number];
+type FileEntry = { id: string; name: string; size: number; fingerprint: string; sheets: RawSheet[] };
+type SheetUi = { headerSure: boolean };
+
+const KIND_LABEL: Record<SheetKind, string> = {
+  master: "Master list – everyone gets the regular check-up",
+  list: "Test list – people who ALSO get these tests",
+  done: "Done list – these tests already done (skip)",
+  exclude: "Exclusion list – do not examine",
+  info: "Extra details only (phone, shift …)",
+  ignore: "Ignore this sheet",
 };
+const ROLE_LABEL: Record<ColumnRole, string> = {
+  empCode: "Employee code / ticket no.", fullName: "Full name", firstName: "First name", middleName: "Middle name", lastName: "Last name",
+  fatherName: "Father's name", dob: "Date of birth", age: "Age", gender: "Gender", bloodGroup: "Blood group (declared)", phone: "Phone",
+  department: "Department", designation: "Designation", doj: "Date of joining", agency: "Contractor / agency", employeeType: "Employee type",
+  plant: "Plant / location", shift: "Duty shift", validity: "Validity (months)", remarks: "Remarks",
+  test: "One test (Y / name / DONE / NO)", testsCombined: "Tests listed in the cell (X-RAY+PFT …)", testStatus: "Status of the list's tests (DONE = done)",
+  keep: "Keep as extra detail", ignore: "Ignore",
+};
+const fileKey = (name: string) => name.replace(/\.(xlsx?|xlsm|csv)$/i, "").replace(/\(\d+\)/g, "").replace(/\d+/g, "#").replace(/\s+/g, " ").trim().toUpperCase();
+const statusLike = (v: unknown) => /^(DONE|COMPLETED?|Y|YES|NO|N|)$/i.test(String(v ?? "").trim());
+const STEPS = ["Files", "Sheets & columns", "Review", "People", "Counts & import"];
 
 export default function ConverterPage() {
   const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
+  const [denied, setDenied] = useState("");
   const [clientId, setClientId] = useState("");
   const [setup, setSetup] = useState<Setup | null>(null);
-  const [sheets, setSheets] = useState<ParsedSheet[]>([]);
-  const [plans, setPlans] = useState<SheetPlan[]>([]);
-  const [showSettings, setShowSettings] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState("");
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [configs, setConfigs] = useState<SheetConfig[]>([]);
+  const [ui, setUi] = useState<Record<string, SheetUi>>({});
+  const [decisions, setDecisions] = useState<Decisions>({});
+  const [log, setLog] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const [step, setStep] = useState(0);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [importDone, setImportDone] = useState<null | { count: number; returning: number; skipped: number; rejected: number; contractors: string[]; errors: string[] }>(null);
 
   useEffect(() => {
-    getClientsForCamp().then((c) => setClients((c as { id: string; name: string }[]).map((x) => ({ id: x.id, name: x.name }))));
+    getConverterV2Clients().then((r) => ("error" in r ? setDenied(r.error ?? "No access") : setClients(r.clients)));
   }, []);
+  const reset = () => {
+    setProjectId(null); setProjectName(""); setFiles([]); setConfigs([]); setUi({}); setDecisions({}); setLog([]); setDismissed([]); setStep(0); setImportDone(null); setMsg("");
+  };
   useEffect(() => {
     setSetup(null);
-    setSheets([]);
-    setPlans([]);
-    if (clientId) getConverterSetup(clientId).then((r) => ("error" in r ? alert(r.error) : setSetup(r as Setup)));
+    reset();
+    if (!clientId) return;
+    getConverterV2Setup(clientId).then((r) => ("error" in r ? alert(r.error) : setSetup(r as Setup)));
+    listConverterProjects(clientId).then((r) => !("error" in r) && setProjects(r.projects ?? []));
   }, [clientId]);
 
-  const tests: TestDef[] = useMemo(() => (setup?.tests ?? []).map((t) => ({ id: t.id, name: t.name, code: t.code, words: t.words })), [setup]);
-  const fields = (setup?.standardColumns ?? STANDARD_FIELDS.map((f) => ({ ...f, on: true }))).filter((c) => c.on);
+  const defs = useMemo(() => (setup?.tests ?? []).map((t) => ({ id: t.id, name: t.name, code: t.code, words: t.words })), [setup]);
+  const testsIn = useMemo(() => (t: string) => testsInText(t, defs), [defs]);
+  const testName = (id: string) => setup?.tests.find((t) => t.id === id)?.name ?? id;
+  const activeCamps = (setup?.camps ?? []).filter((c) => c.status === "ACTIVE" || c.status === "UPCOMING");
+  const sheets = useMemo(() => files.flatMap((f) => f.sheets), [files]);
+  const result = useMemo(() => {
+    if (!setup || !configs.length) return null;
+    return consolidate(sheets, configs, { tests: setup.tests.map((t) => ({ id: t.id, name: t.name })), words: setup.words, testsIn, today: new Date() }, decisions);
+  }, [setup, sheets, configs, decisions, testsIn]);
 
+  // ---------------------------------------------------------------- files
+  const suggestFor = (s: RawSheet, headerIndex: number): { columns: ColumnConfig[]; kind: SheetKind; listTestIds: string[] } => {
+    const t = tableFrom(s, headerIndex);
+    const prof = setup!.profile;
+    const columns = t.headers.map((h, i) => {
+      const remembered = prof.columns[normHeader(h)];
+      if (remembered) return { index: i, header: h, role: remembered.role as ColumnRole, testIds: remembered.testIds };
+      const g = suggestColumn(h, t.records.slice(0, 500).map((r) => r.cells[i]), testsIn, statusLike);
+      return { index: i, header: h, role: g.role, testIds: g.testIds };
+    });
+    const sg = suggestSheet({ fileName: s.fileName, sheetName: s.sheetName, titleText: t.titleRows.map((r) => r.cells.join(" ")).join(" "), columns: columns.map((c) => ({ role: c.role, testIds: c.testIds, sure: false })), testsIn });
+    return { columns, kind: t.records.length ? sg.kind : "ignore", listTestIds: sg.listTestIds };
+  };
   const onFiles = async (list: FileList | null) => {
     if (!list || !setup) return;
-    const parsed: ParsedSheet[] = [];
+    const errors: string[] = [];
+    const added: FileEntry[] = [];
+    const newConfigs: SheetConfig[] = [];
+    const newUi: Record<string, SheetUi> = {};
     for (const f of Array.from(list)) {
-      const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
-      for (const sn of wb.SheetNames) {
-        const all = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, defval: "", blankrows: false, raw: true });
-        if (!all.length) continue;
-        const h = findHeaderRow(all);
-        parsed.push({ file: f.name, sheet: sn.trim(), headerRow: h, headers: (all[h] ?? []).map((x) => String(x ?? "").trim()), rows: all.slice(h + 1) });
+      const id = `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      const r = readWorkbook(new Uint8Array(await f.arrayBuffer()), f.name, id);
+      if (!r.ok) { errors.push(r.error); continue; }
+      const dup = [...files, ...added].find((x) => x.fingerprint === r.fingerprint);
+      if (dup) { errors.push(`${f.name}: this is the same file as "${dup.name}" – not added again.`); continue; }
+      added.push({ id, name: f.name, size: f.size, fingerprint: r.fingerprint, sheets: r.sheets });
+      const remembered = setup.profile.sheets[fileKey(f.name)];
+      for (const s of r.sheets) {
+        const h = detectHeader(s.rows);
+        const idx = h?.index ?? 0;
+        const g = suggestFor(s, idx);
+        const key = `${s.fileId}|${s.sheetName}`;
+        newUi[key] = { headerSure: h?.confidence === "high" };
+        newConfigs.push({
+          key, headerIndex: idx, columns: g.columns,
+          kind: (s.rows.length ? (remembered?.kind as SheetKind) ?? g.kind : "ignore") as SheetKind,
+          listTestIds: remembered?.listTestIds?.length ? remembered.listTestIds : g.listTestIds,
+          campId: activeCamps.length === 1 ? activeCamps[0].id : null,
+          notInMaster: remembered?.notInMaster ?? "full",
+          constants: remembered?.employeeType ? { employeeType: remembered.employeeType } : {},
+          alsoAdd: remembered?.alsoAdd ?? {},
+        });
       }
     }
-    const prof = setup.profile;
-    const next = parsed.map((p) => {
-      const g = guessSheet(p, tests);
-      // remembered choices for this client win over guesses
-      g.columns = g.columns.map((c) => (prof.columns[norm(c.header)] ? { header: c.header, ...prof.columns[norm(c.header)] } : c));
-      if (prof.places[p.file]) g.place = prof.places[p.file];
-      return g;
-    });
-    setSheets((s) => [...s, ...parsed]);
-    setPlans((s) => [...s, ...next]);
+    setFiles((x) => [...x, ...added]);
+    setConfigs((x) => [...x, ...newConfigs]);
+    setUi((x) => ({ ...x, ...newUi }));
+    setMsg(errors.join("\n"));
+    if (added.length && !projectName) setProjectName(`${setup.client.name} – ${new Date().toLocaleDateString("en-IN")}`);
+  };
+  const removeFile = (id: string) => {
+    setFiles((x) => x.filter((f) => f.id !== id));
+    setConfigs((x) => x.filter((c) => !c.key.startsWith(`${id}|`)));
+  };
+  const patch = (key: string, p: Partial<SheetConfig>) => setConfigs((x) => x.map((c) => (c.key === key ? { ...c, ...p } : c)));
+  const patchCol = (key: string, idx: number, p: Partial<ColumnConfig>) => setConfigs((x) => x.map((c) => (c.key === key ? { ...c, columns: c.columns.map((col) => (col.index === idx ? { ...col, ...p } : col)) } : c)));
+  const decide = (d: Decisions, line: string) => {
+    setDecisions((x) => ({
+      mergeNoCode: { ...x.mergeNoCode, ...d.mergeNoCode }, sameCodeName: { ...x.sameCodeName, ...d.sameCodeName },
+      serviceDecision: { ...x.serviceDecision, ...d.serviceDecision }, campDecision: { ...x.campDecision, ...d.campDecision },
+    }));
+    setLog((l) => [...l, `${new Date().toLocaleString("en-IN")}: ${line}`]);
   };
 
-  const places = Array.from(new Set(plans.filter((p) => p.kind !== "ignore").map((p) => p.place)));
-  const built = useMemo(() => places.map((pl) => ({ place: pl, rows: buildPlace(plans, sheets, tests, pl) })), [plans, sheets, tests, places.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const remember = async () => {
+  // ---------------------------------------------------------------- save / load
+  const stateOf = () => ({ files, configs, ui, decisions, log, dismissed, step });
+  const saveProject = async (silent = false) => {
+    if (!setup) return null;
+    const r = await saveConverterProject({ id: projectId, clientId: setup.client.id, name: projectName || "Conversion", state: stateOf() as unknown as Record<string, unknown> });
+    if (!r.success) { alert(r.error); return null; }
+    setProjectId(r.id);
+    if (!silent) notify("Conversion saved – you can continue later from the list.", { title: "Saved", scrollTop: false });
+    listConverterProjects(setup.client.id).then((x) => !("error" in x) && setProjects(x.projects ?? []));
+    return r.id;
+  };
+  const openProject = async (id: string) => {
+    const r = await loadConverterProject(id);
+    if ("error" in r) return alert(r.error);
+    const st = (r.project!.state ?? {}) as ReturnType<typeof stateOf>;
+    setProjectId(id); setProjectName(r.project!.name);
+    setFiles(st.files ?? []); setConfigs(st.configs ?? []); setUi(st.ui ?? {}); setDecisions(st.decisions ?? {}); setLog(st.log ?? []); setDismissed(st.dismissed ?? []);
+    setStep(r.project!.status === "IMPORTED" ? 4 : st.step ?? 1);
+    setImportDone(null);
+  };
+  const removeProject = async (p: Project) => {
+    if (!confirm(`Delete the saved conversion "${p.name}"? Its employee data is removed from our database.`)) return;
+    const r = await deleteConverterProject(p.id);
+    if (!r.success) return alert(r.error);
+    if (projectId === p.id) reset();
+    setProjects((x) => x.filter((y) => y.id !== p.id));
+  };
+  const rememberProfile = async () => {
     if (!setup) return;
-    const profile: ConverterProfile = { columns: { ...setup.profile.columns }, places: { ...setup.profile.places } };
-    for (const p of plans) {
-      for (const c of p.columns) if (c.header) profile.columns[norm(c.header)] = { role: c.role, testIds: c.testIds };
-      profile.places[p.file] = p.place;
+    const prof = { columns: { ...setup.profile.columns }, sheets: { ...setup.profile.sheets } };
+    for (const c of configs) {
+      for (const col of c.columns) if (col.header) prof.columns[normHeader(col.header)] = { role: col.role, testIds: col.testIds };
+      const s = sheets.find((x) => `${x.fileId}|${x.sheetName}` === c.key);
+      if (s) prof.sheets[fileKey(s.fileName)] = { kind: c.kind, employeeType: c.constants.employeeType, notInMaster: c.notInMaster, listTestIds: c.listTestIds, alsoAdd: c.alsoAdd };
     }
-    await saveConverterProfile(setup.client.id, profile);
+    await saveConverterV2Profile(setup.client.id, prof);
   };
 
-  const download = async (place: string) => {
-    const b = built.find((x) => x.place === place);
-    if (!b || !setup) return;
-    const std = standardSheet(b.rows, tests, fields);
-    const ws = XLSX.utils.aoa_to_sheet([std.head, ...std.body]);
-    ws["!cols"] = std.head.map((h) => ({ wch: Math.max(10, Math.min(30, h.length + 2)) }));
-    const readme = XLSX.utils.aoa_to_sheet([
-      ["Vyora standard sheet – CONFIDENTIAL (employee data). Delete this file after importing."],
-      [`Client: ${setup.client.name}   Place: ${place}   People: ${b.rows.length}   Made: ${new Date().toLocaleString("en-IN")}`],
-      [""],
-      ["How to use: check the 'Check note' column, correct anything in Excel, then Pre-Registration → choose the camp → upload this file."],
-      ["Test columns: Y = this person gets the test. Blank = not for this person (the package's 'for everyone' tests are added automatically)."],
-      ["Blood group = as declared by the client; our lab result will replace it (differences are flagged)."],
-      [""],
-      ["Made from:", ...Array.from(new Set(b.rows.flatMap((r) => r.sources.map((s) => s.replace("|", " / ")))))],
-    ]);
+  // ---------------------------------------------------------------- export / import
+  const downloadReview = () => {
+    if (!result || !setup) return;
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Standard");
-    XLSX.utils.book_append_sheet(wb, readme, "Read me");
-    wb.Props = { Title: "Vyora standard sheet", Subject: "Confidential – Vyora Healthcare", Author: "Vyora OHC" };
-    XLSX.writeFile(wb, `VYORA_STANDARD_${setup.client.name.replace(/[^A-Za-z0-9]+/g, "_")}_${place.replace(/[^A-Za-z0-9]+/g, "_")}.xlsx`);
-    await remember();
-    notify(`Standard sheet for ${place} downloaded (${b.rows.length} people). Check it, then import it in Pre-Registration.`, { title: "Ready", scrollTop: false });
+    for (const s of reviewWorkbook(result, setup.tests, setup.camps, log)) {
+      const ws = XLSX.utils.aoa_to_sheet(s.rows);
+      ws["!cols"] = (s.rows[0] ?? []).map((h) => ({ wch: Math.max(10, Math.min(40, String(h).length + 4)) }));
+      XLSX.utils.book_append_sheet(wb, ws, s.name);
+    }
+    wb.Props = { Title: "Vyora converter review", Subject: "CONFIDENTIAL – employee data", Author: "Vyora OHC" };
+    XLSX.writeFile(wb, `VYORA_CONVERTER_${setup.client.name.replace(/[^A-Za-z0-9]+/g, "_")}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    rememberProfile();
+  };
+  const toRow = (e: Employee) => ({
+    empCode: e.code ?? "", fullName: e.name, age: e.age, gender: e.gender, department: e.fields.department ?? "", designation: e.fields.designation ?? "",
+    agencyName: e.fields.agency ?? "", phone: e.fields.phone ?? "", bloodGroup: e.fields.bloodGroup ?? "", validityMonths: e.fields.validity ?? null,
+    dob: e.dob, dateOfJoining: e.doj, plant: e.fields.plant ?? "", shift: e.fields.shift ?? "", extraDetails: e.extra,
+    serviceIds: e.assigned, onlyListed: e.regimen === "only", noCode: !e.code, employeeType: e.fields.employeeType ?? "", dutyShift: e.fields.shift ?? "",
+  });
+  const doImport = async () => {
+    if (!result || !setup) return;
+    const live = result.employees.filter((e) => !e.excluded);
+    const noCamp = live.filter((e) => !e.campId).length;
+    if (result.totals.blockingIssues) return alert("Resolve the red issues on the Review step first.");
+    if (noCamp) return alert(`${noCamp} people have no camp – choose a camp for every sheet (step 2).`);
+    const byCamp = new Map<string, Employee[]>();
+    for (const e of live) byCamp.set(e.campId!, [...(byCamp.get(e.campId!) ?? []), e]);
+    const lines = Array.from(byCamp).map(([c, list]) => `${setup.camps.find((x) => x.id === c)?.name}: ${list.length} people`);
+    if (!confirm(`Import into the camp(s)?\n\n${lines.join("\n")}\n\nPeople already registered in the camp are skipped.`)) return;
+    setBusy(true);
+    const total = { count: 0, returning: 0, skipped: 0, rejected: 0, contractors: [] as string[], errors: [] as string[] };
+    try {
+      for (const [campId, list] of byCamp) {
+        for (let i = 0; i < list.length; i += 1000) {
+          setMsg(`Importing ${setup.camps.find((x) => x.id === campId)?.name}: ${i + 1}–${Math.min(i + 1000, list.length)} of ${list.length}…`);
+          const r = (await bulkUploadEmployees(campId, setup.client.id, list.slice(i, i + 1000).map(toRow), { fromConverter: true })) as {
+            success: boolean; error?: string; count?: number; returning?: number; skippedExisting?: number; rejected?: number; contractorsCreated?: string[]; rowErrors?: string[];
+          };
+          if (!r.success) throw new Error(`${r.error}${i > 0 || total.count ? " (the earlier part was imported; import again to finish – done people are skipped)" : ""}`);
+          total.count += r.count ?? 0; total.returning += r.returning ?? 0; total.skipped += r.skippedExisting ?? 0; total.rejected += r.rejected ?? 0;
+          total.contractors.push(...(r.contractorsCreated ?? [])); total.errors.push(...(r.rowErrors ?? []));
+        }
+      }
+      setImportDone(total);
+      const id = projectId ?? (await saveProject(true));
+      if (id) await markConverterProjectImported({ id, campIds: Array.from(byCamp.keys()), summary: { imported: total.count, skipped: total.skipped, rejected: total.rejected } });
+      await rememberProfile();
+      setMsg("");
+      notify(`${total.count} people imported.`, { title: "Imported", scrollTop: false });
+    } catch (e) {
+      setMsg("");
+      alert(e instanceof Error ? e.message : "Import failed.");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const blankTemplate = () => {
-    const pkgTests = (setup?.tests ?? []).filter((t) => t.inPackage);
-    const head = [...fields.map((f) => f.label), ...pkgTests.filter((t) => t.selectedOnly).map((t) => t.name), "Check note"];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head]), "Standard");
-    XLSX.writeFile(wb, `VYORA_STANDARD_TEMPLATE_${(setup?.client.name ?? "client").replace(/[^A-Za-z0-9]+/g, "_")}.xlsx`);
-  };
-
-  const setPlan = (i: number, patch: Partial<SheetPlan>) => setPlans((ps) => ps.map((p, k) => (k === i ? { ...p, ...patch } : p)));
-  const setCol = (i: number, j: number, patch: Partial<SheetPlan["columns"][number]>) =>
-    setPlans((ps) => ps.map((p, k) => (k === i ? { ...p, columns: p.columns.map((c, m) => (m === j ? { ...c, ...patch } : c)) } : p)));
+  // ---------------------------------------------------------------- render
+  if (denied) return <div className="p-6 text-sm text-slate-600">The Excel converter is available to the Super Admin and to people the Super Admin allows (Admin → Users → “Excel converter”). {denied}</div>;
+  const live = result?.employees.filter((e) => !e.excluded) ?? [];
+  const blocking = result?.totals.blockingIssues ?? 0;
 
   return (
     <div className="min-h-screen bg-slate-50 p-3 sm:p-6">
@@ -124,119 +258,269 @@ export default function ConverterPage() {
         <a href="/camps" className="inline-flex items-center gap-1 text-sm font-bold text-[#002642]"><ArrowLeft className="w-4 h-4" /> Pre-Registration</a>
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center"><FileSpreadsheet className="w-5 h-5 text-emerald-600" /></div>
-          <div>
+          <div className="flex-1">
             <h1 className="text-lg font-black text-[#002642]">Excel Converter</h1>
-            <p className="text-xs text-slate-500">Client files in any layout → one Vyora standard sheet per place → check in Excel → import. The files stay on this device.</p>
+            <p className="text-xs text-slate-500">Client files in any layout → check the meanings → review → import into the camp. Files are read on this device.</p>
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">1. Client</label>
-              <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
-                <option value="">Choose client…</option>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            {setup && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">2. Client files (several at once)</label>
-                <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border-2 border-dashed border-slate-300 text-sm font-bold text-slate-600 cursor-pointer hover:border-emerald-400">
-                  <Upload className="w-4 h-4" /> Choose Excel files
-                  <input type="file" multiple accept=".xls,.xlsx,.csv" className="hidden" onChange={(e) => onFiles(e.target.files)} />
-                </label>
-              </div>
-            )}
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 grid sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">Client</label>
+            <select value={clientId} onChange={(e) => setClientId(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm">
+              <option value="">Choose client…</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
           </div>
           {setup && (
-            <div className="flex flex-wrap gap-2 text-xs">
-              <button onClick={blankTemplate} className="px-3 py-1.5 rounded-lg border border-slate-300 font-bold">Blank standard template for this client</button>
-              {setup.canEditGlobal && (
-                <button onClick={() => setShowSettings(!showSettings)} className="px-3 py-1.5 rounded-lg border border-slate-300 font-bold inline-flex items-center gap-1"><Settings2 className="w-3.5 h-3.5" /> Standard columns & test words</button>
-              )}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Name of this conversion</label>
+              <input value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="e.g. December camp files" className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm" />
             </div>
           )}
-          {showSettings && setup && <ConverterSettings setup={setup} onSaved={() => getConverterSetup(clientId).then((r) => !("error" in r) && setSetup(r as Setup))} />}
+          {setup && files.length > 0 && (
+            <button onClick={() => saveProject()} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold inline-flex items-center gap-2"><Save className="w-4 h-4" /> Save</button>
+          )}
         </div>
 
-        {plans.map((p, i) => (
-          <div key={`${p.file}-${p.sheet}-${i}`} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-end gap-2">
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-black text-[#002642] break-words">{p.file}</div>
-                <div className="text-[11px] text-slate-500">Sheet “{p.sheet}” · {sheets.find((s) => s.file === p.file && s.sheet === p.sheet)?.rows.length ?? 0} rows</div>
+        {setup && projects.length > 0 && step === 0 && files.length === 0 && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+            <div className="text-sm font-black text-[#002642]">Saved conversions</div>
+            {projects.map((p) => (
+              <div key={p.id} className="flex flex-col sm:flex-row sm:items-center gap-2 p-2 rounded-xl border border-slate-100">
+                <div className="flex-1 text-sm">
+                  <b>{p.name}</b>
+                  <div className="text-[11px] text-slate-500">
+                    {p.status === "IMPORTED" ? `Imported ${p.importedAt ? new Date(p.importedAt).toLocaleString("en-IN") : ""} · deleted automatically on ${p.deleteAfter ? new Date(p.deleteAfter).toLocaleDateString("en-IN") : ""}` : `Draft · saved ${new Date(p.updatedAt).toLocaleString("en-IN")}`} · {p.createdByName}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => openProject(p.id)} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white text-xs font-bold">Open</button>
+                  <button onClick={() => removeProject(p)} className="px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center gap-1"><Trash2 className="w-3.5 h-3.5" /> Delete</button>
+                </div>
               </div>
-              <select value={p.kind} onChange={(e) => setPlan(i, { kind: e.target.value as SheetPlan["kind"] })} className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-bold">
-                <option value="main">Main employee list</option>
-                <option value="testList">Test list (everyone on it gets the test)</option>
-                <option value="ignore">Ignore this sheet</option>
-              </select>
-              <input value={p.place} onChange={(e) => setPlan(i, { place: e.target.value })} placeholder="Place / camp" className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-bold w-full sm:w-44" title="Sheets with the same place go into one standard sheet" />
-            </div>
-            {p.kind === "testList" && (
-              <div className="flex flex-wrap gap-1.5 items-center text-xs">
-                <span className="font-bold text-slate-600">Tests for everyone on this list:</span>
-                {tests.filter((t) => setup?.tests.find((x) => x.id === t.id)?.inPackage || p.testIds.includes(t.id)).map((t) => (
-                  <button key={t.id} type="button" onClick={() => setPlan(i, { testIds: p.testIds.includes(t.id) ? p.testIds.filter((x) => x !== t.id) : [...p.testIds, t.id] })} className={`px-2 py-1 rounded-full border ${p.testIds.includes(t.id) ? "bg-[#002642] text-white border-[#002642]" : "border-slate-300 text-slate-600"}`}>
-                    {t.name}
-                  </button>
-                ))}
-              </div>
-            )}
-            {p.kind !== "ignore" && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <tbody>
-                    {p.columns.map((c, j) =>
-                      c.header ? (
-                        <tr key={j} className="border-t border-slate-100">
-                          <td className="py-1.5 pr-2 font-semibold text-slate-700 w-1/3 break-words">{c.header}</td>
-                          <td className="py-1.5 pr-2">
-                            <select value={c.role} onChange={(e) => setCol(i, j, { role: e.target.value as FieldRole })} className={`w-full px-2 py-1 rounded-lg border text-xs ${c.role === "keep" ? "border-amber-300" : "border-slate-300"}`}>
-                              {(Object.keys(ROLE_LABEL) as FieldRole[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
-                            </select>
-                          </td>
-                          <td className="py-1.5">
-                            {(c.role === "test" || c.role === "testStatus") && (
-                              <select multiple value={c.testIds ?? []} onChange={(e) => setCol(i, j, { testIds: Array.from(e.target.selectedOptions).map((o) => o.value) })} className="w-full px-2 py-1 rounded-lg border border-slate-300 text-xs h-16">
-                                {tests.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                              </select>
-                            )}
-                            <span className="text-[10px] text-slate-400">e.g. {String(sheets.find((s) => s.file === p.file && s.sheet === p.sheet)?.rows.find((r) => String(r[j] ?? "").trim())?.[j] ?? "–").slice(0, 3)}…</span>
-                          </td>
-                        </tr>
-                      ) : null
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            ))}
           </div>
-        ))}
+        )}
 
-        {built.length > 0 && (
-          <div className="bg-white rounded-2xl border border-emerald-200 p-4 space-y-3">
-            <div className="text-sm font-black text-[#002642]">3. Result – one standard sheet per place</div>
-            {built.map((b) => {
-              const std = standardSheet(b.rows, tests, fields);
-              const notes = b.rows.filter((r) => r.notes.length).length;
-              return (
-                <div key={b.place} className="p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2">
-                  <div className="flex-1 text-sm">
-                    <b>{b.place}</b>: {b.rows.length} people
+        {setup && (
+          <div className="flex flex-wrap gap-1">
+            {STEPS.map((s, i) => (
+              <button key={s} disabled={i > 0 && !files.length} onClick={() => setStep(i)} className={`px-3 py-2 rounded-xl text-xs font-bold border ${step === i ? "bg-[#002642] text-white border-[#002642]" : "bg-white border-slate-200 text-slate-600 disabled:opacity-40"}`}>
+                {i + 1}. {s}
+                {i === 2 && blocking > 0 && <span className="ml-1 px-1.5 rounded-full bg-rose-600 text-white">{blocking}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+        {msg && <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 whitespace-pre-wrap">{msg}</div>}
+
+        {/* ------------------------------------------------ step 1: files */}
+        {setup && step === 0 && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <label
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); onFiles(e.dataTransfer.files); }}
+              className="flex flex-col items-center justify-center gap-1 px-3 py-8 rounded-2xl border-2 border-dashed border-slate-300 text-sm font-bold text-slate-600 cursor-pointer hover:border-emerald-400"
+            >
+              <Upload className="w-6 h-6" /> Drop the client&apos;s Excel files here, or tap to choose (.xls, .xlsx, .csv – several at once)
+              <input type="file" multiple accept=".xls,.xlsx,.xlsm,.csv" className="hidden" onChange={(e) => { onFiles(e.target.files); e.target.value = ""; }} />
+            </label>
+            {files.map((f) => (
+              <div key={f.id} className="p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-bold text-[#002642] break-words">{f.name}</div>
+                  <div className="text-[11px] text-slate-500">
+                    {(f.size / 1024).toFixed(0)} KB · {f.sheets.length} sheet{f.sheets.length === 1 ? "" : "s"} ·{" "}
+                    {f.sheets.map((s) => `${s.sheetName}${s.hiddenSheet ? " (hidden)" : ""}: ${s.rows.length} rows`).join(" · ")}
+                  </div>
+                </div>
+                <button onClick={() => removeFile(f.id)} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold inline-flex items-center gap-1"><X className="w-3.5 h-3.5" /> Remove</button>
+              </div>
+            ))}
+            {files.length > 0 && <button onClick={() => setStep(1)} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Next: check sheets & columns →</button>}
+          </div>
+        )}
+
+        {/* ------------------------------------------------ step 2: sheets & columns */}
+        {setup && step === 1 &&
+          configs.map((c) => {
+            const s = sheets.find((x) => `${x.fileId}|${x.sheetName}` === c.key);
+            if (!s) return null;
+            const t = tableFrom(s, c.headerIndex);
+            const pkgTests = setup.tests.filter((x) => x.inPackage || c.listTestIds.includes(x.id) || Object.keys(c.alsoAdd ?? {}).includes(x.id));
+            return (
+              <div key={c.key} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-black text-[#002642] break-words">{s.fileName}</div>
                     <div className="text-[11px] text-slate-500">
-                      {std.usedTests.map((t) => `${t.name} ${b.rows.filter((r) => r.tests.has(t.id)).length}`).join(" · ") || "no selected tests"}
-                      {notes ? ` · ${notes} rows with a check note` : ""}
+                      Sheet “{s.sheetName}”{s.hiddenSheet ? " (hidden in Excel)" : ""} · {t.records.length} data rows · heading on row {t.headerRowNo}
+                      {t.titleRows.length ? ` · title: “${String(t.titleRows[0].cells.find((x) => String(x).trim()) ?? "").slice(0, 70)}”` : ""}
+                      {t.repeatedHeaderRows.length ? ` · ${t.repeatedHeaderRows.length} repeated heading row(s) skipped` : ""}
                     </div>
                   </div>
-                  <button onClick={() => download(b.place)} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold inline-flex items-center gap-2 justify-center">
-                    <Download className="w-4 h-4" /> Download standard sheet
-                  </button>
+                  <select value={c.kind} onChange={(e) => patch(c.key, { kind: e.target.value as SheetKind })} className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs font-bold">
+                    {(Object.keys(KIND_LABEL) as SheetKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                  </select>
                 </div>
-              );
-            })}
-            <p className="text-[11px] text-slate-500">Then: Pre-Registration → choose the camp for that place → upload the standard sheet. Delete downloaded files after importing (they contain employee data).</p>
+                {c.kind !== "ignore" && (
+                  <>
+                    <div className="grid sm:grid-cols-3 gap-2 text-xs">
+                      <label className="space-y-1">
+                        <span className={`font-bold ${ui[c.key]?.headerSure === false ? "text-amber-700" : "text-slate-600"}`}>Heading row{ui[c.key]?.headerSure === false ? " – please check" : ""}</span>
+                        <select value={c.headerIndex} onChange={(e) => { const idx = Number(e.target.value); const g = suggestFor(s, idx); patch(c.key, { headerIndex: idx, columns: g.columns }); setUi((u) => ({ ...u, [c.key]: { headerSure: true } })); }} className="w-full px-2 py-1.5 rounded-lg border border-slate-300">
+                          {s.rows.slice(0, 30).map((r, i) => <option key={i} value={i}>Row {r.rowNo}: {r.cells.filter((x) => String(x).trim()).slice(0, 4).join(" | ").slice(0, 60)}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-bold text-slate-600">Camp</span>
+                        <select value={c.campId ?? ""} onChange={(e) => patch(c.key, { campId: e.target.value || null })} className={`w-full px-2 py-1.5 rounded-lg border ${c.campId ? "border-slate-300" : "border-rose-300"}`}>
+                          <option value="">Choose camp…</option>
+                          {setup.camps.filter((x) => x.status !== "COMPLETED").map((x) => <option key={x.id} value={x.id}>{x.name} ({x.location}) · camp {x.no}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1">
+                        <span className="font-bold text-slate-600">Employee type (whole sheet)</span>
+                        <select value={c.constants.employeeType ?? ""} onChange={(e) => patch(c.key, { constants: { ...c.constants, employeeType: e.target.value || undefined } })} className="w-full px-2 py-1.5 rounded-lg border border-slate-300">
+                          <option value="">From a column / not set</option>
+                          {setup.employeeTypes.map((x) => <option key={x}>{x}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                    {(c.kind === "list" || c.kind === "done") && (
+                      <div className="space-y-1.5 text-xs">
+                        <div className="font-bold text-slate-600">{c.kind === "list" ? "Everyone on this list gets:" : "Already done for everyone on this list:"}</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {pkgTests.map((x) => (
+                            <button key={x.id} type="button" onClick={() => patch(c.key, { listTestIds: c.listTestIds.includes(x.id) ? c.listTestIds.filter((y) => y !== x.id) : [...c.listTestIds, x.id] })} className={`px-2 py-1 rounded-full border ${c.listTestIds.includes(x.id) ? "bg-[#002642] text-white border-[#002642]" : "border-slate-300 text-slate-600"}`}>
+                              {x.name}
+                            </button>
+                          ))}
+                        </div>
+                        {c.kind === "list" && (
+                          <div className="flex flex-wrap items-center gap-3 pt-1">
+                            <span className="font-bold text-slate-600">People not in any master list:</span>
+                            {(["full", "only"] as const).map((v) => (
+                              <label key={v} className="inline-flex items-center gap-1">
+                                <input type="radio" checked={c.notInMaster === v} onChange={() => patch(c.key, { notInMaster: v })} />
+                                {v === "full" ? "Regular check-up + these tests" : "Only these tests (no regular check-up)"}
+                              </label>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <AlsoAddEditor value={c.alsoAdd ?? {}} tests={setup.tests} onChange={(v) => patch(c.key, { alsoAdd: v })} />
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <tbody>
+                          {c.columns.map((col) => (
+                            <tr key={col.index} className="border-t border-slate-100">
+                              <td className="py-1.5 pr-2 font-semibold text-slate-700 w-1/4 break-words">{col.header || <i className="text-slate-400">(no heading)</i>}</td>
+                              <td className="py-1.5 pr-2 w-1/3">
+                                <select value={col.role} onChange={(e) => patchCol(c.key, col.index, { role: e.target.value as ColumnRole })} className={`w-full px-2 py-1 rounded-lg border ${col.role === "keep" ? "border-amber-300" : "border-slate-300"}`}>
+                                  {(Object.keys(ROLE_LABEL) as ColumnRole[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+                                </select>
+                              </td>
+                              <td className="py-1.5">
+                                {(col.role === "test" || col.role === "testStatus") ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {pkgTests.map((x) => (
+                                      <button key={x.id} type="button" onClick={() => patchCol(c.key, col.index, { testIds: (col.testIds ?? []).includes(x.id) ? (col.testIds ?? []).filter((y) => y !== x.id) : [...(col.testIds ?? []), x.id] })} className={`px-1.5 py-0.5 rounded-full border text-[10px] ${(col.testIds ?? []).includes(x.id) ? "bg-emerald-600 text-white border-emerald-600" : "border-slate-300 text-slate-500"}`}>
+                                        {x.name}
+                                      </button>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-[10px] text-slate-400">e.g. {String(t.records.find((r) => String(r.cells[col.index] ?? "").trim())?.cells[col.index] ?? "–").slice(0, 24)}</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        {setup && step === 1 && <button onClick={() => setStep(2)} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Next: review →</button>}
+
+        {/* ------------------------------------------------ step 3: review */}
+        {setup && result && step === 2 && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+            <div className="text-sm font-black text-[#002642]">Review – {result.issues.length} item(s){blocking ? ` · ${blocking} must be decided before import` : " · nothing blocks the import"}</div>
+            {result.issues.filter((i) => !dismissed.includes(i.id + i.message)).map((i) => (
+              <div key={i.id} className={`p-3 rounded-xl border text-xs space-y-2 ${i.severity === "critical" ? "border-rose-300 bg-rose-50" : i.severity === "high" ? "border-amber-300 bg-amber-50" : "border-slate-200"}`}>
+                <div className="flex items-start gap-2">
+                  {i.blocking ? <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" /> : <span className="text-[10px] font-bold uppercase text-slate-400 shrink-0">{i.severity}</span>}
+                  <div className="flex-1 break-words">{i.message}<div className="text-[10px] text-slate-500">{i.refs.slice(0, 4).map((r) => `${r.fileName} row ${r.rowNo}`).join(" · ")}</div></div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {i.kind === "same-code-different-names" && (i.data?.names as string[] ?? []).map((n) => (
+                    <button key={n} onClick={() => decide({ sameCodeName: { [String(i.data?.code)]: n } }, `Code ${i.data?.code}: one person, name kept "${n}"`)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold">Same person – keep “{n}”</button>
+                  ))}
+                  {(i.kind === "service-conflict" || i.kind === "unknown-value") && i.employeeKey && (
+                    <>
+                      <button onClick={() => decide({ serviceDecision: { [`${i.employeeKey}|${i.data?.testId}`]: "REQUIRED" } }, `${i.employeeKey}: ${testName(String(i.data?.testId))} – do it`)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold">Do {testName(String(i.data?.testId))}</button>
+                      <button onClick={() => decide({ serviceDecision: { [`${i.employeeKey}|${i.data?.testId}`]: "NOT_REQUIRED" } }, `${i.employeeKey}: ${testName(String(i.data?.testId))} – not required`)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold">Don&apos;t do it</button>
+                    </>
+                  )}
+                  {i.kind === "two-camps" && i.employeeKey && (i.data?.camps as string[] ?? []).map((cid) => (
+                    <button key={cid} onClick={() => decide({ campDecision: { [`${i.employeeKey}|camp`]: cid } }, `${i.employeeKey}: camp ${setup.camps.find((x) => x.id === cid)?.name}`)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold">{setup.camps.find((x) => x.id === cid)?.name}</button>
+                  ))}
+                  {i.kind === "name-suggestion" && (i.data?.candidates as string[] ?? []).map((k, n) => (
+                    <button key={k} onClick={() => decide({ mergeNoCode: { [String(i.data?.recordId)]: k } }, `${i.data?.recordId} = code ${(i.data?.candidateCodes as string[])[n]}`)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold">Same person as code {(i.data?.candidateCodes as string[])[n]}</button>
+                  ))}
+                  {!i.blocking && <button onClick={() => setDismissed((d) => [...d, i.id + i.message])} className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-500">OK, seen</button>}
+                </div>
+              </div>
+            ))}
+            {result.issues.length === 0 && <div className="text-sm text-emerald-700 font-bold flex items-center gap-2"><CheckCircle2 className="w-4 h-4" /> No problems found.</div>}
+            <button onClick={() => setStep(3)} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Next: people →</button>
+          </div>
+        )}
+
+        {/* ------------------------------------------------ step 4: people */}
+        {setup && result && step === 3 && <PeopleTable employees={result.employees} testName={testName} camps={setup.camps} onNext={() => setStep(4)} />}
+
+        {/* ------------------------------------------------ step 5: counts & import */}
+        {setup && result && step === 4 && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                ["People", live.length],
+                ["Regular check-up", live.filter((e) => e.regimen === "full").length],
+                ["Only listed tests", live.filter((e) => e.regimen === "only").length],
+                ["Rows in files", `${result.totals.sourceRows}${result.totals.allRowsAccounted ? " ✓ all accounted" : " ✗ check"}`],
+              ].map(([k, v]) => (
+                <div key={String(k)} className="p-3 rounded-xl border border-slate-200"><div className="text-[11px] text-slate-500">{k}</div><div className="text-lg font-black text-[#002642]">{v}</div></div>
+              ))}
+            </div>
+            <SummaryTable rows={reviewWorkbook(result, setup.tests, setup.camps).find((s) => s.name === "Summary")!.rows} />
+            <div className="text-[11px] text-slate-500">
+              {result.sheets.map((s) => `${s.fileName}: ${s.dataRows} rows → ${s.used} used${s.rejected.length ? `, ${s.rejected.length} rejected` : ""}${s.unmatched.length ? `, ${s.unmatched.length} not matched` : ""}`).join(" · ")}
+            </div>
+            {importDone ? (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm space-y-1">
+                <div className="font-black text-emerald-800">Imported {importDone.count} people{importDone.returning ? ` (${importDone.returning} returning – same UHID)` : ""}.</div>
+                {importDone.skipped > 0 && <div>{importDone.skipped} were already in the camp and were skipped.</div>}
+                {importDone.rejected > 0 && <div className="text-rose-700">{importDone.rejected} rows not imported.</div>}
+                {importDone.contractors.length > 0 && <div>New contractors created: {Array.from(new Set(importDone.contractors)).join(", ")}</div>}
+                {importDone.errors.slice(0, 20).map((e, n) => <div key={n} className="text-xs text-amber-800">{e}</div>)}
+                <div className="text-xs text-slate-500">This conversion is deleted automatically in 30 days. Reception can start checking people in now.</div>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <button disabled={busy || blocking > 0} onClick={doImport} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40">
+                  {busy ? "Importing…" : blocking ? `Resolve ${blocking} red item(s) first` : `Import ${live.length} people into the camp`}
+                </button>
+                <button onClick={downloadReview} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold inline-flex items-center gap-2"><Download className="w-4 h-4" /> Review Excel (optional)</button>
+                <button onClick={() => saveProject()} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold inline-flex items-center gap-2"><Save className="w-4 h-4" /> Save and continue later</button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -244,39 +528,99 @@ export default function ConverterPage() {
   );
 }
 
-/** Super Admin: standard columns (on/off, names) and extra words that mean a test. */
-function ConverterSettings({ setup, onSaved }: { setup: Setup; onSaved: () => void }) {
-  const [cols, setCols] = useState<StandardColumn[]>(setup.standardColumns);
-  const [words, setWords] = useState<Record<string, string>>(Object.fromEntries(Object.entries(setup.globalWords).map(([k, v]) => [k, v.join(", ")])));
-  const save = async () => {
-    const a = await saveStandardColumns(cols);
-    const b = await saveTestWords(Object.fromEntries(Object.entries(words).map(([k, v]) => [k, v.split(",").map((x) => x.trim()).filter(Boolean)])));
-    if (!a.success || !b.success) return alert((!a.success && a.error) || (!b.success && b.error) || "Could not save");
-    notify("Converter settings saved.", { title: "Saved", scrollTop: false });
-    onSaved();
-  };
+/** "When X is to be done, also do Y" – client rule per sheet (e.g. X-ray also means PFT). */
+function AlsoAddEditor({ value, tests, onChange }: { value: Record<string, string[]>; tests: Setup["tests"]; onChange: (v: Record<string, string[]>) => void }) {
+  const [a, setA] = useState("");
+  const [b, setB] = useState("");
+  const name = (id: string) => tests.find((t) => t.id === id)?.name ?? id;
+  const pairs = Object.entries(value).flatMap(([from, tos]) => tos.map((to) => [from, to] as const));
+  const pkg = tests.filter((t) => t.inPackage);
   return (
-    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
-      <div className="font-bold text-slate-700">Standard sheet columns</div>
-      <div className="grid sm:grid-cols-2 gap-2">
-        {cols.map((c, i) => (
-          <div key={c.role} className="flex items-center gap-2">
-            <input type="checkbox" checked={c.on} disabled={c.role === "empCode" || c.role === "fullName"} onChange={(e) => setCols(cols.map((x, k) => (k === i ? { ...x, on: e.target.checked } : x)))} />
-            <input value={c.label} onChange={(e) => setCols(cols.map((x, k) => (k === i ? { ...x, label: e.target.value } : x)))} className="flex-1 px-2 py-1 rounded border border-slate-300" />
+    <div className="text-xs space-y-1.5">
+      <div className="font-bold text-slate-600">Client rule for this sheet (optional) – e.g. “X-ray also means PFT” when the client forgot to mark PFT</div>
+      {pairs.map(([from, to]) => (
+        <div key={from + to} className="inline-flex items-center gap-1 mr-2 px-2 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-800 font-bold">
+          {name(from)} → also {name(to)}
+          <button onClick={() => onChange(Object.fromEntries(Object.entries(value).map(([f, ts]) => [f, f === from ? ts.filter((x) => x !== to) : ts]).filter(([, ts]) => (ts as string[]).length)))} className="ml-1 text-sky-600">✕</button>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span>When</span>
+        <select value={a} onChange={(e) => setA(e.target.value)} className="px-2 py-1 rounded-lg border border-slate-300"><option value="">test…</option>{pkg.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        <span>is to be done, also do</span>
+        <select value={b} onChange={(e) => setB(e.target.value)} className="px-2 py-1 rounded-lg border border-slate-300"><option value="">test…</option>{pkg.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        <button disabled={!a || !b || a === b} onClick={() => { onChange({ ...value, [a]: Array.from(new Set([...(value[a] ?? []), b])) }); setA(""); setB(""); }} className="px-2.5 py-1 rounded-lg border border-slate-300 font-bold disabled:opacity-40">+ Add rule</button>
+      </div>
+    </div>
+  );
+}
+
+function SummaryTable({ rows }: { rows: (string | number)[][] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs">
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className={r.length === 0 ? "h-3" : r[0] === "Group" || r[0] === "Test" || r[0] === "Camp" ? "font-bold text-slate-500 border-b border-slate-200" : r[0] === "TOTAL" ? "font-black text-[#002642] border-t border-slate-300" : "border-t border-slate-100"}>
+              {r.map((c, j) => <td key={j} className={`py-1 pr-3 ${j > 0 ? "text-right" : ""}`}>{c}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PeopleTable({ employees, testName, camps, onNext }: { employees: Employee[]; testName: (id: string) => string; camps: Setup["camps"]; onNext: () => void }) {
+  const [q, setQ] = useState("");
+  const [f, setF] = useState<"all" | "notes" | "nocode" | "list" | "excluded" | "only">("all");
+  const [page, setPage] = useState(0);
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return employees.filter((e) => {
+      if (f === "notes" && !e.notes.length) return false;
+      if (f === "nocode" && e.code) return false;
+      if (f === "list" && e.inMaster) return false;
+      if (f === "excluded" && !e.excluded) return false;
+      if (f === "only" && e.regimen !== "only") return false;
+      return !t || [e.code, e.name, e.fields.department, e.fields.agency].some((x) => String(x ?? "").toLowerCase().includes(t));
+    });
+  }, [employees, q, f]);
+  const shown = list.slice(page * 100, page * 100 + 100);
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+      <div className="flex flex-col sm:flex-row gap-2">
+        <input value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} placeholder="Search name, code, department, contractor…" className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+        <div className="flex flex-wrap gap-1">
+          {(["all", "notes", "nocode", "list", "only", "excluded"] as const).map((k) => (
+            <button key={k} onClick={() => { setF(k); setPage(0); }} className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border ${f === k ? "bg-[#002642] text-white border-[#002642]" : "border-slate-200 text-slate-600"}`}>
+              {{ all: "Everyone", notes: "With a note", nocode: "No code", list: "Not in master", only: "Only listed tests", excluded: "Excluded" }[k]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="text-[11px] text-slate-500">{list.length} people</div>
+      <div className="divide-y divide-slate-100">
+        {shown.map((e) => (
+          <div key={e.key} className="py-2 grid sm:grid-cols-[1fr_1fr] gap-1">
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#002642] break-words">{e.name || "(no name)"} <span className="text-[11px] font-mono text-slate-500">{e.code ?? "no code"}</span></div>
+              <div className="text-[11px] text-slate-500 break-words">{[e.fields.employeeType, e.fields.department, e.fields.agency, e.age !== null ? `${e.age} y` : null, e.gender, camps.find((c) => c.id === e.campId)?.name].filter(Boolean).join(" · ")}</div>
+            </div>
+            <div className="min-w-0 text-[11px]">
+              <div className="font-bold text-slate-700">{e.excluded ? <span className="text-rose-700">Excluded</span> : e.regimen === "full" ? "Regular check-up" : "Only listed tests"}{e.assigned.length ? ` + ${e.assigned.map(testName).join(", ")}` : ""}</div>
+              {e.notes.slice(0, 3).map((n, i) => <div key={i} className="text-amber-800 break-words">{n}</div>)}
+            </div>
           </div>
         ))}
       </div>
-      <div className="font-bold text-slate-700">Extra words that mean a test (comma separated, e.g. S-ZINC)</div>
-      <div className="grid sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto">
-        {setup.tests.filter((t) => t.inPackage).map((t) => (
-          <label key={t.id} className="flex items-center gap-2">
-            <span className="w-40 truncate">{t.name}</span>
-            <input value={words[t.id] ?? ""} onChange={(e) => setWords({ ...words, [t.id]: e.target.value })} className="flex-1 px-2 py-1 rounded border border-slate-300" />
-          </label>
-        ))}
+      <div className="flex items-center gap-2">
+        <button disabled={page === 0} onClick={() => setPage(page - 1)} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold disabled:opacity-40">← Previous</button>
+        <span className="text-[11px] text-slate-500">Page {page + 1} of {Math.max(1, Math.ceil(list.length / 100))}</span>
+        <button disabled={(page + 1) * 100 >= list.length} onClick={() => setPage(page + 1)} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold disabled:opacity-40">Next →</button>
+        <div className="flex-1" />
+        <button onClick={onNext} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Next: counts & import →</button>
       </div>
-      <button onClick={save} className="px-3 py-2 rounded-xl bg-[#002642] text-white font-bold">Save settings</button>
-      <p className="text-[10px] text-slate-500">Note: the import recognises the standard field names; renamed labels are for display in the downloaded sheet – keep Emp Code / Full Name as they are.</p>
     </div>
   );
 }

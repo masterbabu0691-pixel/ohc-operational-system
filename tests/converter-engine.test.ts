@@ -241,3 +241,22 @@ describe("owner clarification 03-12-2026 (Atladara pattern, synthetic data)", ()
     expect(r.services.find((s) => s.testId === "pft")!.finalAssigned).toBe(3);
   });
 });
+
+describe("review workbook", () => {
+  it("formula cells are made plain text; import-ready sheet uses test codes; totals add up", async () => {
+    const { reviewWorkbook, safeCell } = await import("@/lib/converter/export");
+    expect(safeCell("=HYPERLINK(\"x\")")).toBe("'=HYPERLINK(\"x\")");
+    expect(safeCell("+91 98765")).toBe("'+91 98765");
+    expect(safeCell("-5")).toBe("-5");
+    expect(safeCell(42)).toBe(42);
+    const m = sheet("M.xlsx", [["EmpCode", "EmpName", "X-RAY"], ["A1", "=cmd|' /C calc'!A0", "Y"], ["A2", "Two", ""]]);
+    const r = consolidate([m], [cfg(m, "master", { EmpCode: "empCode", EmpName: "fullName", "X-RAY": ["test", ["xray"]] })], ctx);
+    const wb = reviewWorkbook(r, cat.map((t) => ({ id: t.id, name: t.name, code: t.code })), [{ id: "camp1", name: "Camp One" }]);
+    const ready = wb.find((s) => s.name === "Import ready")!;
+    expect(ready.rows[1][1]).toBe("'=cmd|' /C calc'!A0");
+    expect(ready.rows[1][9]).toBe("SRV_XRAY");
+    expect(ready.rows[1][17]).toBe("Camp One");
+    const sum = wb.find((s) => s.name === "Summary")!;
+    expect(sum.rows.find((x) => x[0] === "TOTAL")).toEqual(["TOTAL", 2, 2, 1]);
+  });
+});

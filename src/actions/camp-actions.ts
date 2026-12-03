@@ -7,8 +7,8 @@ import { db, withTransaction } from "@/db";
 import { camps, clients, clientPackages, agencies, employees, services, clientEmployees, persons } from "@/db/schema";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
-import { eq, desc, and, inArray, ne, isNull } from "drizzle-orm";
-import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser, assertCampWritable } from "@/lib/authz";
+import { eq, desc, and, inArray, ne, isNull, ilike } from "drizzle-orm";
+import { assertCampAccess, assertClientAccess, clientScopeOf, requireUser, requireUserOrPermission, assertCampWritable } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES, RECEPTION_ROLES, SIGNED_REOPEN_ROLES } from "@/lib/policy";
 import { CLINICAL_RANGES, ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
@@ -191,10 +191,24 @@ export async function bulkUploadEmployees(
     plant?: string;
     shift?: string;
     extraDetails?: Record<string, string>;
-  }>
+    /**
+     * 0027 – Excel converter rows: the person's exact tests (service ids). With `onlyListed` the person gets
+     * ONLY these tests (no regular check-up – e.g. permanent staff on an X-ray/PFT list); otherwise the
+     * package's "for everyone" tests + these.
+     */
+    serviceIds?: string[];
+    onlyListed?: boolean;
+    /** No employee code in the client's files → a temporary code NOCODE-C<camp no>-<n> is given (per camp). */
+    noCode?: boolean;
+    employeeType?: string;
+    dutyShift?: string;
+  }>,
+  /** 0027: converter import – unknown contractors are created under the client (listed in the result). */
+  opts?: { fromConverter?: boolean }
 ) {
   try {
-    const actor = await requireUser(RECEPTION_ROLES);
+    // Converter imports: whoever the Super Admin allowed ("converter"); normal imports: reception roles.
+    const actor = opts?.fromConverter ? await requireUserOrPermission([], "converter") : await requireUser(RECEPTION_ROLES);
     // The client is always derived from the camp; the client-supplied id is ignored.
     const camp = await assertCampAccess(actor, campId);
     // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
@@ -232,6 +246,30 @@ export async function bulkUploadEmployees(
     const seenInFile = new Set<string>();
 
     const defaultAgency = clientAgencies[0]?.id || null;
+    // 0027: contractors not set up yet → created under the client (converter imports only).
+    const newAgencies: { id: string; clientId: string; name: string; code: string }[] = [];
+    const agencyFor = (name: string | undefined): string | null => {
+      const n = cleanText(name);
+      if (!n) return defaultAgency;
+      const known = clientAgencies.find((a) => a.name.trim().toLowerCase() === n.toLowerCase()) ?? newAgencies.find((a) => a.name.toLowerCase() === n.toLowerCase());
+      if (known) return known.id;
+      if (!opts?.fromConverter) return defaultAgency;
+      const created = { id: `agn_${nanoid(10)}`, clientId, name: n.slice(0, 120), code: n.toUpperCase().replace(/[^A-Z0-9]/g, "-").slice(0, 40) };
+      newAgencies.push(created);
+      return created.id;
+    };
+    // 0027: temporary codes for people without an employee code: NOCODE-C<camp number of this client>-0001 …
+    let noCodePrefix = "";
+    let noCodeNext = 0;
+    if (rows.some((r) => r.noCode && !cleanText(r.empCode))) {
+      const clientCamps = await db.select({ id: camps.id }).from(camps).where(eq(camps.clientId, clientId)).orderBy(camps.createdAt, camps.id);
+      const campNo = clientCamps.findIndex((c) => c.id === campId) + 1;
+      noCodePrefix = `NOCODE-C${String(campNo).padStart(2, "0")}-`;
+      const used = await db.select({ code: clientEmployees.empCode }).from(clientEmployees).where(and(eq(clientEmployees.clientId, clientId), ilike(clientEmployees.empCode, `${noCodePrefix}%`)));
+      noCodeNext = used.reduce((m, u) => Math.max(m, Number(u.code.slice(noCodePrefix.length)) || 0), 0);
+    }
+    const activeIds = new Set(allServices.map((s) => s.id));
+    const cmsShift = (v: unknown) => matchShift(cmsContent, v);
     const rowErrors: string[] = [];
     let missingAge = 0;
     let missingGender = 0;
@@ -244,7 +282,8 @@ export async function bulkUploadEmployees(
 
     rows.forEach((row, idx) => {
       const lineNo = idx + 2; // header is row 1 in the spreadsheet
-      const empCode = cleanText(row.empCode)?.toUpperCase();
+      let empCode = cleanText(row.empCode)?.toUpperCase();
+      if (!empCode && row.noCode && noCodePrefix) empCode = `${noCodePrefix}${String(++noCodeNext).padStart(4, "0")}`;
       const fullName = cleanText(row.fullName);
       if (!empCode || !fullName) {
         rowErrors.push(`Row ${lineNo}: Employee code and full name are required.`);
@@ -305,15 +344,28 @@ export async function bulkUploadEmployees(
         return;
       }
 
-      const matchedAgency =
-        clientAgencies.find((a) => a.name.toLowerCase() === (row.agencyName || "").trim().toLowerCase())?.id ||
-        defaultAgency;
+      const matchedAgency = agencyFor(row.agencyName);
 
       let assignedServiceIds: string[] | null = null;
       let specialContainerRequired = false;
       let specialContainerName: string | null = null;
 
-      if (row.tests && row.tests.trim()) {
+      if (Array.isArray(row.serviceIds)) {
+        // Converter row: exact tests (only active catalogue tests).
+        const ids = Array.from(new Set(row.serviceIds.filter((id) => activeIds.has(id))));
+        const unknown = row.serviceIds.filter((id) => !activeIds.has(id));
+        if (unknown.length) rowErrors.push(`Row ${lineNo} (${empCode}): test(s) ${unknown.join(", ")} not in the active catalogue (ignored).`);
+        if (row.onlyListed && ids.length === 0) {
+          rowErrors.push(`Row ${lineNo} (${empCode}): only listed tests, but no test is left to do – not imported.`);
+          return;
+        }
+        assignedServiceIds = row.onlyListed ? ids : Array.from(new Set([...basePackageServiceIds, ...ids]));
+        const special = allServices.find((s) => ids.includes(s.id) && s.subCategory === "Special Test");
+        if (special) {
+          specialContainerRequired = true;
+          specialContainerName = allServices.filter((s) => ids.includes(s.id) && s.subCategory === "Special Test").map((s) => s.name).join(", ");
+        }
+      } else if (row.tests && row.tests.trim()) {
         const tokens = row.tests
           .split(/[,;|]+/)
           .map((t) => t.trim().toLowerCase())
@@ -391,7 +443,8 @@ export async function bulkUploadEmployees(
         dateOfJoining,
         declaredBloodGroup: normalizeBloodGroup(row.bloodGroup),
         extraDetails: extraDetailsOf(row),
-        dutyShift: matchShift(cmsContent, row.shift),
+        dutyShift: cmsShift(row.dutyShift) ?? cmsShift(row.shift),
+        employeeType: cleanText(row.employeeType)?.slice(0, 40) ?? null,
         validityMonths,
         assignedServiceIds,
         // the client's plan for this person (null = the "for everyone" tests)
@@ -418,6 +471,7 @@ export async function bulkUploadEmployees(
 
     // All-or-nothing: persons, employments and visits are written in one transaction.
     await withTransaction(async (tx) => {
+      if (newAgencies.length) await tx.insert(agencies).values(newAgencies);
       for (let i = 0; i < newPersons.length; i += INSERT_CHUNK) {
         await tx.insert(persons).values(newPersons.slice(i, i + INSERT_CHUNK));
       }
@@ -463,6 +517,8 @@ export async function bulkUploadEmployees(
         rejectedRows: rejected,
         missingAge,
         missingGender,
+        ...(newAgencies.length ? { contractorsCreated: newAgencies.map((a) => a.name) } : {}),
+        ...(opts?.fromConverter ? { source: "EXCEL_CONVERTER" } : {}),
       },
     });
 
@@ -476,6 +532,7 @@ export async function bulkUploadEmployees(
       rejected,
       missingAge,
       missingGender,
+      contractorsCreated: newAgencies.map((a) => a.name),
       rowErrors: rowErrors.slice(0, 200),
     };
   } catch (error: unknown) {

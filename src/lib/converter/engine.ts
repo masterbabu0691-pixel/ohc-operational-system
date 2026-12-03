@@ -55,7 +55,7 @@ export type Context = { tests: TestRef[]; words: ValueWords; testsIn: (text: str
 
 export type Severity = "critical" | "high" | "medium" | "low";
 export type SourceRef = { recordId: string; sheetKey: string; fileName: string; sheetName: string; rowNo: number };
-export type Issue = { id: string; severity: Severity; kind: string; message: string; employeeKey?: string; refs: SourceRef[]; blocking: boolean };
+export type Issue = { id: string; severity: Severity; kind: string; message: string; employeeKey?: string; refs: SourceRef[]; blocking: boolean; data?: Record<string, string | string[]> };
 
 export type ServiceResult = { final: ServiceState | "CONFLICT"; sources: { ref: SourceRef; state: ServiceState; raw?: string }[] };
 export type Employee = {
@@ -136,8 +136,8 @@ const same = (a: string, b: string) => a.replace(/[^A-Z0-9]/gi, "").toUpperCase(
 export function consolidate(sheets: RawSheet[], configs: SheetConfig[], ctx: Context, decisions: Decisions = {}): Result {
   const issues: Issue[] = [];
   let issueNo = 0;
-  const issue = (severity: Severity, kind: string, message: string, refs: SourceRef[], employeeKey?: string, blocking = severity === "critical") =>
-    issues.push({ id: `i${++issueNo}`, severity, kind, message, refs, employeeKey, blocking });
+  const issue = (severity: Severity, kind: string, message: string, refs: SourceRef[], employeeKey?: string, blocking = severity === "critical", data?: Issue["data"]) =>
+    issues.push({ id: `i${++issueNo}`, severity, kind, message, refs, employeeKey, blocking, data });
   const testName = (id: string) => ctx.tests.find((t) => t.id === id)?.name ?? id;
 
   // ---------------------------------------------------------------- 1. rows -> records
@@ -268,7 +268,7 @@ export function consolidate(sheets: RawSheet[], configs: SheetConfig[], ctx: Con
     // suggestion: a coded employee with a compatible name
     const cands = drafts.filter((x) => x.code && x.recs.some((r) => namesCompatible(r.name, rec.name) && normalizeName(r.name) === normalizeName(rec.name)));
     if (cands.length)
-      issue("medium", "name-suggestion", `${rec.ref.fileName} row ${rec.ref.rowNo}: "${rec.name}" has no employee code; ${cands.length === 1 ? `same name as code ${cands[0].code}` : `${cands.length} people with this name have codes`} – approve a match or keep separate.`, [rec.ref, ...cands.map((c) => c.recs[0].ref)], nd.key, false);
+      issue("medium", "name-suggestion", `${rec.ref.fileName} row ${rec.ref.rowNo}: "${rec.name}" has no employee code; ${cands.length === 1 ? `same name as code ${cands[0].code}` : `${cands.length} people with this name have codes`} – approve a match or keep separate.`, [rec.ref, ...cands.map((c) => c.recs[0].ref)], nd.key, false, { recordId: rec.id, candidates: cands.map((c) => c.key), candidateCodes: cands.map((c) => c.code ?? "") });
   }
 
   // ---------------------------------------------------------------- 3. build each employee
@@ -284,7 +284,7 @@ export function consolidate(sheets: RawSheet[], configs: SheetConfig[], ctx: Con
     if (clash) {
       const chosen = d.code ? decisions.sameCodeName?.[d.code] : undefined;
       if (chosen) { name = chosen; notes.push(`Names differed (${names.join(" / ")}) – staff confirmed one person`); }
-      else issue("critical", "same-code-different-names", `Employee code ${d.code} has different names: ${names.map((n) => `"${n}"`).join(", ")}. Confirm it is one person (choose the name) or correct the code in the file.`, refs, d.key);
+      else issue("critical", "same-code-different-names", `Employee code ${d.code} has different names: ${names.map((n) => `"${n}"`).join(", ")}. Confirm it is one person (choose the name) or correct the code in the file.`, refs, d.key, true, { code: d.code ?? "", names });
     }
     // duplicates inside one sheet
     const perSheet = new Map<string, number[]>();
@@ -312,7 +312,7 @@ export function consolidate(sheets: RawSheet[], configs: SheetConfig[], ctx: Con
     if (camps.length > 1) {
       const chosen = decisions.campDecision?.[`${d.key}|camp`];
       if (chosen) campId = chosen;
-      else issue("critical", "two-camps", `Code ${d.code ?? name} is listed for two different camps – choose one camp.`, refs, d.key);
+      else issue("critical", "two-camps", `Code ${d.code ?? name} is listed for two different camps – choose one camp.`, refs, d.key, true, { camps });
     }
     // services
     const services: Record<string, ServiceResult> = {};
@@ -327,17 +327,20 @@ export function consolidate(sheets: RawSheet[], configs: SheetConfig[], ctx: Con
         notes.push(`${testName(id)} already done (DONE) – not planned`);
       } else if (states.has("REQUIRED") && states.has("NOT_REQUIRED")) {
         if (decided) { sr.final = decided; notes.push(`${testName(id)}: files disagreed – staff chose ${decided === "REQUIRED" ? "to do it" : "not to do it"}`); }
-        else { sr.final = "CONFLICT"; issue("critical", "service-conflict", `${name || d.code}: ${testName(id)} is required in one file and not required in another – decide.`, sr.sources.map((x) => x.ref), d.key); }
+        else { sr.final = "CONFLICT"; issue("critical", "service-conflict", `${name || d.code}: ${testName(id)} is required in one file and not required in another – decide.`, sr.sources.map((x) => x.ref), d.key, true, { testId: id }); }
       } else if (states.has("REQUIRED")) {
         sr.final = "REQUIRED";
         const rule = sr.sources.find((x) => x.raw?.startsWith("rule:") && x.state === "REQUIRED");
         if (rule && sr.sources.every((x) => x.raw?.startsWith("rule:"))) notes.push(`${testName(id)} added by the rule "${testName(rule.raw!.slice(5))} also means ${testName(id)}"`);
       }
       else if (states.has("NOT_REQUIRED")) sr.final = "NOT_REQUIRED";
-      else {
+      else if (decided) {
+        sr.final = decided;
+        notes.push(`${testName(id)}: value not understood – staff chose ${decided === "REQUIRED" ? "to do it" : "not to do it"}`);
+      } else {
         sr.final = "UNKNOWN";
         const raws = Array.from(new Set(sr.sources.map((x) => x.raw).filter(Boolean)));
-        issue("high", "unknown-value", `${name || d.code}: ${testName(id)} value ${raws.map((x) => `"${x}"`).join(", ")} not understood – not assigned. Add the word in Lists & Content or decide here.`, sr.sources.map((x) => x.ref), d.key, false);
+        issue("high", "unknown-value", `${name || d.code}: ${testName(id)} value ${raws.map((x) => `"${x}"`).join(", ")} not understood – not assigned. Add the word in Lists & Content or decide here.`, sr.sources.map((x) => x.ref), d.key, false, { testId: id });
       }
     }
     const assigned = Object.entries(services).filter(([, s]) => s.final === "REQUIRED").map(([id]) => id);
