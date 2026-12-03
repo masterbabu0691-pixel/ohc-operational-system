@@ -5,6 +5,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { CampSpecialistsPanel } from "@/components/admin/CampSpecialistsPanel";
 import { getClientsForCamp, createCamp, getCampsList, bulkUploadEmployees } from "@/actions/camp-actions";
+import { getCampPackageAndAgencies } from "@/actions/reception-actions";
 import * as XLSX from "xlsx";
 import { Calendar, Upload, FileSpreadsheet, Plus, Check, Download } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
@@ -194,7 +195,7 @@ export default function CampsPage() {
     }
   };
 
-  const downloadSampleExcel = () => {
+  const downloadSampleExcel = async () => {
     const sampleData = [
       {
         "Emp Code": "TM-1001",
@@ -249,6 +250,21 @@ export default function CampsPage() {
       ]),
       "Read me"
     );
+    // The test codes to write in "Tests" – from the chosen camp (its package first, then every active test).
+    if (targetCampId) {
+      const meta = (await getCampPackageAndAgencies(targetCampId)) as { allServices?: { id: string; code: string; name: string; mainCategory?: string; subCategory?: string }[]; contractedServiceIds?: string[]; optionalServiceIds?: string[] };
+      const inPkg = new Set(meta.contractedServiceIds ?? []);
+      const opt = new Set(meta.optionalServiceIds ?? []);
+      const list = [...(meta.allServices ?? [])].sort((a, b) => Number(inPkg.has(b.id)) - Number(inPkg.has(a.id)) || a.name.localeCompare(b.name));
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.aoa_to_sheet([
+          ["Code (write in Tests)", "Test name", "In this camp's package", "Category"],
+          ...list.map((x) => [x.code, x.name, inPkg.has(x.id) ? (opt.has(x.id) ? "Yes – selected employees only" : "Yes – for everyone") : "No (extra)", [x.mainCategory, x.subCategory].filter(Boolean).join(" / ")]),
+        ]),
+        "Test codes"
+      );
+    }
     XLSX.writeFile(wb, "OHC_Employee_PreRegistration_Template.xlsx");
   };
 

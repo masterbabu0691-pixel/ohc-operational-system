@@ -1,6 +1,7 @@
 // src/actions/camp-actions.ts
 "use server";
 
+import { staffAccess } from "@/lib/camp-staff";
 import { loadCms } from "@/lib/cms-store";
 import { matchShift } from "@/lib/cms";
 import { db, withTransaction } from "@/db";
@@ -148,6 +149,9 @@ export async function getCampsList(opts?: { includeArchived?: boolean }) {
       isNull(clients.deletedAt),
       ...(showAll ? [] : [ne(camps.status, ARCHIVED_CAMP_STATUS), eq(clients.isActive, true)]),
     ];
+    // 0028: camp-day staff see only the camps they are assigned to.
+    const access = await staffAccess(user);
+    if (access.limited) filters.push(access.campIds.length ? inArray(camps.id, access.campIds) : eq(camps.id, "__none__"));
     const q = db
       .select({
         id: camps.id,

@@ -28,7 +28,6 @@ import { PreviousVisitsPanel } from "@/components/persons/PreviousVisitsPanel";
 import { StationAttendanceBar } from "@/components/shared/StationAttendanceBar";
 import { useLiveRefresh } from "@/lib/use-live-refresh";
 import { notify } from "@/lib/notify";
-import { VisitTestsPanel } from "@/components/shared/VisitTestsPanel";
 import {
   TemplateBanner,
   TemplateNote,
@@ -367,7 +366,6 @@ export default function FieldDoctorPortal() {
 
                 {/* Phase 2: this person's earlier visits (any client), Vyora doctors only */}
                 <PreviousVisitsPanel employeeId={selectedEmp.id} />
-                <VisitTestsPanel employeeId={selectedEmp.id} campId={selectedCampId} compact />
 
                 {!isArrived && selectedEmp.arrivalStatus !== "COMPLETED" && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-900 flex items-center space-x-2">

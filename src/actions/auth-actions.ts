@@ -1,6 +1,7 @@
 // src/actions/auth-actions.ts
 "use server";
 
+import { staffAccess } from "@/lib/camp-staff";
 import { loadDesk } from "@/lib/desk-store";
 import { db } from "@/db";
 import { users, loginAttempts } from "@/db/schema";
@@ -108,6 +109,14 @@ export async function loginUser(email: string, passwordPlain: string) {
       }
       await db.update(users).set({ failedAttempts: attempts, lockedUntil: null }).where(eq(users.id, user.id));
       return { success: false, attemptsLeft: MAX_FAILED_ATTEMPTS - attempts, error: wrongPasswordMessage(attempts) };
+    }
+
+    // 0028: camp-day staff whose duty ended / camps completed: right password, but no sign-in until allowed again.
+    const access = await staffAccess({ id: user.id, role: user.role });
+    if (access.limited && !access.allowed) {
+      await db.update(users).set({ failedAttempts: 0, lockedUntil: null }).where(eq(users.id, user.id));
+      await writeAudit({ id: user.id, role: user.role }, { action: "LOGIN_BLOCKED_DUTY", entityType: "AUTH", entityId: user.id });
+      return { success: false, dutyEnded: true, error: access.message ?? "Your duty has ended." };
     }
 
     // Old-format password (bcrypt) -> stored again in the new format on this successful sign-in.

@@ -677,6 +677,8 @@ export const users = pgTable("users", {
   extraStations: jsonb("extra_stations").$type<string[]>().default([]).notNull(),
   // 0027: given by the Super Admin on top of the role ("converter", "shift_view").
   extraPermissions: jsonb("extra_permissions").$type<string[]>().default([]).notNull(),
+  // 0028: sign-in allowed until this time although the person has no running camp (Coordinator "allow again").
+  accessUntil: timestamp("access_until"),
   failedAttempts: integer("failed_attempts").default(0).notNull(),
   lockedUntil: timestamp("locked_until"),
   isActive: boolean("is_active").default(true).notNull(),
@@ -897,6 +899,17 @@ export const visitTestChanges = pgTable(
 );
 
 // 0026: client HR asks to add / remove a test for an employee; Coordinator / Super Admin decides.
+// 0028: camp-day staff assigned to a camp; "End duty" closes the assignment until allowed again.
+export const campStaff = pgTable("camp_staff", {
+  id: text("id").primaryKey(),
+  campId: text("camp_id").notNull().references(() => camps.id),
+  userId: text("user_id").notNull().references(() => users.id),
+  assignedByName: text("assigned_by_name"),
+  assignedAt: timestamp("assigned_at").defaultNow().notNull(),
+  dutyEndedAt: timestamp("duty_ended_at"),
+  dutyEndedByName: text("duty_ended_by_name"),
+});
+
 // 0027: unfinished Excel conversions (deleted 30 days after import).
 export const converterProjects = pgTable("converter_projects", {
   id: text("id").primaryKey(),

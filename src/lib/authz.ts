@@ -7,6 +7,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { camps, employees, users } from "@/db/schema";
 import { getSession } from "@/lib/auth";
+import { staffAccess } from "@/lib/camp-staff";
 import {
   assignedDeskAllowed,
   canAccessClient,
@@ -148,6 +149,9 @@ export async function requireUser(allowed?: readonly Role[]): Promise<AuthUser> 
   if (isClientScoped(user.role) && !user.assignedClientId) {
     throw new AuthError("FORBIDDEN", "This client account is not linked to a client. Contact an administrator.");
   }
+  // 0028: camp-day staff whose duty ended (or whose camps are all completed) are signed out until allowed again.
+  const access = await staffAccess(user);
+  if (access.limited && !access.allowed) throw new AuthError("UNAUTHENTICATED", access.message ?? "Your duty has ended.");
   return user;
 }
 
@@ -220,6 +224,9 @@ export async function assertCampAccess(user: AuthUser, campId: string | null | u
   // Recycle bin (0024): a deleted camp is not found for everyone until it is restored.
   if (!camp || camp.status === "DELETED") throw new AuthError("NOT_FOUND", "Camp not found.");
   assertClientAccess(user, camp.clientId);
+  // 0028: camp-day staff open only the camps they are assigned to.
+  const access = await staffAccess(user);
+  if (access.limited && !access.campIds.includes(camp.id)) throw new AuthError("FORBIDDEN", "You are not assigned to this camp. Ask the Camp Coordinator.");
   return camp;
 }
 

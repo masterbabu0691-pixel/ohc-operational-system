@@ -208,10 +208,15 @@ export const DESK_ASSIGN_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP
 export const EXTRA_PERMISSIONS = [
   { key: "converter", label: "Excel converter", help: "Convert client Excel files and import them into a camp" },
   { key: "shift_view", label: "Shift monitoring", help: "See the shift-wise view (not attended / pending / absconded per shift)" },
+  { key: "staff_access", label: "Staff access approval", help: "Assign staff to camps, end duty, allow sign-in again" },
 ] as const;
 export type ExtraPermission = (typeof EXTRA_PERMISSIONS)[number]["key"];
 /** Roles that see the shift monitoring view without a special permission (owner 03-12-2026). */
 export const SHIFT_VIEW_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "CLIENT_HR", "CLIENT_COORDINATOR"];
+/** 0028: camp-day staff – see only the camps they are assigned to (when the Super Admin switched it on). */
+export const CAMP_DAY_ROLES: readonly Role[] = ["RECEPTIONIST", "NURSE", "PHLEBOTOMIST", "DIAGNOSTIC_TECHNICIAN", "FIELD_DOCTOR", "DOCTOR_EXAMINER", "DESK_STAFF"];
+/** 0028: may assign staff to camps, end duty and allow sign-in again (plus users given "staff_access"). */
+export const STAFF_ACCESS_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR"];
 /** Roles that may switch shift-wise monitoring on / off for a client. */
 export const SHIFT_SETTING_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR"];
 

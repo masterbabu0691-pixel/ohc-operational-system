@@ -16,7 +16,8 @@ import { checkInEditDecision, isClientScoped } from "@/lib/policy";
 import { applyVisitTestChange, campTestCounts, type TestChangeSource } from "@/lib/visit-test-change";
 import { extraTests, plannedTests, visitTests } from "@/lib/visit-tests";
 
-const CHANGE_ROLES = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "RECEPTIONIST", "FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"] as const;
+// Owner 03-12-2026: doctors (field / office / examiner) no longer add or remove tests.
+const CHANGE_ROLES = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "RECEPTIONIST"] as const;
 const DECIDE_ROLES = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR"] as const;
 const sourceOf = (role: string): TestChangeSource =>
   role === "SUPER_ADMIN" ? "SUPER_ADMIN" : role === "RECEPTIONIST" ? "RECEPTION" : role === "CAMP_COORDINATOR" || role === "ADMIN" ? "COORDINATOR" : "DOCTOR";

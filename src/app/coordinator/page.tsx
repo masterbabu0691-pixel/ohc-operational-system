@@ -21,6 +21,7 @@ import { TechnicianDesksPanel } from "@/components/coordinator/TechnicianDesksPa
 import { VisitTestsPanel } from "@/components/shared/VisitTestsPanel";
 import { TestRequestsInbox } from "@/components/shared/TestRequestsInbox";
 import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
+import { CampStaffPanel } from "@/components/coordinator/CampStaffPanel";
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -164,6 +165,7 @@ export default function CampCoordinatorPage() {
             <TestRequestsInbox />
             <LiveStationBoard campId={selectedCampId} />
             <ShiftMonitor campId={selectedCampId} />
+            <CampStaffPanel campId={selectedCampId} />
             <CampCompletionPanel campId={selectedCampId} />
             <EmailReportsPanel campId={selectedCampId} />
             <TechnicianDesksPanel />
