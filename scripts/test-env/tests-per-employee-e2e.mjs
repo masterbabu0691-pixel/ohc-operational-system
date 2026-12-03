@@ -139,5 +139,15 @@ master?.eachRow((row, n) => {
 const xi = header.findIndex((h) => String(h).toLowerCase().includes("x-ray"));
 check("Master sheet: X-ray 'Not advised' for a person without it", xi >= 0 && Object.values(found).some((v) => v[xi] === "Not advised"), JSON.stringify({ header, xi }).slice(0, 300));
 
+// DOJ printed only when the client switched "Print date of joining" on
+const printed = async (kind) => (await (await fetch(`${base}/print/${kind}?camp=cmp_tpe&ids=${e3.id}`, { headers: { Cookie: sa } })).text()).replace(/<!-- -->/g, "");
+await q(`update clients set print_doj=false where id='cli_testA'`);
+const offS = await printed("summary"), offC = await printed("card");
+await q(`update clients set print_doj=true where id='cli_testA'`);
+const onS = await printed("summary"), onC = await printed("card");
+await q(`update clients set print_doj=false where id='cli_testA'`);
+check("DOJ hidden on summary + card when the client option is off", !offS.includes("01-04-2015") && !offC.includes("01-04-2015") && offS.length > 2000, `${offS.length}`);
+check("DOJ printed on summary + card when the client option is on", onS.includes("Date of Joining") && onS.includes("01-04-2015") && onC.includes("01-04-2015"));
+
 await q(`update client_packages set optional_service_ids='[]'::jsonb where id='pkg_testA'`);
 console.log(`\n${pass} passed, ${fail} failed`);

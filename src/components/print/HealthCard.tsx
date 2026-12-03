@@ -34,6 +34,7 @@ export function CardFront({ d, qrDataUrl }: { d: SummaryData; qrDataUrl: string 
     ["EMP ID", c.empCode],
     ["NAME", c.name],
     ["AGE / SEX", c.ageSex],
+    ...(c.doj ? ([["DOJ", c.doj]] as [string, string][]) : []),
     ...(d.agencyName !== null ? ([["AGENCY", d.agencyName.toUpperCase()]] as [string, string][]) : []),
     ...(d.clientName !== null ? ([["CLIENT NAME", d.clientName.toUpperCase()]] as [string, string][]) : []),
     ["BLOOD GROUP", c.bloodGroup],

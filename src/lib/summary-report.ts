@@ -58,6 +58,8 @@ export interface SummaryData {
     name: string;
     ageSex: string;
     bloodGroup: string;
+    /** Date of joining – only when the client asked for it to be printed (Client Manager). */
+    doj: string | null;
     vitals: { ht: string; wt: string; bmi: string; pulse: string; spo2: string; bp: string };
     vision: string | null;
     systemic: string;
@@ -142,6 +144,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         hideJudgement: clients.hideJudgementOnReports,
         defaultValidityMonths: clients.defaultValidityMonths,
         showFitnessInStamp: clients.showFitnessInStamp,
+        printDoj: clients.printDoj,
       })
       .from(camps)
       .innerJoin(clients, eq(camps.clientId, clients.id))
@@ -295,6 +298,8 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
     const systemic = !fx ? "Not examined" : sysAbn.length === 0 ? "CVS, RS, CNS, Abd – Normal" : sys.map(([k, v]) => `${k}: ${looksNormal(v) ? "Normal" : v}`).join(" · ");
     const doc = review ? doctors.find((d) => d.id === review.doctorId) : null;
 
+    // DOJ is always stored; printed only for clients who switched "Print date of joining" on.
+    const doj = camp.printDoj && e.dateOfJoining ? String(e.dateOfJoining).slice(0, 10).split("-").reverse().join("-") : null;
     out.push({
       employeeId: e.id,
       texts: content.texts,
@@ -314,6 +319,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         { label: "Marital Status", value: e.maritalStatus || "–" },
         { label: "Department", value: e.department || "–" },
         { label: "Designation", value: e.designation || "–" },
+        ...(doj ? [{ label: "Date of Joining", value: doj }] : []),
         { label: "Contact No", value: e.phone || "–" },
         { label: "Blood Group", value: e.bloodGroup || "–" },
         { label: "Height / Weight", value: `${e.heightCm || "–"} cm / ${e.weightKg || "–"} kg` },
@@ -394,6 +400,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         name: e.fullName.toUpperCase(),
         ageSex: `${e.age ? `${e.age} Y` : "–"} / ${e.gender ? e.gender[0] : "–"}`,
         bloodGroup: e.bloodGroup || "–",
+        doj,
         vitals: {
           ht: e.heightCm || "–",
           wt: e.weightKg || "–",
