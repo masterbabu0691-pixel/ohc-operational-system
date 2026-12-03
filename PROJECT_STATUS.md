@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 03-12-2026 10:34 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 03-12-2026 15:28 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -35,7 +35,7 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 | 5 | Date of joining printed on summary + card only when the client option is on |
 | Tests | 368 unit · 386/386 regression · 29/29 feature checks · real Ekalbara files: 1,149 people imported, every test count exact |
 
-**Excel Converter PAUSED (owner, 03-12):** owner will come back with the actual process. Read-only audit + review ZIP in `D:\Vyora-Converter-Audit\` (open issues listed there, none fixed yet). Nothing of this branch goes live until then.
+**Excel Converter v2 (resumed 03-12, branch only, one update with tests-per-employee):** decisions recorded (master = everyone, lists add tests, people only on lists: full check-up or only listed per list, NOCODE-C07-0001, contractor auto-created, master value wins, camp from list, import straight into camp, age column else DOB, employee type, Zinc = Special Test, access set by Super Admin, several packages per client = next update). Part 1 done: engine (`src/lib/converter/`, 14 tests; real Atladara files 594 people, every count exact). Next: converter screens (files, mapping, review/conflicts, employee table, counts), saved projects (30-day auto-delete), import into camp (NOCODE, contractors, employee type), rules in Lists & Content, Excel library update, Zinc special test, Coordinator can put ANY staff on any desk (e.g. PFT), PFR on its own desk works end to end, age next to Ht/Wt/BMI on every desk, then full tests + demo.
 
 ## Pending
 **Owner – do first (security & ownership)**
