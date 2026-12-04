@@ -1,19 +1,24 @@
 // src/app/layout.tsx
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+// Fonts bundled in src/app/fonts (04-12-2026): a camp laptop builds with zero internet (next/font/google downloads).
+import localFont from "next/font/local";
 import "@/app/globals.css";
 import { SessionChip } from "@/components/layout/SessionChip";
 import { SaveQueueBar } from "@/components/layout/SaveQueueBar";
 import { LabReadingProvider } from "@/components/lab/LabReadingProvider";
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: "./fonts/Geist-Latin.woff2",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "./fonts/GeistMono-Latin.woff2",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
 });
 
 export const metadata: Metadata = {

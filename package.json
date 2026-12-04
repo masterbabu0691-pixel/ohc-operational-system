@@ -16,7 +16,8 @@
     "admin:bootstrap": "tsx scripts/bootstrap-admin.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit --incremental false",
-    "camp:package": "git archive --format=zip -o ../Vyora-Camp-Server.zip HEAD"
+    "camp:package": "git archive --format=zip -o ../Vyora-Camp-Server.zip HEAD",
+    "camp:package:offline": "node scripts/camp-server/make-offline-package.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1182.0",
