@@ -11,6 +11,8 @@
 ## Built on the branch (all tested)
 Tests per employee (everyone / selected only, extras, HR requests, DOJ print) · Excel Converter v2 (5 steps, import into camp, NOCODE-C07-0001, contractors auto-created, "X-ray also means PFT" rule, forced "not in master" choice, review Excel) · own Excel via Pre-Registration ("Check-up = Only listed tests", Employee Type, code-less rows kept, template with camp test codes) · duty shifts 1st/2nd/Night/General + shift view (Coordinator, client HR, /shifts) · Super Admin permissions (converter, shift view, staff access approval) · any staff on any non-doctor desk · PFR follows its desk (+ Excel column) · age/sex/shift strip on every desk · xlsx 0.20.3 · camp-based staff access (assign, End duty, Allow again; Super Admin switch, off by default) · doctors can't add/remove tests.
 
+04-12: camp laptop DB updated on every start (scripts/camp-server/schema-updates.mjs – add each new table-changing migration there); offline rehearsal 40/40.
+
 Last test run: unit 408 · camp access e2e 24/24 · converter+shifts 50/50 · tests per employee 29/29 · full regression 386/386.
 
 ## Next steps
