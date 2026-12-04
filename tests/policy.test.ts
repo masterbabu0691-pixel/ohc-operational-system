@@ -5,6 +5,7 @@ import {
   canAccessPath,
   canApproveUnlock,
   EXIT_DESK_ROLES,
+  canWorkExitDesk,
   PERSON_HISTORY_ROLES,
   PERSON_LINK_ROLES,
   stationArrivalRoles,
@@ -137,7 +138,14 @@ describe("Phase 2 roles", () => {
   it("Exit desk is open to reception and coordinators", () => {
     expect(canAccessPath("RECEPTIONIST", "/exit")).toBe(true);
     expect(canAccessPath("CAMP_COORDINATOR", "/exit")).toBe(true);
-    expect(canAccessPath("NURSE", "/exit")).toBe(false);
+    // 05-12-2026: staff may open the page; only those given Exit desk duty can use it (server check)
+    expect(canAccessPath("NURSE", "/exit")).toBe(true);
+    expect(canAccessPath("CLIENT_HR", "/exit")).toBe(false);
+    expect(canAccessPath("FIELD_DOCTOR", "/exit")).toBe(false);
+    expect(canWorkExitDesk({ role: "NURSE", extraStations: [] })).toBe(false);
+    expect(canWorkExitDesk({ role: "NURSE", extraStations: ["EXIT_DESK"] })).toBe(true);
+    expect(canWorkExitDesk({ role: "FIELD_DOCTOR", extraStations: ["EXIT_DESK"] })).toBe(false);
+    expect(canWorkExitDesk({ role: "RECEPTIONIST" })).toBe(true);
     expect(EXIT_DESK_ROLES).not.toContain("CLIENT_HR");
   });
 });
