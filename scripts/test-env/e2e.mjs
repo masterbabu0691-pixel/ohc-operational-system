@@ -1038,9 +1038,11 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     ],
   };
   const byNurse = await call("desk-actions.saveDesk", [dentalInput], { cookie: S.nurse, path: "/admin/desks" });
-  check("Only Super Admin can add a desk (nurse refused)", refused(byNurse) || !byNurse.executed, byNurse.value?.error);
-  const byAdmin = await call("desk-actions.saveDesk", [dentalInput], { cookie: S.admin, path: "/admin/desks" });
-  check("ADMIN cannot add a desk (Super Admin only)", refused(byAdmin) || !byAdmin.executed, byAdmin.value?.error);
+  check("A nurse cannot add a desk", refused(byNurse) || !byNurse.executed, byNurse.value?.error);
+  // owner 04-12-2026: Admin may also add / edit desks (and samples)
+  const byAdmin = await call("desk-actions.saveDesk", [{ ...dentalInput, name: "Admin Test Desk" }], { cookie: S.admin, path: "/admin/desks" });
+  check("ADMIN can add a desk (owner 04-12-2026)", byAdmin.value?.success === true, byAdmin.value?.error);
+  if (byAdmin.value?.desk?.code) await call("desk-actions.setDeskActive", [{ code: byAdmin.value.desk.code, active: false }], { cookie: S.admin, path: "/admin/desks" });
 
   const dental = await call("desk-actions.saveDesk", [dentalInput], { cookie: S.superadmin, path: "/admin/desks" });
   const D = dental.value?.desk?.code;
