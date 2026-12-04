@@ -65,6 +65,9 @@ export const SIGNED_STATIONS: readonly Station[] = ["OFFICE_DOCTOR_REVIEW", "DOC
 
 /** Exit / check-out desk operators. */
 export const EXIT_DESK_ROLES: readonly Role[] = RECEPTION_ROLES;
+/** Owner 05-12-2026: Reception / Coordinator / Admin / Super Admin may give "Exit desk" duty to any staff member. */
+export const EXIT_DESK_CODE = "EXIT_DESK";
+export const EXIT_DUTY_ASSIGN_ROLES: readonly Role[] = RECEPTION_ROLES;
 /** Who may confirm "same person" links (Vyora staff only, never client users). */
 export const PERSON_LINK_ROLES: readonly Role[] = RECEPTION_ROLES;
 /** Who may see a person's visits at OTHER clients (Vyora clinical + oversight staff, never client users). */
@@ -201,6 +204,11 @@ export function assignedDeskAllowed(
   return DESK_ASSIGNABLE_ROLES.includes(user.role as Role) && !isDoctorStation(station) && technicianDesks(user).includes(station);
 }
 
+/** May this person work the Exit desk? Reception roles always; other staff when given Exit desk duty. */
+export function canWorkExitDesk(user: { role: string; assignedStation?: string | null; extraStations?: string[] | null }): boolean {
+  return EXIT_DESK_ROLES.includes(user.role as Role) || (DESK_ASSIGNABLE_ROLES.includes(user.role as Role) && technicianDesks(user).includes(EXIT_DESK_CODE));
+}
+
 /** Who may give a technician their desk(s) — Coordinator too, for emergencies (owner 30-11-2026). */
 export const DESK_ASSIGN_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR"];
 
@@ -306,11 +314,12 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
   FIELD_DOCTOR: ["/doctor/field", "/diagnostics", "/desk", "/shifts", "/camps/converter"],
   OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print", "/shifts", "/camps/converter"],
   DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd", "/print", "/shifts", "/camps/converter"],
-  NURSE: ["/nurse", "/desk", "/shifts", "/camps/converter", "/diagnostics", "/phlebotomy", "/lab"],
+  NURSE: ["/nurse", "/desk", "/shifts", "/camps/converter", "/diagnostics", "/phlebotomy", "/lab", "/exit"],
   RECEPTIONIST: ["/reception", "/camps", "/exit", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/phlebotomy", "/lab"],
-  PHLEBOTOMIST: ["/phlebotomy", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics"],
-  LAB_TECHNICIAN: ["/lab", "/phlebotomy", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics"],
-  DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk", "/shifts", "/camps/converter", "/nurse", "/phlebotomy", "/lab"],
+  // 05-12-2026: "/exit" opens for staff, the server allows it only with Exit desk duty.
+  PHLEBOTOMIST: ["/phlebotomy", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/exit"],
+  LAB_TECHNICIAN: ["/lab", "/phlebotomy", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/exit"],
+  DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk", "/shifts", "/camps/converter", "/nurse", "/phlebotomy", "/lab", "/exit"],
   MRD_OFFICER: ["/mrd", "/print", "/shifts", "/camps/converter"],
   // Client logins land on their own HR dashboard (owner 02-12-2026); MRD list stays available.
   CLIENT_HR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter"],
@@ -319,7 +328,7 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
   SPECIALIST_DOCTOR: ["/specialist", "/shifts", "/camps/converter"],
   // A desk added in settings with its own new role: only that desk (server pins the desk).
   // 0027: staff may also open the desk pages of desks the Coordinator gave them (the server checks the desk).
-  DESK_STAFF: ["/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/phlebotomy", "/lab"],
+  DESK_STAFF: ["/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/phlebotomy", "/lab", "/exit"],
 };
 
 function matchesPrefix(pathname: string, prefix: string): boolean {

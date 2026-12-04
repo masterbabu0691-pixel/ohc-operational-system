@@ -5,13 +5,52 @@
 "use server";
 
 import { DONE_STATES, STATION_ORDER, notRequiredBeforeExit } from "@/lib/exit-rules";
-import { and, eq, ilike, or, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { agencies, employees, stationChecklist } from "@/db/schema";
-import { assertCampAccess, assertEmployeeInCamp, requireUser, assertCampWritable } from "@/lib/authz";
+import { agencies, employees, stationChecklist, users } from "@/db/schema";
+import { AuthError, assertCampAccess, assertEmployeeInCamp, requireUser, assertCampWritable, forgetCachedUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
-import { EXIT_DESK_ROLES, OVERSIGHT_READ_ROLES, UNLOCK_APPROVER_ROLES } from "@/lib/policy";
+import { DESK_ASSIGNABLE_ROLES, EXIT_DESK_CODE, EXIT_DUTY_ASSIGN_ROLES, OVERSIGHT_READ_ROLES, UNLOCK_APPROVER_ROLES, canWorkExitDesk } from "@/lib/policy";
+
+/** Reception roles, or staff given Exit desk duty (owner 05-12-2026). */
+async function requireExitDesk() {
+  const user = await requireUser();
+  if (!canWorkExitDesk(user)) throw new AuthError("FORBIDDEN", "You do not have Exit desk duty. Ask Reception or the Coordinator.");
+  return user;
+}
+
+/** Staff who can be given Exit desk duty, and who has it now (Reception / Coordinator / Admin / Super Admin). */
+export async function getExitDutyStaff() {
+  try {
+    await requireUser(EXIT_DUTY_ASSIGN_ROLES);
+    const list = await db
+      .select({ id: users.id, name: users.name, role: users.role, assignedStation: users.assignedStation, extraStations: users.extraStations })
+      .from(users)
+      .where(and(eq(users.isActive, true), inArray(users.role, [...DESK_ASSIGNABLE_ROLES])))
+      .orderBy(users.name);
+    return { success: true as const, staff: list.map((u) => ({ id: u.id, name: u.name, role: u.role, onDuty: (u.extraStations ?? []).includes(EXIT_DESK_CODE) })) };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err, "Could not load the staff list.") };
+  }
+}
+
+/** Give or take away Exit desk duty. Only adds / removes the Exit desk – other desks stay as they are. Logged. */
+export async function setExitDuty(input: { userId: string; on: boolean }) {
+  try {
+    const actor = await requireUser(EXIT_DUTY_ASSIGN_ROLES);
+    const t = (await db.select({ id: users.id, role: users.role, isActive: users.isActive, extraStations: users.extraStations }).from(users).where(eq(users.id, String(input.userId))).limit(1))[0];
+    if (!t || !t.isActive || !DESK_ASSIGNABLE_ROLES.includes(t.role)) throw new ValidationError("Exit desk duty can be given only to active staff (not doctors or admins).");
+    const before = t.extraStations ?? [];
+    const after = input.on ? Array.from(new Set([...before, EXIT_DESK_CODE])) : before.filter((d) => d !== EXIT_DESK_CODE);
+    await db.update(users).set({ extraStations: after }).where(eq(users.id, t.id));
+    forgetCachedUser(t.id);
+    await writeAudit(actor, { action: input.on ? "EXIT_DUTY_GIVEN" : "EXIT_DUTY_REMOVED", entityType: "USER", entityId: t.id, previousState: { extraStations: before }, newState: { extraStations: after } });
+    return { success: true as const };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err, "Could not change Exit desk duty.") };
+  }
+}
 import { ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
 
 async function stationsForVisit(employeeId: string, campId: string) {
@@ -32,7 +71,7 @@ async function stationsForVisit(employeeId: string, campId: string) {
 /** Exit desk lookup by UHID / Emp Code / kit barcode, or by name (up to 10 results). */
 export async function findVisitsForExit(campId: string, query: string) {
   try {
-    const user = await requireUser(EXIT_DESK_ROLES);
+    const user = await requireExitDesk();
     await assertCampAccess(user, campId);
     const q = String(query || "").trim();
     if (q.length < 2) return [];
@@ -86,7 +125,7 @@ export async function findVisitsForExit(campId: string, query: string) {
 /** Checks a person out. With pending stations a reason is required and they become ESCAPED. */
 export async function confirmExit(params: { employeeId: string; campId: string; reason?: string }) {
   try {
-    const user = await requireUser(EXIT_DESK_ROLES);
+    const user = await requireExitDesk();
     // Zero-internet camp: camp-day work happens on the camp server while the camp is linked.
     await assertCampWritable((await assertEmployeeInCamp(user, params.employeeId, params.campId)).camp);
 

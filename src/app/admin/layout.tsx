@@ -28,6 +28,9 @@ import {
   Inbox,
   Building,
   Download,
+  Users,
+  Settings,
+  ChevronDown,
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { canAccessPath } from "@/lib/policy";
@@ -39,6 +42,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [me, setMe] = useState<{ name: string; email: string; role: string } | null>(null);
   // Phones: the menu is a slide-in drawer (it used to fill the whole screen and hide the page).
   const [menuOpen, setMenuOpen] = useState(false);
+  // "Settings" group in the menu: open when one of its pages is open, otherwise as the user left it.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    try { setSettingsOpen(localStorage.getItem("vy_menu_settings") === "1"); } catch {}
+  }, []);
+  const toggleSettings = () => setSettingsOpen((v) => { try { localStorage.setItem("vy_menu_settings", v ? "0" : "1"); } catch {} return !v; });
   useEffect(() => {
     setMenuOpen(false);
   }, [pathname]);
@@ -72,14 +81,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Client Reports (MRD)", href: "/mrd", icon: TrendingUp, color: "text-rose-400" },
     { title: "Camp Coordinator", href: "/coordinator", icon: ShieldAlert, color: "text-amber-400" },
     { title: "Exit Desk", href: "/exit", icon: LogOut, color: "text-rose-300" },
-    { title: "Normal Templates", href: "/templates", icon: FileEdit, color: "text-amber-300" },
-    { title: "Card & Report Settings", href: "/admin/settings", icon: ShieldAlert, color: "text-teal-300" },
-    { title: "Desks & Samples", href: "/admin/desks", icon: ClipboardList, color: "text-teal-300" },
-    { title: "Lists & Content", href: "/admin/content", icon: FileEdit, color: "text-teal-300", superAdminOnly: true },
-    { title: "Recycle Bin", href: "/admin/recycle-bin", icon: Trash2, color: "text-rose-300", superAdminOnly: true },
-    { title: "HR Messages", href: "/admin/messages", icon: Inbox, color: "text-teal-300", adminOnly: true },
-    { title: "My security", href: "/admin/security", icon: ShieldAlert, color: "text-emerald-300", adminOnly: true },
-    { title: "Camp laptop package", href: "/admin/camp-package", icon: Download, color: "text-teal-300", superAdminOnly: true },
+    // Owner 05-12-2026: settings / CMS pages together under one "Settings" heading in the menu.
+    { title: "Staff & Users", href: "/admin/users", icon: Users, color: "text-teal-300", adminOnly: true, group: "settings" },
+    { title: "Tests & OCR", href: "/admin/services", icon: Microscope, color: "text-teal-300", adminOnly: true, group: "settings" },
+    { title: "Normal Templates", href: "/templates", icon: FileEdit, color: "text-amber-300", group: "settings" },
+    { title: "Card & Report Settings", href: "/admin/settings", icon: ShieldAlert, color: "text-teal-300", group: "settings" },
+    { title: "Desks & Samples", href: "/admin/desks", icon: ClipboardList, color: "text-teal-300", group: "settings" },
+    { title: "Lists & Content", href: "/admin/content", icon: FileEdit, color: "text-teal-300", superAdminOnly: true, group: "settings" },
+    { title: "Recycle Bin", href: "/admin/recycle-bin", icon: Trash2, color: "text-rose-300", superAdminOnly: true, group: "settings" },
+    { title: "HR Messages", href: "/admin/messages", icon: Inbox, color: "text-teal-300", adminOnly: true, group: "settings" },
+    { title: "My security", href: "/admin/security", icon: ShieldAlert, color: "text-emerald-300", adminOnly: true, group: "settings" },
+    { title: "Camp laptop package", href: "/admin/camp-package", icon: Download, color: "text-teal-300", superAdminOnly: true, group: "settings" },
     { title: "Client HR Dashboard", href: "/hr", icon: Building, color: "text-teal-300", adminOnly: true },
   ];
 
@@ -146,29 +158,55 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
           {/* Routine Workstation Links */}
           <nav className="space-y-0.5 overflow-y-auto flex-1 pr-1">
-            {visibleItems.map((item) => {
-              const Icon = item.icon;
-              const isActive =
-                pathname === item.href ||
-                (item.href.includes("?") && pathname === item.href.split("?")[0] && !item.href.startsWith("/desk"));
+            {(() => {
+              const isSettings = (it: (typeof visibleItems)[number]) => "group" in it && it.group === "settings";
+              const main = visibleItems.filter((it) => !isSettings(it));
+              const settings = visibleItems.filter(isSettings);
+              const onSettingsPage = settings.some((it) => pathname === it.href.split("?")[0]);
+              const open = settingsOpen || onSettingsPage;
+              const render = (item: (typeof visibleItems)[number], indent = false) => {
+                const Icon = item.icon;
+                const isActive =
+                  pathname === item.href ||
+                  (item.href.includes("?") && pathname === item.href.split("?")[0] && !item.href.startsWith("/desk"));
+                return (
+                  <Link
+                    key={item.title}
+                    href={item.href}
+                    className={`flex items-center space-x-2.5 ${indent ? "pl-5 pr-2.5" : "px-2.5"} py-2.5 md:py-1.5 rounded-lg text-xs font-semibold transition ${
+                      isActive ? "bg-[#008C8C] text-white font-bold shadow-xs" : "text-slate-300 hover:text-white hover:bg-[#002f52]"
+                    }`}
+                  >
+                    <Icon className={`w-3.5 h-3.5 shrink-0 ${item.color || "text-slate-300"}`} />
+                    <span className="truncate text-sm md:text-[11px] flex-1">{item.title}</span>
+                    {item.href === "/admin/messages" && inboxCount > 0 && (
+                      <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow-[0_0_10px_rgba(244,63,94,.7)]">{inboxCount}</span>
+                    )}
+                  </Link>
+                );
+              };
               return (
-                <Link
-                  key={item.title}
-                  href={item.href}
-                  className={`flex items-center space-x-2.5 px-2.5 py-2.5 md:py-1.5 rounded-lg text-xs font-semibold transition ${
-                    isActive
-                      ? "bg-[#008C8C] text-white font-bold shadow-xs"
-                      : "text-slate-300 hover:text-white hover:bg-[#002f52]"
-                  }`}
-                >
-                  <Icon className={`w-3.5 h-3.5 shrink-0 ${item.color || "text-slate-300"}`} />
-                  <span className="truncate text-sm md:text-[11px] flex-1">{item.title}</span>
-                  {item.href === "/admin/messages" && inboxCount > 0 && (
-                    <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center shadow-[0_0_10px_rgba(244,63,94,.7)]">{inboxCount}</span>
+                <>
+                  {main.map((it) => render(it))}
+                  {settings.length > 0 && (
+                    <div className="pt-2 mt-2 border-t border-slate-800/80">
+                      <button
+                        type="button"
+                        onClick={toggleSettings}
+                        className="w-full flex items-center space-x-2.5 px-2.5 py-2.5 md:py-1.5 rounded-lg text-xs font-black uppercase tracking-wider text-teal-300 hover:bg-[#002f52]"
+                        aria-expanded={open}
+                      >
+                        <Settings className="w-3.5 h-3.5 shrink-0" />
+                        <span className="flex-1 text-left text-[11px]">Settings</span>
+                        {!open && inboxCount > 0 && settings.some((it) => it.href === "/admin/messages") && <span className="w-2 h-2 rounded-full bg-rose-500" />}
+                        <ChevronDown className={`w-3.5 h-3.5 transition ${open ? "rotate-180" : ""}`} />
+                      </button>
+                      {open && <div className="space-y-0.5 mt-0.5">{settings.map((it) => render(it, true))}</div>}
+                    </div>
                   )}
-                </Link>
+                </>
               );
-            })}
+            })()}
           </nav>
         </div>
 

@@ -10,10 +10,10 @@ import { waitingCount } from "@/lib/save-queue";
 
 const DESK_PAGE: Record<string, string> = {
   SPIROMETRY_PFT: "/diagnostics?station=SPIROMETRY_PFT", AUDIOMETRY: "/diagnostics?station=AUDIOMETRY", ECG: "/diagnostics?station=ECG", CHEST_XRAY: "/diagnostics?station=CHEST_XRAY",
-  VISION_SCREENING: "/nurse", VITALS_ANTHROPOMETRY: "/nurse", NURSING_STATION: "/nurse", PHLEBOTOMY: "/phlebotomy", PATHOLOGY_LAB: "/lab",
+  VISION_SCREENING: "/nurse", VITALS_ANTHROPOMETRY: "/nurse", NURSING_STATION: "/nurse", PHLEBOTOMY: "/phlebotomy", PATHOLOGY_LAB: "/lab", EXIT_DESK: "/exit",
 };
 const DESK_SHORT: Record<string, string> = {
-  SPIROMETRY_PFT: "PFT desk", AUDIOMETRY: "Audio desk", ECG: "ECG desk", CHEST_XRAY: "X-ray desk", VISION_SCREENING: "Vision", VITALS_ANTHROPOMETRY: "Vitals", NURSING_STATION: "Nursing", PHLEBOTOMY: "Phlebotomy", PATHOLOGY_LAB: "Lab",
+  SPIROMETRY_PFT: "PFT desk", AUDIOMETRY: "Audio desk", ECG: "ECG desk", CHEST_XRAY: "X-ray desk", VISION_SCREENING: "Vision", VITALS_ANTHROPOMETRY: "Vitals", NURSING_STATION: "Nursing", PHLEBOTOMY: "Phlebotomy", PATHOLOGY_LAB: "Lab", EXIT_DESK: "Exit desk",
 };
 
 export function SessionChip() {

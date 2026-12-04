@@ -112,6 +112,30 @@ check("Office doctor cannot add a test", r.value?.success !== true, String(JSON.
 await call("camp-staff-actions.setCampStaffAccess", [false], sa, "/coordinator");
 await q(`delete from camp_staff`); await q(`update users set access_until=null`);
 
+// ---- Exit desk duty (owner 05-12-2026): Reception gives the Exit desk to a nurse
+{
+  const recC = (await login("reception@test.vyora.local")).cookie, nurseC = (await login("nurse@test.vyora.local")).cookie;
+  let x = await call("exit-actions.findVisitsForExit", ["cmp_testA", "Test Employee"], nurseC, "/exit");
+  const recSees = await call("exit-actions.findVisitsForExit", ["cmp_testA", "Test Employee"], recC, "/exit");
+  check("Exit duty: a nurse without it finds nobody at the Exit desk (Reception does)", Array.isArray(x.value) && x.value.length === 0 && (recSees.value ?? []).length > 0, JSON.stringify([x.value, (recSees.value ?? []).length]).slice(0, 120));
+  x = await call("exit-actions.setExitDuty", [{ userId: "usr_t_nurse", on: true }], nurseC, "/exit");
+  check("Exit duty: a nurse cannot give it to herself", x.value?.success !== true);
+  x = await call("exit-actions.setExitDuty", [{ userId: "usr_t_nurse", on: true }], recC, "/exit");
+  check("Exit duty: Reception gives it to the nurse", x.value?.success === true, JSON.stringify(x.value));
+  const lst = await call("exit-actions.getExitDutyStaff", [], recC, "/exit");
+  check("Exit duty: the list shows the nurse on duty", (lst.value?.staff ?? []).some((s) => s.id === "usr_t_nurse" && s.onDuty));
+  x = await call("exit-actions.findVisitsForExit", ["cmp_testA", "Test Employee"], nurseC, "/exit");
+  check("Exit duty: now the nurse can use the Exit desk", Array.isArray(x.value) && x.value.length > 0, JSON.stringify(x.value).slice(0, 120));
+  x = await call("admin-actions.assignTechnicianDesks", [{ userId: "usr_t_nurse", assignedStation: "", extraStations: ["SPIROMETRY_PFT", "EXIT_DESK"] }], sa, "/coordinator");
+  const es = (await q(`select extra_stations e from users where id='usr_t_nurse'`))[0].e;
+  check("Exit duty: changing her other desks keeps Exit duty", x.value?.success !== false && es.includes("EXIT_DESK") && es.includes("SPIROMETRY_PFT"), JSON.stringify([x.value, es]));
+  x = await call("exit-actions.setExitDuty", [{ userId: "usr_t_nurse", on: false }], recC, "/exit");
+  const es2 = (await q(`select extra_stations e from users where id='usr_t_nurse'`))[0].e;
+  check("Exit duty: Reception takes it away (other desks stay)", x.value?.success === true && !es2.includes("EXIT_DESK") && es2.includes("SPIROMETRY_PFT"), JSON.stringify(es2));
+  check("Exit duty: changes are logged", (await q(`select count(*)::int n from audit_logs where action in ('EXIT_DUTY_GIVEN','EXIT_DUTY_REMOVED') and entity_id='usr_t_nurse'`))[0].n === 2);
+  await q(`update users set extra_stations='[]'::jsonb where id='usr_t_nurse'`);
+}
+
 // ---- Recycle Bin: a camp that had staff assigned is still erased after 30 days (bug found 05-12-2026)
 await q(`insert into camps (id, client_id, package_id, name, location, start_date, end_date, status, deleted_at, deleted_prev_status, deleted_by_name)
   values ('cmp_rb_old','cli_testA','pkg_testA','RB old camp','X', current_date - 40, current_date - 40, 'DELETED', now() - interval '31 days', 'ACTIVE', 'test')`);

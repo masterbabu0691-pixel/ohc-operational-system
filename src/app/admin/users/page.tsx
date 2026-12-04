@@ -28,6 +28,8 @@ type AdminTab = "USERS" | "ATTENDANCE" | "LOGS";
 
 export default function AdminUsersPage() {
   const [activeTab, setActiveTab] = useState<AdminTab>("USERS");
+  const [staffSearch, setStaffSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("ALL");
   const [usersList, setUsersList] = useState<any[]>([]);
   const [isSuper, setIsSuper] = useState(false);
   useEffect(() => {
@@ -84,7 +86,7 @@ export default function AdminUsersPage() {
     listDesks().then((r) => setDesks(r.desks));
   }, []);
   const newRoleDesks = desks.filter((d) => d.active && d.staffMode === "NEW_ROLE");
-  const BUILT_IN_DESKS: Record<string, string> = { SPIROMETRY_PFT: "PFT", AUDIOMETRY: "Audiometry", ECG: "ECG", CHEST_XRAY: "X-Ray" };
+  const BUILT_IN_DESKS: Record<string, string> = { SPIROMETRY_PFT: "PFT", AUDIOMETRY: "Audiometry", ECG: "ECG", CHEST_XRAY: "X-Ray", EXIT_DESK: "Exit desk" };
   const deskName = (code: string | null | undefined) => desks.find((d) => d.code === code)?.name ?? (code ? BUILT_IN_DESKS[code] : undefined);
   const [isActive, setIsActive] = useState(true);
   const [qualification, setQualification] = useState("");
@@ -433,131 +435,130 @@ export default function AdminUsersPage() {
           </form>
 
           <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 text-xs font-bold text-slate-600 uppercase tracking-wider flex justify-between">
-              <span>Staff Accounts & Onboarding Docs ({usersList.length})</span>
+            {/* 05-12-2026 (owner): modern staff list – search, role filter, cards */}
+            <div className="px-4 sm:px-5 py-3 border-b border-slate-100 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+                <div>
+                  <div className="text-sm font-black text-[#002642]">Staff ({usersList.length})</div>
+                  <div className="text-[11px] text-slate-500">{usersList.filter((u) => u.isActive).length} active · {usersList.filter((u) => !u.isActive).length} switched off</div>
+                </div>
+                <input value={staffSearch} onChange={(e) => setStaffSearch(e.target.value)} placeholder="Search name, email, desk or camp…" className="w-full sm:w-72 px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#008C8C] focus:ring-2 focus:ring-teal-100" />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {["ALL", ...Array.from(new Set(usersList.map((u) => u.role as string)))].map((r) => (
+                  <button key={r} type="button" onClick={() => setRoleFilter(r)} className={`px-2.5 py-1 rounded-full border text-[11px] font-bold transition ${roleFilter === r ? "bg-[#002642] border-[#002642] text-white" : "border-slate-200 text-slate-600 hover:border-slate-300"}`}>
+                    {r === "ALL" ? "All" : r.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}
+                    <span className="ml-1 opacity-60">{r === "ALL" ? usersList.length : usersList.filter((u) => u.role === r).length}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-500 font-semibold uppercase text-[10px] border-b border-slate-200">
-                  <tr>
-                    <th className="py-3 px-4">Staff Member</th>
-                    <th className="py-3 px-4">Role / Station</th>
-                    <th className="py-3 px-4">Docs</th>
-                    <th className="py-3 px-4 text-right">Security</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {usersList.map((u) => {
-                    const userDocs = staffDocs.filter((d) => d.userId === u.id);
-                    return (
-                      <tr key={u.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4">
-                          <div className="font-bold text-[#002642]">{u.name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{u.email}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="font-mono text-indigo-700 font-bold">
-                            {u.role === "DESK_STAFF" ? desks.find((d) => d.code === u.assignedStation)?.roleLabel || "DESK_STAFF" : u.role}
+            <div className="divide-y divide-slate-100">
+              {usersList
+                .filter((u) => roleFilter === "ALL" || u.role === roleFilter)
+                .filter((u) => {
+                  const t = staffSearch.trim().toLowerCase();
+                  if (!t) return true;
+                  const desksTxt = [u.assignedStation, ...(u.extraStations ?? [])].map((d: string) => deskName(d) ?? d).join(" ");
+                  return `${u.name} ${u.email} ${u.role} ${desksTxt} ${(u.camps ?? []).map((c: { name: string }) => c.name).join(" ")} ${u.clientName ?? ""}`.toLowerCase().includes(t);
+                })
+                .map((u) => {
+                  const userDocs = staffDocs.filter((d) => d.userId === u.id);
+                  const locked = u.lockedUntil && new Date(u.lockedUntil) > new Date();
+                  const roleText = u.role === "DESK_STAFF" ? desks.find((d) => d.code === u.assignedStation)?.roleLabel || "Desk staff" : String(u.role).replace(/_/g, " ").toLowerCase().replace(/^\w/, (c: string) => c.toUpperCase());
+                  const initials = String(u.name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w: string) => w[0]).join("").toUpperCase();
+                  const tone = ["SUPER_ADMIN", "ADMIN"].includes(u.role) ? "bg-[#002642] text-white" : /DOCTOR/.test(u.role) ? "bg-emerald-600 text-white" : ["CLIENT_HR", "CLIENT_COORDINATOR"].includes(u.role) ? "bg-amber-500 text-white" : "bg-[#008C8C] text-white";
+                  const deskList = [u.assignedStation, ...(u.extraStations ?? [])].filter(Boolean) as string[];
+                  return (
+                    <div key={u.id} className={`px-4 sm:px-5 py-4 flex gap-3 sm:gap-4 hover:bg-slate-50/60 ${u.isActive ? "" : "opacity-60"}`}>
+                      <div className={`w-10 h-10 rounded-full flex items-center justify-center text-sm font-black shrink-0 ${tone}`}>{initials}</div>
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-[#002642]">{u.name}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">{roleText}</span>
+                          {u.isActive ? <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">Active</span> : <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold">Switched off</span>}
+                          {locked && <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-bold">Locked</span>}
+                          {u.twoStepOn && <span className="px-2 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-800 text-[10px] font-bold">2-step ON</span>}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">{u.email}{u.lastLoginAt ? ` · last sign-in ${new Date(u.lastLoginAt).toLocaleDateString("en-IN")}` : ""}</div>
+                        {deskList.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase">Desks</span>
+                            {deskList.map((d) => (
+                              <span key={d} className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold">{deskName(d) ?? d}</span>
+                            ))}
                           </div>
-                          {u.assignedStation && (
-                            <div className="text-[10px] text-slate-500">
-                              {[u.assignedStation, ...(u.extraStations ?? [])].map((d: string) => deskName(d) ?? d).join(" + ")}
-                            </div>
-                          )}
-                          {u.clientName && <div className="text-[10px] text-slate-500">Client: {u.clientName}</div>}
-                          {u.twoStepOn && (
-                            <div className="flex items-center gap-1 mt-0.5">
-                              <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-700 text-[10px] font-bold">2-step ON</span>
-                              {isSuper && (
-                                <button type="button" onClick={() => resetTwoStep(u)} className="text-[10px] font-bold text-rose-600 hover:underline" title="Lost phone: switch off two-step login for this person">
-                                  Reset 2-step
-                                </button>
-                              )}
-                            </div>
-                          )}
-                          {u.registrationNumber && (
-                            <div className="text-[10px] text-slate-500">Reg. No. {u.registrationNumber}</div>
-                          )}
-                          {["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"].includes(u.role) && !u.registrationNumber && (
-                            <div className="text-[10px] font-bold text-amber-700">No registration number: cannot sign</div>
-                          )}
-                          {isSuper && u.role !== "SUPER_ADMIN" && (
-                            <div className="flex flex-wrap gap-1 mt-1">
-                              {EXTRA_PERMISSIONS.map((p) => {
-                                const on = (u.extraPermissions ?? []).includes(p.key);
-                                return (
-                                  <button
-                                    key={p.key}
-                                    type="button"
-                                    title={p.help}
-                                    onClick={() => togglePermission(u, p.key)}
-                                    className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${on ? "bg-emerald-50 border-emerald-300 text-emerald-700" : "border-slate-200 text-slate-400"}`}
-                                  >
-                                    {on ? "✓ " : "+ "}
-                                    {p.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {(CAMP_DAY_ROLES as readonly string[]).includes(u.role) && (
-                            <div className="flex flex-wrap items-center gap-1 mt-1">
-                              <span className="text-[10px] text-slate-500">Camps:</span>
-                              {(u.camps ?? []).length === 0 && <span className="text-[10px] text-slate-400">none</span>}
-                              {(u.camps ?? []).map((c: { id: string; name: string; ended: boolean }) => (
-                                <span key={c.id} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${c.ended ? "border-rose-200 text-rose-700" : "border-teal-200 bg-teal-50 text-teal-800"}`}>
-                                  {c.name}{c.ended ? " (duty ended)" : ""}
-                                  <button type="button" onClick={() => campRemove(u, c.id, c.name)} aria-label="Remove from camp">✕</button>
-                                </span>
+                        )}
+                        {u.clientName && <div className="text-[11px] text-slate-500">Client: <b>{u.clientName}</b></div>}
+                        {u.registrationNumber && <div className="text-[11px] text-slate-500">Reg. No. {u.registrationNumber}</div>}
+                        {["FIELD_DOCTOR", "OFFICE_DOCTOR", "DOCTOR_EXAMINER"].includes(u.role) && !u.registrationNumber && (
+                          <div className="text-[11px] font-bold text-amber-700">No registration number – cannot sign</div>
+                        )}
+                        {(CAMP_DAY_ROLES as readonly string[]).includes(u.role) && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase">Camps</span>
+                            {(u.camps ?? []).length === 0 && <span className="text-[10px] text-slate-400">none</span>}
+                            {(u.camps ?? []).map((c: { id: string; name: string; ended: boolean }) => (
+                              <span key={c.id} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${c.ended ? "border-rose-200 text-rose-700" : "border-teal-200 bg-teal-50 text-teal-800"}`}>
+                                {c.name}{c.ended ? " (duty ended)" : ""}
+                                <button type="button" onClick={() => campRemove(u, c.id, c.name)} aria-label="Remove from camp" className="hover:text-rose-600">✕</button>
+                              </span>
+                            ))}
+                            <select value="" onChange={(e) => campAdd(u, e.target.value)} className="text-[10px] border border-slate-200 rounded-full px-2 py-0.5 bg-white">
+                              <option value="">+ camp</option>
+                              {camps.filter((c) => !(u.camps ?? []).some((y: { id: string }) => y.id === c.id)).map((c) => (
+                                <option key={c.id} value={c.id}>{c.name}</option>
                               ))}
-                              <select value="" onChange={(e) => campAdd(u, e.target.value)} className="text-[10px] border border-slate-200 rounded px-1 py-0.5">
-                                <option value="">+ camp</option>
-                                {camps.filter((c) => !(u.camps ?? []).some((y: { id: string }) => y.id === c.id)).map((c) => (
-                                  <option key={c.id} value={c.id}>{c.name}</option>
-                                ))}
-                              </select>
-                            </div>
-                          )}
-                          {!u.isActive && <div className="text-[10px] font-bold text-rose-700">DEACTIVATED</div>}
-                          {u.lockedUntil && new Date(u.lockedUntil) > new Date() && (
-                            <div className="text-[10px] font-bold text-rose-700">LOCKED</div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex items-center space-x-2">
-                            <span className="text-[11px] font-bold text-slate-600">{userDocs.length} file(s)</span>
-                            <label className="px-2 py-1 bg-slate-100 hover:bg-slate-200 rounded text-[10px] font-bold cursor-pointer inline-flex items-center space-x-1">
-                              <Upload className="w-3 h-3" />
-                              <span>KYC/Cert</span>
-                              <input type="file" accept="image/*,application/pdf" onChange={(e) => handleDocUpload(u.id, "KYC_CERT", e)} className="hidden" />
-                            </label>
+                            </select>
                           </div>
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleEditUser(u)}
-                              className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 rounded-lg border"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleUnlockUser(u.email)}
-                              className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-emerald-50 rounded-lg border inline-flex items-center space-x-1"
-                            >
-                              <Unlock className="w-3 h-3 text-emerald-600" />
-                              <span>Unlock</span>
-                            </button>
+                        )}
+                        {isSuper && u.role !== "SUPER_ADMIN" && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase">Extra</span>
+                            {EXTRA_PERMISSIONS.map((p) => {
+                              const on = (u.extraPermissions ?? []).includes(p.key);
+                              return (
+                                <button
+                                  key={p.key}
+                                  type="button"
+                                  title={p.help}
+                                  onClick={() => togglePermission(u, p.key)}
+                                  className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${on ? "bg-emerald-50 border-emerald-300 text-emerald-700" : "border-slate-200 text-slate-400"}`}
+                                >
+                                  {on ? "✓ " : "+ "}
+                                  {p.label}
+                                </button>
+                              );
+                            })}
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        )}
+                      </div>
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <button type="button" onClick={() => handleEditUser(u)} className="px-3 py-1.5 text-xs font-bold border border-slate-200 hover:border-[#008C8C] hover:text-[#008C8C] text-slate-700 rounded-lg">
+                          Edit
+                        </button>
+                        {locked && (
+                          <button type="button" onClick={() => handleUnlockUser(u.email)} className="px-3 py-1.5 text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 rounded-lg inline-flex items-center gap-1">
+                            <Unlock className="w-3 h-3" /> Unlock
+                          </button>
+                        )}
+                        {u.twoStepOn && isSuper && (
+                          <button type="button" onClick={() => resetTwoStep(u)} className="text-[10px] font-bold text-rose-600 hover:underline" title="Lost phone: switch off two-step login for this person">
+                            Reset 2-step
+                          </button>
+                        )}
+                        <label className="text-[10px] font-bold text-slate-500 hover:text-[#008C8C] cursor-pointer inline-flex items-center gap-1" title="Upload KYC / certificate">
+                          <Upload className="w-3 h-3" /> {userDocs.length ? `${userDocs.length} doc(s)` : "Add doc"}
+                          <input type="file" accept="image/*,application/pdf" onChange={(e) => handleDocUpload(u.id, "KYC_CERT", e)} className="hidden" />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              {usersList.length > 0 && usersList.filter((u) => roleFilter === "ALL" || u.role === roleFilter).length === 0 && (
+                <div className="py-6 text-center text-sm text-slate-400">No staff with this role.</div>
+              )}
             </div>
           </div>
         </div>

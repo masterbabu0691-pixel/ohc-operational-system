@@ -225,263 +225,301 @@ export default function AdminServicesPage() {
     }
   };
 
+  // 05-12-2026 (owner: "looks too odd"): light design like the rest of the system, two tabs, search.
+  const [tab, setTab] = useState<"tests" | "ocr">("tests");
+  const [testSearch, setTestSearch] = useState("");
+  const [aliasSearch, setAliasSearch] = useState("");
+  const shownServices = services.filter((s) => {
+    const t = testSearch.trim().toLowerCase();
+    return !t || `${s.code} ${s.name} ${s.mainCategory ?? ""} ${s.subCategory ?? ""} ${(s.schemaDefinition?.fields || []).join(" ")}`.toLowerCase().includes(t);
+  });
+  const shownAliases = aliases.filter((a) => {
+    const t = aliasSearch.trim().toLowerCase();
+    return !t || `${a.canonicalKey} ${a.displayLabel} ${(a.aliases || []).join(" ")}`.toLowerCase().includes(t);
+  });
+  const notChecked = aliases.filter((a) => !a.reviewedByName).length;
+  const input = "w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#008C8C] focus:ring-2 focus:ring-teal-100";
+  const label = "block text-xs font-bold text-slate-700 mb-1";
+  const card = "bg-white border border-slate-200 rounded-2xl shadow-sm";
+  const toForm = () => document.getElementById("catalog-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   return (
-    <div className="space-y-8 max-w-7xl mx-auto pb-12">
-      <div className="border-b border-slate-800 pb-5">
-        <h1 className="text-lg sm:text-2xl font-bold text-[#002642] tracking-tight">Diagnostic &amp; Lab Tests Catalog (CMS)</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Organize tests by Main Category & Sub-Station, and configure dynamic Lab OCR Aliases & Normal Reference Ranges.
-        </p>
+    <div className="space-y-5 max-w-7xl mx-auto pb-12">
+      <div className="space-y-1">
+        <div className="flex items-center gap-2 text-[#008C8C] font-bold text-xs uppercase tracking-wider">
+          <Sparkles className="w-4 h-4" /> Settings
+        </div>
+        <h1 className="text-xl sm:text-2xl font-black text-[#002642] tracking-tight">Tests &amp; lab reading (OCR)</h1>
+        <p className="text-sm text-slate-500">The tests you offer, and how lab report values are recognised and checked against normal ranges.</p>
+      </div>
+
+      <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-sm font-bold">
+        {[
+          { k: "tests" as const, t: `Tests (${services.length})` },
+          { k: "ocr" as const, t: `Lab names & normal ranges (${aliases.length})` },
+        ].map((x) => (
+          <button key={x.k} type="button" onClick={() => setTab(x.k)} className={`px-4 py-2 rounded-lg transition ${tab === x.k ? "bg-white text-[#002642] shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
+            {x.t}
+            {x.k === "ocr" && notChecked > 0 && <span className="ml-2 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px]">{notChecked} to check</span>}
+          </button>
+        ))}
       </div>
 
       {message && (
-        <div className="bg-emerald-950/60 border border-emerald-800 text-emerald-300 px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center space-x-2">
-          <Check className="w-4 h-4 text-emerald-400" />
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-800 px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2">
+          <Check className="w-4 h-4" />
           <span>{message}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        <form onSubmit={handleSave} className="bg-slate-950 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
-            <Plus className="w-4 h-4 text-indigo-400" />
-            <span>Add / Modify Test</span>
-          </h2>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Unique Test Code *</label>
-            <input type="text" placeholder="e.g. SRV_LIPID" value={code} onChange={(e) => setCode(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono uppercase text-white" />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Test Display Name *</label>
-            <input type="text" placeholder="e.g. Lipid Profile" value={name} onChange={(e) => setName(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Associated Station *</label>
-            <select value={station} onChange={(e) => handleStationChange(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white">
-              <option value="PATHOLOGY_LAB">Pathology Laboratory</option>
-              <option value="CHEST_XRAY">Radiology (X-Ray)</option>
-              <option value="ECG">Cardiology (ECG)</option>
-              <option value="SPIROMETRY_PFT">Pulmonology (Spirometry / PFT)</option>
-              <option value="AUDIOMETRY">Audiology (Pure Tone Audiometry)</option>
-              <option value="VISION_SCREENING">Ophthalmology (Vision)</option>
-              <option value="VITALS_ANTHROPOMETRY">General Vitals</option>
-              <option value="DOCTOR_EXAMINATION">Doctor Consultation</option>
-              {desks
-                .filter((d) => d.active)
-                .map((d) => (
-                  <option key={d.code} value={d.code}>
-                    {d.name} (added desk)
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
+      {tab === "tests" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+          <form id="catalog-form" onSubmit={handleSave} className={`${card} p-5 space-y-4 lg:sticky lg:top-2`}>
+            <h2 className="text-sm font-black text-[#002642] flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[#008C8C]" /> Add or change a test
+            </h2>
             <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Main Category</label>
-              <select
-                value={mainCategory}
-                onChange={(e) => {
-                  const mc = e.target.value;
-                  setMainCategory(mc);
-                  setSubCategory(SUB_CATEGORY_OPTIONS[mc]?.[0] || "General");
-                }}
-                className="w-full px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white"
-              >
-                {MAIN_CATEGORIES.map((m) => (
-                  <option key={m.value} value={m.value}>{m.label}</option>
-                ))}
+              <label className={label}>Test code *</label>
+              <input type="text" placeholder="e.g. SRV_LIPID" value={code} onChange={(e) => setCode(e.target.value)} className={`${input} font-mono uppercase`} />
+              <p className="text-[11px] text-slate-400 mt-1">Same code = you are changing that test.</p>
+            </div>
+            <div>
+              <label className={label}>Test name *</label>
+              <input type="text" placeholder="e.g. Lipid Profile" value={name} onChange={(e) => setName(e.target.value)} className={input} />
+            </div>
+            <div>
+              <label className={label}>Done at which desk *</label>
+              <select value={station} onChange={(e) => handleStationChange(e.target.value)} className={input}>
+                <option value="PATHOLOGY_LAB">Pathology laboratory</option>
+                <option value="CHEST_XRAY">X-ray</option>
+                <option value="ECG">ECG</option>
+                <option value="SPIROMETRY_PFT">Spirometry / PFT</option>
+                <option value="AUDIOMETRY">Audiometry</option>
+                <option value="VISION_SCREENING">Vision</option>
+                <option value="VITALS_ANTHROPOMETRY">Vitals</option>
+                <option value="DOCTOR_EXAMINATION">Doctor examination</option>
+                {desks
+                  .filter((d) => d.active)
+                  .map((d) => (
+                    <option key={d.code} value={d.code}>
+                      {d.name} (added desk)
+                    </option>
+                  ))}
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-400 mb-1">Sub-Station / Group</label>
-              <select
-                value={subCategory}
-                onChange={(e) => setSubCategory(e.target.value)}
-                className="w-full px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white"
-              >
-                {(SUB_CATEGORY_OPTIONS[mainCategory] || ["General"]).map((sub) => (
-                  <option key={sub} value={sub}>{sub}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Test Fields / Parameters (comma-separated)</label>
-            <textarea rows={2} value={fieldsInput} onChange={(e) => setFieldsInput(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-          </div>
-
-          <button type="submit" disabled={isSaving} className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-lg">
-            {isSaving ? "Saving..." : "Save Test to Master Catalog"}
-          </button>
-        </form>
-
-        <div className="lg:col-span-2 bg-slate-950 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-800 text-xs font-bold text-slate-400 uppercase tracking-wider">
-            Active Tests Master Catalog ({services.length})
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-900 text-slate-400 font-semibold uppercase text-[10px] border-b border-slate-800">
-                <tr>
-                  <th className="py-3 px-4">Code</th>
-                  <th className="py-3 px-4">Test & Parameters</th>
-                  <th className="py-3 px-4">Category / Sub-Station</th>
-                  <th className="py-3 px-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {services.map((srv) => (
-                  <tr key={srv.id} className="hover:bg-slate-900/50">
-                    <td className="py-3 px-4 font-mono font-bold text-indigo-400 align-top">{srv.code}</td>
-                    <td className="py-3 px-4 align-top">
-                      <div className="font-semibold text-white">{srv.name}</div>
-                      <div className="text-[11px] text-slate-400 mt-0.5 break-words">
-                        {(srv.schemaDefinition?.fields || []).join(", ")}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-slate-300 align-top">
-                      <div className="font-semibold text-[11px]">{srv.mainCategory || "PATHOLOGY"}</div>
-                      <div className="text-[10px] text-teal-400">{srv.subCategory || srv.station}</div>
-                    </td>
-                    <td className="py-3 px-4 text-right align-top">
-                      <button
-                        type="button"
-                        onClick={() => handleEditService(srv)}
-                        className="px-2.5 py-1 bg-slate-800 hover:bg-indigo-600 text-slate-200 rounded text-[11px] font-semibold inline-flex items-center space-x-1"
-                      >
-                        <Pencil className="w-3 h-3" />
-                        <span>Edit</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-        <form onSubmit={handleSaveAlias} className="bg-slate-950 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-3">
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
-            <Sparkles className="w-4 h-4 text-teal-400" />
-            <span>Lab OCR Parameter Aliases</span>
-          </h2>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">System Parameter Key (Dynamic)</label>
-            <select value={aliasKey} onChange={(e) => handleSelectAliasDropdown(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white">
-              {availableParamKeys.map((p) => (
-                <option key={p.key} value={p.key}>{p.key} ({p.label})</option>
-              ))}
-              <option value="__CUSTOM__">+ Add Custom Parameter Key</option>
-            </select>
-          </div>
-          {aliasKey === "__CUSTOM__" && (
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Custom Parameter Key *</label>
-              <input type="text" placeholder="e.g. totalCholesterol" value={customAliasKey} onChange={(e) => setCustomAliasKey(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs font-mono text-white" />
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Display Label *</label>
-              <input type="text" value={aliasLabel} onChange={(e) => setAliasLabel(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Unit</label>
-              <input type="text" placeholder="e.g. U/L, mg/dl" value={aliasUnit} onChange={(e) => setAliasUnit(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Normal Min</label>
-              <input type="text" placeholder="e.g. 3" value={aliasMin} onChange={(e) => setAliasMin(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            </div>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Normal Max</label>
-              <input type="text" placeholder="e.g. 35" value={aliasMax} onChange={(e) => setAliasMax(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            </div>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Normal Text</label>
-              <input type="text" placeholder="e.g. Negative" value={aliasNormalText} onChange={(e) => setAliasNormalText(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Female Min (if different)</label>
-              <input type="text" placeholder="blank = same as above" value={aliasMinF} onChange={(e) => setAliasMinF(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            </div>
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Female Max (if different)</label>
-              <input type="text" placeholder="blank = same as above" value={aliasMaxF} onChange={(e) => setAliasMaxF(e.target.value)} className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Range checked by doctor (name)</label>
-            <input type="text" placeholder="e.g. Dr. A. Shah — leave blank if not checked" value={aliasDoctor} onChange={(e) => setAliasDoctor(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-            <div className="text-[10px] text-slate-500 mt-1">Changing a range without a doctor&apos;s name marks it &quot;Not checked&quot; again.</div>
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Lab Report Name Variants (comma-separated)</label>
-            <textarea rows={3} value={aliasValues} onChange={(e) => setAliasValues(e.target.value)} className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white" />
-          </div>
-          <button type="submit" className="w-full py-2.5 bg-teal-600 hover:bg-teal-700 text-white font-semibold text-xs rounded-lg">
-            Save OCR Alias & Normal Range
-          </button>
-        </form>
-
-        <div className="lg:col-span-2 bg-slate-950 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-3">
-          <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Lab Parameters ({aliases.length})</div>
-          {aliases.filter((a) => !a.reviewedByName).length > 0 && (
-            <div className="p-2.5 rounded-lg border border-amber-500/60 bg-amber-500/10 text-amber-200 text-xs font-semibold">
-              {aliases.filter((a) => !a.reviewedByName).length} normal range(s) are standard defaults NOT yet checked by a doctor.
-              Ask your doctor to check them, then enter the doctor&apos;s name when saving each one.
-            </div>
-          )}
-          <div className="divide-y divide-slate-800 text-xs">
-            {aliases.map((a) => (
-              <div key={a.canonicalKey} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1 flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono font-bold text-teal-400">{a.canonicalKey}</span>
-                    <span className="text-white font-semibold">({a.displayLabel})</span>
-                    {(a.normalMin || a.normalMax || a.normalText) && (
-                      <span className="px-2 py-0.5 bg-slate-900 border border-slate-700 rounded text-[10px] text-emerald-300 font-mono">
-                        Ref: {a.normalMin || a.normalMax ? `${a.normalMin || "–"} - ${a.normalMax || "–"}` : a.normalText} {a.unit || ""}
-                        {a.normalMinFemale || a.normalMaxFemale ? ` · F: ${a.normalMinFemale || a.normalMin || "–"} - ${a.normalMaxFemale || a.normalMax || "–"}` : ""}
-                      </span>
-                    )}
-                    {a.reviewedByName ? (
-                      <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-900/60 text-emerald-200">Checked: {a.reviewedByName}</span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded text-[10px] bg-amber-900/60 text-amber-200">Not checked by doctor</span>
-                    )}
-                  </div>
-                  <div className="text-slate-400 font-mono text-[11px] break-words">
-                    {(a.aliases || []).join(", ")}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectAliasDropdown(a.canonicalKey);
-                    window.scrollTo({ top: document.body.scrollHeight / 2, behavior: "smooth" });
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className={label}>Category</label>
+                <select
+                  value={mainCategory}
+                  onChange={(e) => {
+                    const mc = e.target.value;
+                    setMainCategory(mc);
+                    setSubCategory(SUB_CATEGORY_OPTIONS[mc]?.[0] || "General");
                   }}
-                  className="px-2.5 py-1 bg-slate-800 hover:bg-teal-600 text-slate-200 rounded text-[11px] font-semibold inline-flex items-center space-x-1 self-start shrink-0"
+                  className={input}
                 >
-                  <Pencil className="w-3 h-3" />
-                  <span>Edit</span>
-                </button>
+                  {MAIN_CATEGORIES.map((m) => (
+                    <option key={m.value} value={m.value}>{m.label}</option>
+                  ))}
+                </select>
               </div>
-            ))}
+              <div>
+                <label className={label}>Group</label>
+                <select value={subCategory} onChange={(e) => setSubCategory(e.target.value)} className={input}>
+                  {(SUB_CATEGORY_OPTIONS[mainCategory] || ["General"]).map((sub) => (
+                    <option key={sub} value={sub}>{sub}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className={label}>Values recorded (comma-separated)</label>
+              <textarea rows={2} value={fieldsInput} onChange={(e) => setFieldsInput(e.target.value)} className={input} />
+              <p className="text-[11px] text-slate-400 mt-1">New lab values are also added to “Lab names &amp; normal ranges”.</p>
+            </div>
+            <button type="submit" disabled={isSaving} className="w-full py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white font-bold text-sm rounded-xl disabled:opacity-60">
+              {isSaving ? "Saving…" : "Save test"}
+            </button>
+          </form>
+
+          <div className={`lg:col-span-2 ${card} overflow-hidden`}>
+            <div className="px-5 py-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+              <div className="text-sm font-black text-[#002642]">All tests</div>
+              <input value={testSearch} onChange={(e) => setTestSearch(e.target.value)} placeholder="Search test, code or value…" className={`${input} sm:w-72`} />
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 text-slate-500 font-bold uppercase text-[10px] tracking-wider">
+                  <tr>
+                    <th className="py-2.5 px-4">Test</th>
+                    <th className="py-2.5 px-4">Category / group</th>
+                    <th className="py-2.5 px-4 text-right"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {shownServices.map((srv) => (
+                    <tr key={srv.id} className="hover:bg-teal-50/40">
+                      <td className="py-3 px-4 align-top">
+                        <div className="font-bold text-slate-900">{srv.name}</div>
+                        <div className="font-mono text-[11px] text-[#008C8C]">{srv.code}</div>
+                        {(srv.schemaDefinition?.fields || []).length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1.5">
+                            {(srv.schemaDefinition?.fields || []).slice(0, 12).map((f: string) => (
+                              <span key={f} className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px]">{f}</span>
+                            ))}
+                            {(srv.schemaDefinition?.fields || []).length > 12 && <span className="text-[10px] text-slate-400">+{(srv.schemaDefinition?.fields || []).length - 12} more</span>}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 align-top">
+                        <span className="inline-block px-2 py-0.5 rounded-full bg-[#002642]/5 text-[#002642] text-[11px] font-bold">{srv.mainCategory || "PATHOLOGY"}</span>
+                        <div className="text-[11px] text-slate-500 mt-1">{srv.subCategory || srv.station}</div>
+                      </td>
+                      <td className="py-3 px-4 text-right align-top">
+                        <button
+                          type="button"
+                          onClick={() => { handleEditService(srv); toForm(); }}
+                          className="px-3 py-1.5 border border-slate-200 hover:border-[#008C8C] hover:text-[#008C8C] text-slate-600 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {shownServices.length === 0 && (
+                    <tr><td colSpan={3} className="py-6 text-center text-sm text-slate-400">No test matches “{testSearch}”.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {tab === "ocr" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+          <form id="catalog-form" onSubmit={handleSaveAlias} className={`${card} p-5 space-y-3 lg:sticky lg:top-2`}>
+            <h2 className="text-sm font-black text-[#002642] flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#008C8C]" /> Lab value: names &amp; normal range
+            </h2>
+            <div>
+              <label className={label}>Lab value</label>
+              <select value={aliasKey} onChange={(e) => handleSelectAliasDropdown(e.target.value)} className={input}>
+                {availableParamKeys.map((p) => (
+                  <option key={p.key} value={p.key}>{p.label} ({p.key})</option>
+                ))}
+                <option value="__CUSTOM__">+ New lab value</option>
+              </select>
+            </div>
+            {aliasKey === "__CUSTOM__" && (
+              <div>
+                <label className={label}>New value key *</label>
+                <input type="text" placeholder="e.g. totalCholesterol" value={customAliasKey} onChange={(e) => setCustomAliasKey(e.target.value)} className={`${input} font-mono`} />
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className={label}>Name on reports *</label>
+                <input type="text" value={aliasLabel} onChange={(e) => setAliasLabel(e.target.value)} className={input} />
+              </div>
+              <div>
+                <label className={label}>Unit</label>
+                <input type="text" placeholder="e.g. U/L, mg/dl" value={aliasUnit} onChange={(e) => setAliasUnit(e.target.value)} className={input} />
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2">
+              <div className="text-[11px] font-black text-slate-600 uppercase tracking-wider">Normal range</div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Min</label>
+                  <input type="text" placeholder="e.g. 3" value={aliasMin} onChange={(e) => setAliasMin(e.target.value)} className={input} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Max</label>
+                  <input type="text" placeholder="e.g. 35" value={aliasMax} onChange={(e) => setAliasMax(e.target.value)} className={input} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">or text</label>
+                  <input type="text" placeholder="e.g. Negative" value={aliasNormalText} onChange={(e) => setAliasNormalText(e.target.value)} className={input} />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Female min (if different)</label>
+                  <input type="text" placeholder="blank = same" value={aliasMinF} onChange={(e) => setAliasMinF(e.target.value)} className={input} />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Female max (if different)</label>
+                  <input type="text" placeholder="blank = same" value={aliasMaxF} onChange={(e) => setAliasMaxF(e.target.value)} className={input} />
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className={label}>Range checked by doctor (name)</label>
+              <input type="text" placeholder="e.g. Dr. A. Shah – blank if not checked" value={aliasDoctor} onChange={(e) => setAliasDoctor(e.target.value)} className={input} />
+              <p className="text-[11px] text-slate-400 mt-1">Changing a range without a doctor&apos;s name marks it “Not checked” again.</p>
+            </div>
+            <div>
+              <label className={label}>How labs write it (comma-separated)</label>
+              <textarea rows={3} value={aliasValues} onChange={(e) => setAliasValues(e.target.value)} className={input} />
+              <p className="text-[11px] text-slate-400 mt-1">Every spelling the lab reading should recognise, e.g. SGPT, ALT, ALT (SGPT) SERUM.</p>
+            </div>
+            <button type="submit" className="w-full py-2.5 bg-[#008C8C] hover:bg-[#006e6e] text-white font-bold text-sm rounded-xl">
+              Save lab value
+            </button>
+          </form>
+
+          <div className={`lg:col-span-2 ${card} overflow-hidden`}>
+            <div className="px-5 py-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+              <div className="text-sm font-black text-[#002642]">All lab values</div>
+              <input value={aliasSearch} onChange={(e) => setAliasSearch(e.target.value)} placeholder="Search value or lab spelling…" className={`${input} sm:w-72`} />
+            </div>
+            {notChecked > 0 && (
+              <div className="mx-5 mt-3 p-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold">
+                {notChecked} normal range(s) are standard defaults not yet checked by a doctor. Ask your doctor to check them, then save each one with the doctor&apos;s name.
+              </div>
+            )}
+            <div className="divide-y divide-slate-100">
+              {shownAliases.map((a) => (
+                <div key={a.canonicalKey} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-teal-50/40">
+                  <div className="space-y-1.5 flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-slate-900">{a.displayLabel}</span>
+                      <span className="font-mono text-[11px] text-[#008C8C]">{a.canonicalKey}</span>
+                      {(a.normalMin || a.normalMax || a.normalText) && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 font-semibold">
+                          Normal: {a.normalMin || a.normalMax ? `${a.normalMin || "–"} – ${a.normalMax || "–"}` : a.normalText} {a.unit || ""}
+                          {a.normalMinFemale || a.normalMaxFemale ? ` · F: ${a.normalMinFemale || a.normalMin || "–"} – ${a.normalMaxFemale || a.normalMax || "–"}` : ""}
+                        </span>
+                      )}
+                      {a.reviewedByName ? (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 border border-teal-200 text-teal-800">Checked: {a.reviewedByName}</span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 border border-amber-200 text-amber-800">Not checked by doctor</span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {(a.aliases || []).slice(0, 10).map((x: string) => (
+                        <span key={x} className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-mono">{x}</span>
+                      ))}
+                      {(a.aliases || []).length > 10 && <span className="text-[10px] text-slate-400">+{(a.aliases || []).length - 10} more</span>}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => { handleSelectAliasDropdown(a.canonicalKey); toForm(); }}
+                    className="px-3 py-1.5 border border-slate-200 hover:border-[#008C8C] hover:text-[#008C8C] text-slate-600 rounded-lg text-xs font-bold inline-flex items-center gap-1 self-start shrink-0"
+                  >
+                    <Pencil className="w-3 h-3" /> Edit
+                  </button>
+                </div>
+              ))}
+              {shownAliases.length === 0 && <div className="py-6 text-center text-sm text-slate-400">No lab value matches “{aliasSearch}”.</div>}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { getCampsList } from "@/actions/camp-actions";
 import { confirmExit, findVisitsForExit, reopenVisitAfterExit } from "@/actions/exit-actions";
 import { getCurrentUserSummary } from "@/actions/auth-actions";
 import { BackButton } from "@/components/shared/BackButton";
+import { ExitDutyPanel } from "@/components/exit/ExitDutyPanel";
 
 type Visit = Awaited<ReturnType<typeof findVisitsForExit>>[number];
 
@@ -88,6 +89,8 @@ export default function ExitDeskPage() {
     <div className="min-h-screen bg-slate-50 p-3 sm:p-6">
       <div className="max-w-4xl mx-auto space-y-5">
         <BackButton fallbackHref="/reception" label="Back" />
+        {/* 05-12-2026: Reception / Coordinator / Admin / Super Admin give Exit desk duty to other staff */}
+        {["RECEPTIONIST", "CAMP_COORDINATOR", "ADMIN", "SUPER_ADMIN"].includes(role) && <ExitDutyPanel />}
 
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-slate-200 pb-3">
           <div>

@@ -33,6 +33,7 @@ import {
   DESK_ASSIGN_ROLES,
   EXTRA_PERMISSIONS,
   DESK_ASSIGNABLE_ROLES,
+  EXIT_DESK_CODE,
   isDoctorStation,
   OVERSIGHT_READ_ROLES,
   canManageUser,
@@ -249,6 +250,9 @@ export async function assignTechnicianDesks(input: { userId: string; assignedSta
         .limit(1)
     )[0];
     if (!target || !DESK_ASSIGNABLE_ROLES.includes(target.role)) throw new ValidationError("Desks can be given here only to staff (not doctors or admins).");
+    // 05-12-2026: Exit desk duty is not a station – kept as it was (given / removed on the Exit desk screen).
+    const keepExit = (target.extraStations ?? []).includes(EXIT_DESK_CODE);
+    input = { ...input, extraStations: (input.extraStations ?? []).filter((d) => d !== EXIT_DESK_CODE) };
     let assignedStation: string | null;
     let extraStations: string[];
     if (target.role === "DIAGNOSTIC_TECHNICIAN") {
@@ -264,6 +268,7 @@ export async function assignTechnicianDesks(input: { userId: string; assignedSta
         if (code !== assignedStation && !extraStations.includes(code)) extraStations.push(code);
       }
     }
+    if (keepExit) extraStations = [...extraStations, EXIT_DESK_CODE];
     await db.update(users).set({ assignedStation: assignedStation as Station | null, extraStations }).where(eq(users.id, target.id));
     forgetCachedUser(target.id);
     await writeAudit(actor, {
