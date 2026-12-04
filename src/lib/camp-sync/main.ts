@@ -16,6 +16,7 @@ import { forgetCachedCamp } from "@/lib/authz";
 import { canAccessClient } from "@/lib/policy";
 import { getStorage, sha256Hex, MAX_UPLOAD_BYTES } from "@/lib/storage";
 import { UPLOAD_TABLES, campScope, rows, uhidNumber, upsertRows, withTransaction, type Row, type UploadTable } from "./core";
+import type { Tx } from "@/db";
 
 export const SYNC_PAGE = 2000;
 const LINK_ROLES = new Set(["SUPER_ADMIN", "CAMP_COORDINATOR"]);
@@ -97,6 +98,8 @@ export async function createLink(u: typeof users.$inferSelect, campId: string) {
       .where(sql`${camps.id} = ${campId} and ${camps.offlineLinkId} is null`)
       .returning({ id: camps.id });
     if (!locked.length) throw new SyncError(409, "This camp was just moved to another camp server.");
+    // a fresh start for the "changed online" notes of this camp (offline camp safety, 04-12-2026)
+    await tx.execute(sql`update employees set online_edits = null where camp_id = ${campId} and online_edits is not null`);
     return { from, to };
   });
   forgetCachedCamp(campId);
@@ -120,9 +123,13 @@ export async function linkFromRequest(req: Request): Promise<LinkRow> {
 }
 
 // ---------------------------------------------------------------- download (page by page)
+/** Accounts never copied to a camp laptop (they do not work camp-day desks). */
+export const LAPTOP_EXCLUDED_ROLES = ["SUPER_ADMIN", "ADMIN", "CLIENT_HR", "CLIENT_COORDINATOR", "AUDITOR", "MRD_OFFICER", "SPECIALIST_DOCTOR"] as const;
 type PageSpec = { table: string; where: (campId: string, clientId: string) => ReturnType<typeof sql> };
 export const DOWNLOAD_TABLES: PageSpec[] = [
-  { table: "users", where: () => sql`is_active` },
+  // Only people who work at a camp (04-12-2026): Super Admin, Admin, client logins, auditors, MRD and specialists –
+  // and their password data – never go to a camp laptop.
+  { table: "users", where: () => sql`is_active and role::text not in (${sql.raw(LAPTOP_EXCLUDED_ROLES.map((r) => `'${r}'`).join(", "))})` },
   { table: "services", where: () => sql`true` },
   { table: "lab_parameter_aliases", where: () => sql`true` },
   { table: "system_settings", where: () => sql`key <> 'camp.server.v1'` },
@@ -140,7 +147,7 @@ export const DOWNLOAD_TABLES: PageSpec[] = [
   { table: "diagnostic_records", where: (c) => sql`camp_id = ${c}` },
   { table: "phlebotomy_handovers", where: (c) => sql`camp_id = ${c}` },
   { table: "correction_requests", where: (c) => sql`camp_id = ${c}` },
-  { table: "staff_attendance", where: (c) => sql`camp_id = ${c}` },
+  { table: "staff_attendance", where: (c) => sql`camp_id = ${c} and user_id in (select id from users where is_active and role::text not in (${sql.raw(LAPTOP_EXCLUDED_ROLES.map((r) => `'${r}'`).join(", "))}))` },
   { table: "files", where: (c) => sql`camp_id = ${c}` },
 ];
 
@@ -157,6 +164,37 @@ export async function downloadPage(link: LinkRow, table: string, offset: number)
 
 // ---------------------------------------------------------------- upload
 /** Writes a camp server's changed rows. Only rows of the linked camp (and its people) are accepted. */
+/** Desks that keep working online while a camp is on a camp laptop (their status online always wins). */
+const ONLINE_DESKS = new Set(["PATHOLOGY_LAB", "OFFICE_DOCTOR_REVIEW"]);
+
+/** Laptop visit rows: fields changed online meanwhile (employees.online_edits) keep the online value. */
+async function keepOnlineEdits(tx: Tx, list: Row[]): Promise<Row[]> {
+  const ids = list.map((r) => String(r.id));
+  const online = await rows<{ id: string; row: Row }>(
+    sql`select e.id, to_jsonb(e) as row from employees e where e.id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)) and e.online_edits is not null`,
+    tx
+  );
+  const byId = new Map(online.map((o) => [o.id, o.row]));
+  return list.map((r) => {
+    const copy: Row = { ...r };
+    delete copy.online_edits; // the laptop never clears the notes
+    const main = byId.get(String(r.id));
+    if (!main) return copy;
+    for (const col of Object.keys((main.online_edits as Record<string, string>) ?? {})) if (col in main) copy[col] = main[col];
+    return copy;
+  });
+}
+
+/** Laptop desk rows of the online desks (Lab, Office Doctor): only added when missing, never overwrite online. */
+async function keepOnlineDesks(tx: Tx, campId: string, list: Row[]): Promise<Row[]> {
+  const ids = list.filter((r) => ONLINE_DESKS.has(String(r.station))).map((r) => String(r.id));
+  if (!ids.length) return list;
+  const existing = new Set(
+    (await rows<{ id: string }>(sql`select id from station_checklist where camp_id = ${campId} and id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`, tx)).map((x) => x.id)
+  );
+  return list.filter((r) => !(ONLINE_DESKS.has(String(r.station)) && existing.has(String(r.id))));
+}
+
 export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTable, Row[]>>, auditRows: Row[] = []) {
   const camp = (await db.select({ clientId: camps.clientId }).from(camps).where(eq(camps.id, link.campId)).limit(1))[0];
   const counts: Record<string, number> = {};
@@ -191,6 +229,9 @@ export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTa
   }
 
   await withTransaction(async (tx) => {
+    // Offline camp safety (04-12-2026): what the Lab / Office Doctor changed ONLINE meanwhile is never overwritten.
+    if (tables.employees?.length) tables.employees = await keepOnlineEdits(tx, tables.employees);
+    if (tables.station_checklist?.length) tables.station_checklist = await keepOnlineDesks(tx, link.campId, tables.station_checklist);
     for (const t of UPLOAD_TABLES) {
       const list = tables[t];
       if (list?.length) counts[t] = await upsertRows(tx, t, list);

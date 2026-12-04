@@ -53,6 +53,8 @@ check("A camp server holds one camp at a time", again.value?.success === false, 
 const campNew = await one(campDb, "select count(*) filter (where duty_shift = 'Night Shift' and employee_type = 'Contract' and extra_details->>'Plant / Location' = 'Kalol')::int n from employees where camp_id='cmp_testA'");
 const campCli = await one(campDb, "select shift_monitoring from clients where id='cli_testA'");
 check("New fields reached the camp server (duty shift, employee type, plant, shift monitoring)", Number(campNew?.n) > 0 && campCli?.shift_monitoring === true, JSON.stringify([campNew, campCli]));
+const campRoles = await one(campDb, "select count(*) filter (where role::text in ('SUPER_ADMIN','ADMIN','CLIENT_HR','CLIENT_COORDINATOR','AUDITOR','MRD_OFFICER'))::int bad, count(*) filter (where role::text = 'CAMP_COORDINATOR')::int coord from users");
+check("No Super Admin / Admin / client / auditor / MRD logins (or their passwords) on the camp laptop; coordinator is there", campRoles?.bad === 0 && campRoles?.coord > 0, JSON.stringify(campRoles));
 check("Camp server has the camp's people, packages and staff logins",
   Number((await one(campDb, "select count(*)::int n from employees where camp_id='cmp_testA'")).n) > 0 &&
   Number((await one(campDb, "select count(*)::int n from users")).n) > 0 &&
@@ -130,6 +132,28 @@ const ma = await one(mainDb, "select count(*)::int n from audit_logs where new_s
 check("Main system: the camp server's activity log arrived", Number(ma?.n) > 0, JSON.stringify(ma));
 const s2 = await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
 check("Send again: nothing is sent twice", s2.value?.success === true && Object.values(s2.value.sent || {}).reduce((a, b) => a + b, 0) === 0, JSON.stringify(s2.value));
+// Offline camp safety (04-12-2026): the Lab and the Office Doctor keep working ONLINE meanwhile.
+const LB = await login(mainUrl, "lab@test.vyora.local");
+const labRefused = await call(mainUrl, "diagnostic-actions.saveLabPathologyResult", [{ employeeId: pre.id, campId: "cmp_testA", bloodGroup: "O-", labValues: { hb: "12.0" }, findingsSummary: "", isAbnormal: false, extractedViaOcr: false }], LB, "/lab");
+const bgAfterRefused = (await one(mainDb, "select blood_group from employees where id=$1", [pre.id]))?.blood_group;
+check("A refused Lab save (not marked arrived) does NOT change the blood group", labRefused.value?.success === false && bgAfterRefused !== "O-", JSON.stringify([labRefused.value, bgAfterRefused]));
+await call(mainUrl, "diagnostic-actions.markDiagnosticArrived", [pre.id, "cmp_testA", "PATHOLOGY_LAB"], LB, "/lab");
+const labSave = await call(mainUrl, "diagnostic-actions.saveLabPathologyResult", [{ employeeId: pre.id, campId: "cmp_testA", bloodGroup: "AB+", labValues: { hb: "13.1" }, findingsSummary: "", isAbnormal: false, extractedViaOcr: false }], LB, "/lab");
+check("Online Lab saves the blood group while the camp is on the laptop", labSave.value?.success === true, JSON.stringify(labSave.value));
+const OD = await login(mainUrl, "officedoctor@test.vyora.local");
+const odSave = await call(mainUrl, "diagnostic-actions.officeDoctorUpdateEmployeeData", [{ employeeId: pre.id, pastHistory: "Asthma (corrected online)", reason: "online correction" }], OD, "/doctor/office");
+check("Online Office Doctor corrects past history meanwhile", odSave.value?.success === true, JSON.stringify(odSave.value));
+const labDesk1 = (await one(mainDb, "select arrival_status s from station_checklist where employee_id=$1 and station='PATHOLOGY_LAB'", [pre.id]))?.s;
+// a change on the laptop that sends the whole visit row again
+const extra2 = (await one(campDb, "select s.id from services s, employees e where e.id=$1 and s.is_active and not (coalesce(e.assigned_service_ids,'[]'::jsonb) ? s.id) and s.station not in ('PATHOLOGY_LAB','OFFICE_DOCTOR_REVIEW') order by s.id limit 1", [pre.id]))?.id;
+const tc2 = await call(campUrl, "visit-test-actions.changeVisitTest", [{ employeeId: pre.id, campId: "cmp_testA", serviceId: extra2, action: "ADD", reason: "second laptop change" }], CO, "/coordinator");
+await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+const kept = await one(mainDb, "select blood_group, past_history, assigned_service_ids ? $2 x from employees where id=$1", [pre.id, extra2 ?? ""]);
+const labDesk2 = (await one(mainDb, "select arrival_status s from station_checklist where employee_id=$1 and station='PATHOLOGY_LAB'", [pre.id]))?.s;
+check("Laptop change arrived (the whole visit was sent again)", tc2.value?.success === true && kept?.x === true, JSON.stringify([tc2.value, kept]));
+check("…the online Lab blood group (AB+) was NOT overwritten by the laptop", kept?.blood_group === "AB+", JSON.stringify(kept));
+check("…the Office Doctor's online correction was NOT overwritten", kept?.past_history === "Asthma (corrected online)", JSON.stringify(kept));
+check("…the Lab desk status online was not pushed back", labDesk2 === labDesk1 && Boolean(labDesk1), JSON.stringify([labDesk1, labDesk2]));
 await call(campUrl, "clinical-actions.submitNurseVitals", [{ employeeId: pre.id, campId: "cmp_testA", bpSystolic: "130", bpDiastolic: "84", pulseBpm: "75", spo2: "98" }], CO, "/nurse");
 await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
 const m2 = await one(mainDb, "select nurse_bp_systolic from employees where id=$1", [pre.id]);

@@ -346,6 +346,9 @@ export const employees = pgTable(
     // 0027: duty shift (1st / 2nd / 3rd / General …, list in Lists & Content) and employee type (Permanent / Contract …).
     dutyShift: text("duty_shift"),
     employeeType: text("employee_type"),
+    // 0028: fields changed by online desks (Lab / Office Doctor) while the camp runs on a camp laptop { column: time };
+    // the laptop's upload keeps these online values.
+    onlineEdits: jsonb("online_edits").$type<Record<string, string>>(),
     phone: text("phone"),
     email: text("email"),
     bloodGroup: text("blood_group"),

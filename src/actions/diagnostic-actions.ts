@@ -1,6 +1,7 @@
 // src/actions/diagnostic-actions.ts
 "use server";
 
+import { markOnlineEdits } from "@/lib/online-edits";
 import { assertKnownStation, loadDesk } from "@/lib/desk-store";
 import { evaluateDeskValues } from "@/lib/desks";
 import { db, withTransaction } from "@/db";
@@ -638,6 +639,7 @@ export async function saveLabPathologyResult(params: {
   let values: Record<string, string> = {};
   let extraIds: string[] = [];
   let abnormal: string[] = [];
+  let labUser: Awaited<ReturnType<typeof requireStationWrite>>["user"] | null = null;
   try {
     const { user } = await requireStationWrite("PATHOLOGY_LAB", params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
@@ -673,33 +675,12 @@ export async function saveLabPathologyResult(params: {
     }
     abnormal = abnormalKeysOf(values, library, gender);
 
-    const bloodGroup = cleanText(params.bloodGroup);
-    if (bloodGroup) {
-      const prev = (
-        await db.select({ bloodGroup: employees.bloodGroup, declared: employees.declaredBloodGroup }).from(employees).where(eq(employees.id, params.employeeId)).limit(1)
-      )[0];
-      // 0026: lab result wins; a difference from the client's declared blood group is flagged for Vyora to check.
-      const declared = normalizeBloodGroup(prev?.declared);
-      const tested = normalizeBloodGroup(bloodGroup);
-      const mismatch = Boolean(declared && tested && declared !== tested);
-      if (prev?.bloodGroup !== bloodGroup || mismatch) {
-        await db.update(employees).set({ bloodGroup, bloodGroupMismatch: mismatch }).where(eq(employees.id, params.employeeId));
-        if (mismatch)
-          await writeAudit(user, { action: "BLOOD_GROUP_MISMATCH", entityType: "EMPLOYEE", entityId: params.employeeId, newState: { declared, tested } });
-        await writeAudit(user, {
-          action: "BLOOD_GROUP_RECORDED",
-          entityType: "EMPLOYEE",
-          entityId: params.employeeId,
-          previousState: { bloodGroup: prev?.bloodGroup ?? null },
-          newState: { bloodGroup },
-        });
-      }
-    }
+    labUser = user;
   } catch (err: unknown) {
     return { success: false, error: toActionError(err) };
   }
 
-  return await storeDiagnosticResult({
+  const stored = await storeDiagnosticResult({
     employeeId: params.employeeId,
     campId: params.campId,
     station: "PATHOLOGY_LAB",
@@ -717,6 +698,37 @@ export async function saveLabPathologyResult(params: {
     extraServiceIds: extraIds,
     abnormalKeys: abnormal,
   });
+  // Blood group only once the lab result itself was accepted (04-12-2026: a refused save – not arrived, locked,
+  // wrong patient – must not change the blood group).
+  const bloodGroup = cleanText(params.bloodGroup);
+  if (stored.success && bloodGroup && labUser) {
+    try {
+      const user = labUser;
+      const prev = (
+        await db.select({ bloodGroup: employees.bloodGroup, declared: employees.declaredBloodGroup }).from(employees).where(eq(employees.id, params.employeeId)).limit(1)
+      )[0];
+      // 0026: lab result wins; a difference from the client's declared blood group is flagged for Vyora to check.
+      const declared = normalizeBloodGroup(prev?.declared);
+      const tested = normalizeBloodGroup(bloodGroup);
+      const mismatch = Boolean(declared && tested && declared !== tested);
+      if (prev?.bloodGroup !== bloodGroup || mismatch) {
+        await db.update(employees).set({ bloodGroup, bloodGroupMismatch: mismatch }).where(eq(employees.id, params.employeeId));
+        await markOnlineEdits(params.employeeId, ["bloodGroup", "bloodGroupMismatch"]);
+        if (mismatch)
+          await writeAudit(user, { action: "BLOOD_GROUP_MISMATCH", entityType: "EMPLOYEE", entityId: params.employeeId, newState: { declared, tested } });
+        await writeAudit(user, {
+          action: "BLOOD_GROUP_RECORDED",
+          entityType: "EMPLOYEE",
+          entityId: params.employeeId,
+          previousState: { bloodGroup: prev?.bloodGroup ?? null },
+          newState: { bloodGroup },
+        });
+      }
+    } catch (err: unknown) {
+      return { success: false, error: toActionError(err) };
+    }
+  }
+  return stored;
 }
 
 export async function getLabMismatchAlerts(campId?: string) {
@@ -892,6 +904,7 @@ export async function officeDoctorUpdateEmployeeData(params: {
 
     if (Object.keys(update).length > 0) {
       await db.update(employees).set(update).where(eq(employees.id, params.employeeId));
+      await markOnlineEdits(params.employeeId, Object.keys(update));
     }
 
     await writeAudit(user, {
