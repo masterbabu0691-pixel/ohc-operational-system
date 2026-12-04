@@ -154,6 +154,20 @@ sq = await call("specialist-actions.getSpecialistQueue", [], specCookie, "/speci
 const sqRow = (sq.value ?? []).find((x) => x.station === dd.code && x.employeeId === dk1);
 check("…once the doctor is chosen for the client, the desk's report is in the specialist's list with its files", Boolean(sqRow) && (sqRow.result?.files?.length ?? 0) >= 1, JSON.stringify(sq.value).slice(0, 300));
 
+// ---- B1: Admin → Users shows each person's camps; B2: camp ZIP in parts (04-12-2026)
+r = await call("camp-staff-actions.assignStaffToCamp", [{ campId: "cmp_dk", userIds: ["usr_t_nurse"] }], sa, "/admin/users");
+const au = await call("admin-actions.getAdminUsers", [], sa, "/admin/users");
+const nurseRow = (Array.isArray(au.value) ? au.value : au.value?.users ?? []).find((u) => u.id === "usr_t_nurse");
+check("Users list shows the nurse's camp (B1)", (nurseRow?.camps ?? []).some((c) => c.id === "cmp_dk"), JSON.stringify([r.value, nurseRow?.camps]));
+r = await call("camp-staff-actions.removeStaffFromCamp", [{ campId: "cmp_dk", userId: "usr_t_nurse" }], sa, "/admin/users");
+const au2 = await call("admin-actions.getAdminUsers", [], sa, "/admin/users");
+const nurseRow2 = (Array.isArray(au2.value) ? au2.value : au2.value?.users ?? []).find((u) => u.id === "usr_t_nurse");
+check("…and removing it from the Users list works", !(nurseRow2?.camps ?? []).some((c) => c.id === "cmp_dk"), JSON.stringify([r.value, nurseRow2?.camps]));
+const zi = await (await fetch(base + "/api/reports/camp-pdfs?camp=cmp_dk&info=1", { headers: { Cookie: coord } })).json().catch((e) => ({ e: String(e) }));
+check("Camp ZIP info answers total / size / parts (B2)", typeof zi.total === "number" && zi.size === 100 && zi.parts === Math.max(1, Math.ceil(zi.total / 100)), JSON.stringify(zi));
+const zs = await (await fetch(base + "/api/reports/camp-pdfs?camp=cmp_dk&info=1&size=3", { headers: { Cookie: coord } })).json().catch(() => ({}));
+check("…part size is kept within 10–150", zs.size === 10, JSON.stringify(zs));
+
 await q(`update users set extra_permissions='[]'::jsonb where id='usr_t_coord'`);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

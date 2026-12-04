@@ -13,6 +13,9 @@ import { PRINT_ROLES } from "@/lib/policy";
 import { buildEmployeePdf, launchBrowser, summaryPdf, watermarkFor } from "@/lib/combined-pdf";
 
 
+/** Reports per ZIP part – each part finishes well inside the 5-minute limit. */
+const ZIP_PART_SIZE = 100;
+
 export async function campPdfs(req: Request) {
   try {
     const url = new URL(req.url);
@@ -27,7 +30,16 @@ export async function campPdfs(req: Request) {
       .innerJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
       .where(and(eq(employees.campId, campId), eq(doctorReviews.isSigned, true)))
       .orderBy(employees.uhid);
+    // 04-12-2026: big camps in parts (one part = up to `size` reports, so each download finishes in time)
+    const size = Math.min(Math.max(Number(url.searchParams.get("size")) || ZIP_PART_SIZE, 10), 150);
+    const parts = Math.max(1, Math.ceil(list.length / size));
+    if (url.searchParams.get("info") === "1") return NextResponse.json({ total: list.length, size, parts });
     if (list.length === 0) return NextResponse.json({ error: "No signed reports in this camp yet." }, { status: 404 });
+    const part = Number(url.searchParams.get("part")) || 0;
+    if (parts > 1 && (!part || part < 1 || part > parts)) {
+      return NextResponse.json({ error: `This camp has ${list.length} signed reports – download them in ${parts} parts (part=1…${parts}).` }, { status: 400 });
+    }
+    if (part) list.splice(0, list.length, ...list.slice((part - 1) * size, part * size));
     const base = process.env.INTERNAL_BASE_URL || url.origin;
     const zip = new JSZip();
     const browser = await launchBrowser();
@@ -41,9 +53,9 @@ export async function campPdfs(req: Request) {
       await browser.close();
     }
     const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-    await writeAudit(user, { action: "CAMP_PDFS_DOWNLOADED", entityType: "CAMP", entityId: campId, newState: { employees: list.length } });
+    await writeAudit(user, { action: "CAMP_PDFS_DOWNLOADED", entityType: "CAMP", entityId: campId, newState: { employees: list.length, ...(part ? { part, parts } : {}) } });
     return new Response(new Uint8Array(buf), {
-      headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="camp_${campId}_reports.zip"`, "Cache-Control": "private, no-store" },
+      headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="camp_${campId}_reports${part ? `_part${part}of${parts}` : ""}.zip"`, "Cache-Control": "private, no-store" },
     });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.code === "UNAUTHENTICATED" ? 401 : 403 });

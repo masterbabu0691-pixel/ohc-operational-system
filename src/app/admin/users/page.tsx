@@ -16,6 +16,8 @@ import { listDesks } from "@/actions/desk-actions";
 import type { CustomDesk } from "@/lib/desks";
 import { secureUnlockAccount, getCurrentUserSummary } from "@/actions/auth-actions";
 import { setUserPermissions } from "@/actions/admin-actions";
+import { assignStaffToCamp, removeStaffFromCamp } from "@/actions/camp-staff-actions";
+import { CAMP_DAY_ROLES } from "@/lib/policy";
 import { EXTRA_PERMISSIONS } from "@/lib/policy";
 import { getClientsForCamp, getCampsList } from "@/actions/camp-actions";
 import { UserPlus, Check, Unlock, Upload, Clock, FileText, CheckCircle2, XCircle } from "lucide-react";
@@ -30,6 +32,20 @@ export default function AdminUsersPage() {
   useEffect(() => {
     getCurrentUserSummary().then((me) => setIsSuper(me?.role === "SUPER_ADMIN"));
   }, []);
+  // 04-12-2026: camps of camp-day staff, changed right here
+  const campAdd = async (u: { id: string; camps?: { id: string }[] | null }, campId: string) => {
+    if (!campId) return;
+    const r = await assignStaffToCamp({ campId, userIds: [u.id] });
+    if (!r.success) return alert(r.error);
+    const c = camps.find((x) => x.id === campId);
+    setUsersList((list) => list.map((x) => (x.id === u.id ? { ...x, camps: [...(x.camps ?? []).filter((y: { id: string }) => y.id !== campId), { id: campId, name: c?.name ?? campId, ended: false }] } : x)));
+  };
+  const campRemove = async (u: { id: string; name: string }, campId: string, campName: string) => {
+    if (!confirm(`Remove ${u.name} from ${campName}?`)) return;
+    const r = await removeStaffFromCamp({ campId, userId: u.id });
+    if (!r.success) return alert(r.error);
+    setUsersList((list) => list.map((x) => (x.id === u.id ? { ...x, camps: (x.camps ?? []).filter((y: { id: string }) => y.id !== campId) } : x)));
+  };
   // Super Admin: switch an extra permission on / off for one user (saved at once, logged).
   const togglePermission = async (u: { id: string; extraPermissions?: string[] }, key: string) => {
     const now = Array.isArray(u.extraPermissions) ? u.extraPermissions : [];
@@ -464,6 +480,24 @@ export default function AdminUsersPage() {
                                   </button>
                                 );
                               })}
+                            </div>
+                          )}
+                          {(CAMP_DAY_ROLES as readonly string[]).includes(u.role) && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              <span className="text-[10px] text-slate-500">Camps:</span>
+                              {(u.camps ?? []).length === 0 && <span className="text-[10px] text-slate-400">none</span>}
+                              {(u.camps ?? []).map((c: { id: string; name: string; ended: boolean }) => (
+                                <span key={c.id} className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-bold ${c.ended ? "border-rose-200 text-rose-700" : "border-teal-200 bg-teal-50 text-teal-800"}`}>
+                                  {c.name}{c.ended ? " (duty ended)" : ""}
+                                  <button type="button" onClick={() => campRemove(u, c.id, c.name)} aria-label="Remove from camp">✕</button>
+                                </span>
+                              ))}
+                              <select value="" onChange={(e) => campAdd(u, e.target.value)} className="text-[10px] border border-slate-200 rounded px-1 py-0.5">
+                                <option value="">+ camp</option>
+                                {camps.filter((c) => !(u.camps ?? []).some((y: { id: string }) => y.id === c.id)).map((c) => (
+                                  <option key={c.id} value={c.id}>{c.name}</option>
+                                ))}
+                              </select>
                             </div>
                           )}
                           {!u.isActive && <div className="text-[10px] font-bold text-rose-700">DEACTIVATED</div>}

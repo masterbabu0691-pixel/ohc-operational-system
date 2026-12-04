@@ -28,6 +28,7 @@ import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { getHrDashboard, getHrEmployees, getMyHrMessages, getVyoraContact, sendHrMessage } from "@/actions/hr-actions";
 import { notify } from "@/lib/notify";
 import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
+import { CampZipButtons } from "@/components/shared/CampZipButtons";
 import { getEmployeeTestsForClient, listTestChangeRequests, requestTestChange } from "@/actions/visit-test-actions";
 
 type Dash = Extract<Awaited<ReturnType<typeof getHrDashboard>>, { clientList: unknown }>;
@@ -430,7 +431,6 @@ function DownloadsSection({ dash, campId, setCampId }: { dash: Dash; campId: str
   const items = campId
     ? [
         { label: "Client Excel report", sub: "5 sheets: summary, all employees, results, follow-ups, pending", href: `/api/reports/camp-excel?camp=${encodeURIComponent(campId)}`, icon: FileSpreadsheet, tint: "bg-emerald-600" },
-        { label: "All employee reports (ZIP)", sub: "One signed PDF per employee: summary + every report", href: `/api/reports/camp-pdfs?camp=${encodeURIComponent(campId)}`, icon: FileText, tint: "bg-indigo-600" },
         { label: "Print summaries", sub: "All signed A4 summaries, ready to print", href: `/print/summary?camp=${encodeURIComponent(campId)}&signed=1&lh=1`, icon: FileText, tint: "bg-[#002642]", blank: true },
         { label: "Print health cards", sub: "All signed health cards (A4 sheet)", href: `/print/card?camp=${encodeURIComponent(campId)}&signed=1&layout=a4`, icon: HeartPulse, tint: "bg-[#008C8C]", blank: true },
       ]
@@ -438,6 +438,12 @@ function DownloadsSection({ dash, campId, setCampId }: { dash: Dash; campId: str
   return (
     <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-lg shadow-slate-200/60 border border-slate-100 space-y-3">
       <div className="text-sm font-black text-[#002642]">Downloads</div>
+      {campId && (
+        <div className="space-y-1">
+          <div className="text-[11px] text-slate-500">All employee reports – one signed PDF per employee (summary + every report)</div>
+          <CampZipButtons campId={campId} />
+        </div>
+      )}
       {!campId && (
         <div className="space-y-2">
           <p className="text-xs text-slate-500">Choose the camp:</p>

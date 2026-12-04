@@ -1,6 +1,7 @@
 // src/app/mrd/page.tsx
 "use client";
 
+import { CampZipButtons } from "@/components/shared/CampZipButtons";
 import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import { getCampMrdList, getCampMrdRecords, updateMrdPhysicalLocation } from "@/actions/mrd-actions";
@@ -267,15 +268,7 @@ export default function MrdPage() {
                 Client Excel report (5 sheets)
               </a>
             )}
-            {selectedCampId && (
-              <a
-                href={`/api/reports/camp-pdfs?camp=${encodeURIComponent(selectedCampId)}`}
-                className="flex items-center justify-center text-center px-3 py-3 md:py-2 bg-indigo-700 text-white rounded-lg text-xs font-bold"
-                title="One PDF per signed employee (summary + all reports), in a ZIP"
-              >
-                All employee PDFs (ZIP)
-              </a>
-            )}
+            {selectedCampId && <CampZipButtons campId={selectedCampId} />}
           </div>
         </div>
 

@@ -171,13 +171,21 @@ export async function buildEmployeePdf(summary: Buffer, employeeId: string, camp
  * ZIP of one combined PDF per SIGNED employee of a camp. `cookieHeader` lets the browser open the
  * print page: the staff member's session, or the server's own print pass (client report link).
  */
-export async function buildCampZip(campId: string, baseUrl: string, cookieHeader: string): Promise<{ zip: Buffer; count: number }> {
-  const list = await db
+/** Signed reports of a camp (for counting parts). */
+export async function signedReportCount(campId: string): Promise<number> {
+  const r = await db.select({ id: employees.id }).from(employees).innerJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id)).where(and(eq(employees.campId, campId), eq(doctorReviews.isSigned, true)));
+  return r.length;
+}
+
+/** `part` (1-based) of `size` reports – big camps are downloaded in parts (each finishes in time). */
+export async function buildCampZip(campId: string, baseUrl: string, cookieHeader: string, slice?: { part: number; size: number }): Promise<{ zip: Buffer; count: number }> {
+  const all = await db
     .select({ id: employees.id, uhid: employees.uhid, name: employees.fullName })
     .from(employees)
     .innerJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
     .where(and(eq(employees.campId, campId), eq(doctorReviews.isSigned, true)))
     .orderBy(employees.uhid);
+  const list = slice ? all.slice((slice.part - 1) * slice.size, slice.part * slice.size) : all;
   if (list.length === 0) return { zip: Buffer.alloc(0), count: 0 };
   const zip = new JSZip();
   const browser = await launchBrowser();
