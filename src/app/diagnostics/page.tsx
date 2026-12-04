@@ -872,7 +872,7 @@ function DiagnosticsContent() {
                           placeholder="e.g. 420"
                           className="w-40 px-3 py-2 border border-slate-300 rounded-xl text-sm font-bold"
                         />
-                        <p className="text-[11px] text-slate-500">This client&apos;s package includes Peak Flow; it is printed on the health card.</p>
+                        <p className="text-[11px] font-semibold text-teal-800">PFR required for this client (chosen in Client Manager) – enter it before saving. It prints on the health card.</p>
                       </div>
                     )}
 

@@ -282,6 +282,18 @@ export default function ClientsPage() {
     );
   };
 
+  // Owner 05-12-2026: PFR is chosen with the PFT test – Yes = the PFT desk must enter PFR, No = no PFR box.
+  const pfrService = servicesList.find((s) => s.code === "SRV_PFR");
+  const setPfrWithPft = (pftId: string, on: boolean) => {
+    if (!pfrService) return;
+    setSelectedServices((prev) => (on ? Array.from(new Set([...prev, pfrService.id])) : prev.filter((x) => x !== pfrService.id)));
+    // PFR follows PFT's "Everyone / Selected only"
+    setOptionalServices((prev) => {
+      const rest = prev.filter((x) => x !== pfrService.id);
+      return on && prev.includes(pftId) ? [...rest, pfrService.id] : rest;
+    });
+  };
+
   const toggleCategoryAll = (items: ServiceItem[]) => {
     const ids = items.map((i) => i.id);
     const allSelected = ids.every((id) => selectedServices.includes(id));
@@ -826,6 +838,32 @@ export default function ClientsPage() {
                                   <div className="min-w-0 flex-1">
                                     <div className="text-sm font-semibold truncate">{srv.name}</div>
                                     <div className="text-xs text-slate-400 font-mono mt-0.5">{srv.code}</div>
+                                    {srv.code === "SRV_PFR" && (
+                                      <div className="text-[11px] text-slate-500 mt-1">Done at the PFT desk. Ticked = the PFT technician must enter PFR (L/min).</div>
+                                    )}
+                                    {isChecked && pfrService && srv.station === "SPIROMETRY_PFT" && srv.code !== "SRV_PFR" && (
+                                      <div className="mt-2 flex items-center gap-1.5 text-[11px] font-bold" onClick={(e) => e.stopPropagation()}>
+                                        <span className="text-slate-600">PFR with PFT:</span>
+                                        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                                          {[
+                                            { v: true, label: "Yes" },
+                                            { v: false, label: "No" },
+                                          ].map((o) => {
+                                            const on = selectedServices.includes(pfrService.id) === o.v;
+                                            return (
+                                              <button
+                                                key={o.label}
+                                                type="button"
+                                                onClick={() => setPfrWithPft(srv.id, o.v)}
+                                                className={`px-2 py-1 rounded-md ${on ? (o.v ? "bg-teal-600 text-white" : "bg-slate-600 text-white") : "text-slate-500"}`}
+                                              >
+                                                {o.label}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    )}
                                     {isChecked && (
                                       // 0026: for everyone, or only for employees the client selects (import / camp day)
                                       <div className="mt-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold" onClick={(e) => e.stopPropagation()}>
