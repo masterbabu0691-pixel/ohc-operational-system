@@ -10,6 +10,7 @@ const AUTH_CALL = /\b(requireUser|requireUserOrPermission|requireStationWrite|re
 // Intentionally public / self-authorizing functions.
 const ALLOWLIST = new Set([
   "auth-actions.ts:loginUser", // performs authentication itself
+  "auth-actions.ts:verifyLoginCode", // two-step login: protected by the signed 5-minute ticket from loginUser
   "auth-actions.ts:logoutUser", // only destroys the caller's own session
   // Camp server setup (zero-internet camps): runs before any staff login exists on an EMPTY camp server.
   // Only on a camp server, only while empty, and the main system checks the coordinator's own login.

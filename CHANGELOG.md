@@ -2,6 +2,33 @@
 
 Dates are dd-mm-yyyy (IST).
 
+## v1.1.0 – 04-12-2026
+
+### Database update (additive, rollback file included)
+- **0029 – two-step login:** users.mfa_secret (encrypted), mfa_enabled_at, mfa_last_step.
+
+### New
+- **Two-step login** for Super Admin / Admin (Admin → My security). After the password, a 6-digit code from an authenticator app is needed (Zoho OneAuth, Google or Microsoft Authenticator).
+  - Wrong codes count towards the same 5-tries lock, and each code works only once.
+  - The camp laptop asks for the code too when it downloads a camp.
+  - Lost phone: another Super Admin uses **Reset 2-step** on the Users page; the last resort is `scripts/ops/mfa-reset.mjs`.
+- **Uptime alerts:** GitHub checks the live site every 15 minutes and the database 4 times a day (`.github/workflows/uptime.yml`). If a check fails, GitHub emails the owner. Uses the new `/api/public/health`, which shows no data.
+
+### Safety
+- The camp rehearsal script no longer loads env files with the shell `source`, which could fall back to the live settings. It now uses `scripts/test-env/drizzle-push-local.mjs`, which refuses any database that is not local.
+
+### Checks
+| Check | Result |
+|---|---|
+| Unit tests | 428 |
+| Regression | 386/386 |
+| Two-step login | 28/28 |
+| Package / desks / users / ZIP | 30/30 |
+| Tests per employee | 29/29 |
+| Camp access | 24/24 |
+| Converter | 54/54 |
+| Offline camp rehearsal | 48/48 |
+
 ## v1.0.0 – 04-12-2026
 
 The first numbered version. It covers everything live until 02-12-2026 (v0, live since 02-12-2026) plus the update below.

@@ -682,6 +682,10 @@ export const users = pgTable("users", {
   extraPermissions: jsonb("extra_permissions").$type<string[]>().default([]).notNull(),
   // 0028: sign-in allowed until this time although the person has no running camp (Coordinator "allow again").
   accessUntil: timestamp("access_until"),
+  // 0029: two-step login (code from an authenticator app). Secret stored encrypted; enabled when mfaEnabledAt is set.
+  mfaSecret: text("mfa_secret"),
+  mfaEnabledAt: timestamp("mfa_enabled_at"),
+  mfaLastStep: integer("mfa_last_step"),
   failedAttempts: integer("failed_attempts").default(0).notNull(),
   lockedUntil: timestamp("locked_until"),
   isActive: boolean("is_active").default(true).notNull(),

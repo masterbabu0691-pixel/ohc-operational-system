@@ -59,7 +59,7 @@ if (existing === 0) {
   if (push.status !== 0) throw new Error("Could not create the tables: " + (push.stdout + push.stderr).slice(-600));
 }
 await sql.query(fs.readFileSync(path.join(root, "src/db/sql/0023_uhid_blocks.sql"), "utf8"));
-for (const f of ["0026_tests_per_employee.sql", "0027_converter_shifts_permissions.sql", "0028_camp_staff_access.sql"]) await sql.query(fs.readFileSync(path.join(root, "src/db/sql", f), "utf8"));
+for (const f of ["0026_tests_per_employee.sql", "0027_converter_shifts_permissions.sql", "0028_camp_staff_access.sql", "0029_two_step_login.sql"]) await sql.query(fs.readFileSync(path.join(root, "src/db/sql", f), "utf8"));
 // the data-fix log of earlier updates (made by migration 0025, not part of the table layout)
 await sql.query(`CREATE TABLE IF NOT EXISTS migration_data_fix_log (
   id serial PRIMARY KEY, migration text NOT NULL, table_name text NOT NULL, row_id text NOT NULL,

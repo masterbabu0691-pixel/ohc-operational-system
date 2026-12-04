@@ -40,6 +40,9 @@ export default function CampServerPage() {
   const [mainUrl, setMainUrl] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // 0029: two-step code (only when two-step login is on for this account) + the 10-minute pass from "Show camps"
+  const [code, setCode] = useState("");
+  const [linkPass, setLinkPass] = useState<string | null>(null);
   const [camps, setCamps] = useState<{ id: string; name: string; clientName: string; available: boolean; onCampServer: boolean }[] | null>(null);
   const [campId, setCampId] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -66,20 +69,23 @@ export default function CampServerPage() {
   const findCamps = async () => {
     setBusy("find");
     setMsg(null);
-    const r = await listCampsOnMain({ mainUrl, email, password });
+    const r = await listCampsOnMain({ mainUrl, email, password, code });
     setBusy("");
+    setCode("");
     if (!r.success) return setMsg({ ok: false, text: r.error });
     setCamps(r.camps);
+    setLinkPass(r.linkPass);
     setMsg({ ok: true, text: `Signed in to the main system as ${r.name}. Choose the camp.` });
   };
   const download = async () => {
     if (!campId) return;
     setBusy("download");
     setMsg(null);
-    const r = await downloadCampToServer({ mainUrl, email, password, campId });
+    const r = await downloadCampToServer({ mainUrl, email, password, campId, linkPass });
     setBusy("");
     if (!r.success) return setMsg({ ok: false, text: r.error });
     setPassword("");
+    setLinkPass(null);
     setMsg({ ok: true, text: `"${r.campName}" is on this camp server. UHIDs ${r.uhidFrom}–${r.uhidTo} reserved. Staff can now sign in with their usual logins.` });
     refresh();
   };
@@ -142,6 +148,10 @@ export default function CampServerPage() {
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Password</label>
                 <input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Two-step code (only if two-step login is on for you)</label>
+                <input className={input} inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={code} onChange={(e) => setCode(e.target.value.replace(/[^\d ]/g, ""))} placeholder="6-digit code" />
               </div>
             </div>
             <button onClick={findCamps} disabled={busy !== ""} className="px-4 py-2.5 bg-[#002642] text-white rounded-xl text-sm font-bold disabled:opacity-50">

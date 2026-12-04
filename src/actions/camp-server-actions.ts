@@ -36,21 +36,21 @@ export async function getCampServerBasics() {
   }
 }
 
-export async function listCampsOnMain(input: { mainUrl: string; email: string; password: string }) {
+export async function listCampsOnMain(input: { mainUrl: string; email: string; password: string; code?: string }) {
   try {
     onlyCampServer();
     if (await getConfig()) throw new Error("A camp is already on this camp server.");
-    const r = await listMainCamps(cleanUrl(input.mainUrl), input.email, input.password);
-    return { success: true as const, camps: r.camps, name: r.name };
+    const r = await listMainCamps(cleanUrl(input.mainUrl), input.email, input.password, input.code?.replace(/\s+/g, "") || undefined);
+    return { success: true as const, camps: r.camps, name: r.name, linkPass: r.linkPass ?? null };
   } catch (err) {
     return { success: false as const, error: say(err, "Could not reach the main system.") };
   }
 }
 
-export async function downloadCampToServer(input: { mainUrl: string; email: string; password: string; campId: string }) {
+export async function downloadCampToServer(input: { mainUrl: string; email: string; password: string; campId: string; linkPass?: string | null }) {
   try {
     onlyCampServer();
-    const r = await downloadCamp(cleanUrl(input.mainUrl), input.email, input.password, input.campId);
+    const r = await downloadCamp(cleanUrl(input.mainUrl), input.email, input.password, input.campId, input.linkPass || undefined);
     return { success: true as const, ...r };
   } catch (err) {
     return { success: false as const, error: say(err, "Could not download the camp.") };

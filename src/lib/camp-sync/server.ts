@@ -79,11 +79,11 @@ function friendly(e: unknown) {
 }
 
 // ---------------------------------------------------------------- download
-export async function listMainCamps(mainUrl: string, email: string, password: string) {
-  return callMain<{ camps: { id: string; name: string; clientName: string; available: boolean; onCampServer: boolean }[]; name: string }>(
+export async function listMainCamps(mainUrl: string, email: string, password: string, code?: string) {
+  return callMain<{ camps: { id: string; name: string; clientName: string; available: boolean; onCampServer: boolean }[]; name: string; linkPass?: string }>(
     mainUrl,
     "camps",
-    { email, password }
+    { email, password, ...(code ? { code } : {}) }
   );
 }
 
@@ -94,7 +94,7 @@ async function allTables() {
   ).map((r) => r.t);
 }
 
-export async function downloadCamp(mainUrl: string, email: string, password: string, campId: string) {
+export async function downloadCamp(mainUrl: string, email: string, password: string, campId: string, linkPass?: string) {
   const existing = await getConfig();
   if (existing) throw new Error(`This camp server already holds "${existing.campName}". Finish that camp first.`);
   const link = await callMain<{
@@ -107,7 +107,7 @@ export async function downloadCamp(mainUrl: string, email: string, password: str
     uhidTo: number;
     tables: string[];
     linkedBy: string;
-  }>(mainUrl, "link", { email, password, campId });
+  }>(mainUrl, "link", { email, password, campId, ...(linkPass ? { linkPass } : {}) });
 
   // Fetch every page first; only then replace what is on this camp server (all or nothing).
   const data: Record<string, Row[]> = {};

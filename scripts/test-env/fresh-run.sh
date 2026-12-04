@@ -6,7 +6,7 @@ export TEST_ENV_FILE=.env.ci
 cd "$R"
 node scripts/test-env/reset-test.mjs "$R" >/dev/null 2>&1 || { echo "reset failed"; exit 1; }
 node scripts/test-env/seed-test.mjs "$R" "$CREDS" >/dev/null 2>&1 || { echo "seed failed"; exit 1; }
-for f in 0008 0009 0010 0013 0017 0018 0021 0025 0026 0027 0028; do
+for f in 0008 0009 0010 0013 0017 0018 0021 0025 0026 0027 0028 0029; do
   node scripts/test-env/apply-sql.mjs "$R" split "$(ls src/db/sql/${f}_*.sql | grep -v rollback | head -1)" >/dev/null 2>&1 || { echo "sql $f failed"; exit 1; }
 done
 sleep 16   # the test server's caches expire

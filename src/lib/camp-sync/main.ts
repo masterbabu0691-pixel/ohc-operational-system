@@ -17,6 +17,16 @@ import { canAccessClient } from "@/lib/policy";
 import { getStorage, sha256Hex, MAX_UPLOAD_BYTES } from "@/lib/storage";
 import { UPLOAD_TABLES, campScope, rows, uhidNumber, upsertRows, withTransaction, type Row, type UploadTable } from "./core";
 import type { Tx } from "@/db";
+import { SignJWT, jwtVerify } from "jose";
+import { getJwtSecretKey } from "@/lib/env";
+import { openSecret, verifyTotp } from "@/lib/totp";
+
+// 0029: two-step login also when a camp laptop signs in to the main system. The first call (camp list) needs the
+// code; it returns a 10-minute pass so the download call does not need a second code (each code works once).
+const linkPassKey = () => crypto.createHash("sha256").update(Buffer.from(getJwtSecretKey())).update("vyora-link-pass-v1").digest();
+export async function makeLinkPass(u: { id: string; tokenVersion: number }) {
+  return new SignJWT({ p: "link", tv: u.tokenVersion }).setProtectedHeader({ alg: "HS256" }).setSubject(u.id).setIssuedAt().setExpirationTime("10m").sign(linkPassKey());
+}
 
 export const SYNC_PAGE = 2000;
 const LINK_ROLES = new Set(["SUPER_ADMIN", "CAMP_COORDINATOR"]);
@@ -31,7 +41,21 @@ export class SyncError extends Error {
 type LinkRow = typeof campOfflineLinks.$inferSelect;
 
 /** Coordinator / Super Admin credentials of the MAIN system (same lock-out rule as the login page). */
-export async function verifyLinker(email: string, password: string) {
+export async function verifyLinker(email: string, password: string, opts: { code?: string; linkPass?: string } = {}) {
+  if (opts.linkPass) {
+    let sub = "", tv = -1;
+    try {
+      const { payload } = await jwtVerify(String(opts.linkPass), linkPassKey());
+      if (payload.p !== "link" || !payload.sub) throw new Error("bad");
+      sub = payload.sub; tv = Number(payload.tv);
+    } catch {
+      throw new SyncError(401, "The sign-in on this camp server expired. Press 'Show camps' and sign in again.");
+    }
+    const p = (await db.select().from(users).where(eq(users.id, sub)).limit(1))[0];
+    if (!p || !p.isActive || p.tokenVersion !== tv) throw new SyncError(401, "Please sign in again.");
+    if (!LINK_ROLES.has(p.role)) throw new SyncError(403, "Only the Camp Coordinator or Super Admin can move a camp to a camp server.");
+    return p;
+  }
   const u = (await db.select().from(users).where(eq(users.email, String(email || "").toLowerCase().trim())).limit(1))[0];
   if (!u || !u.isActive) throw new SyncError(401, "Wrong email or password.");
   if (u.lockedUntil && u.lockedUntil > new Date()) throw new SyncError(401, "This account is locked. Try again later or ask the Super Admin.");
@@ -44,6 +68,18 @@ export async function verifyLinker(email: string, password: string) {
     throw new SyncError(401, "Wrong email or password.");
   }
   if (!LINK_ROLES.has(u.role)) throw new SyncError(403, "Only the Camp Coordinator or Super Admin can move a camp to a camp server.");
+  if (u.mfaEnabledAt && u.mfaSecret) {
+    const secret = openSecret(u.mfaSecret);
+    const step = secret ? verifyTotp(secret, String(opts.code ?? "")) : null;
+    if (step === null || (u.mfaLastStep !== null && step <= u.mfaLastStep)) {
+      if (opts.code) {
+        const attempts = (u.failedAttempts ?? 0) + 1;
+        await db.update(users).set(attempts >= 5 ? { failedAttempts: attempts, lockedUntil: new Date(Date.now() + 30 * 60_000) } : { failedAttempts: attempts }).where(eq(users.id, u.id));
+      }
+      throw new SyncError(401, opts.code ? "Wrong two-step code. Type the newest 6-digit code from your authenticator app." : "Two-step login is on for this account: type the 6-digit code from your authenticator app.");
+    }
+    await db.update(users).set({ mfaLastStep: step, failedAttempts: 0 }).where(eq(users.id, u.id));
+  }
   return u;
 }
 

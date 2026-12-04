@@ -194,6 +194,8 @@ export async function getAdminUsers() {
         registrationCouncil: users.registrationCouncil,
         lockedUntil: users.lockedUntil,
         lastLoginAt: users.lastLoginAt,
+        // 0029: two-step login on (never the secret itself)
+        twoStepOn: sql<boolean>`(${users.mfaEnabledAt} is not null)`,
         // 04-12-2026: camps this person is assigned to (camp-based staff access)
         camps: sql<{ id: string; name: string; ended: boolean }[] | null>`(select json_agg(json_build_object('id', c.id, 'name', c.name, 'ended', cs.duty_ended_at is not null) order by c.name)
           from camp_staff cs join camps c on c.id = cs.camp_id where cs.user_id = ${users.id} and c.deleted_at is null)`,

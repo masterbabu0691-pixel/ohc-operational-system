@@ -16,6 +16,7 @@ import { listDesks } from "@/actions/desk-actions";
 import type { CustomDesk } from "@/lib/desks";
 import { secureUnlockAccount, getCurrentUserSummary } from "@/actions/auth-actions";
 import { setUserPermissions } from "@/actions/admin-actions";
+import { resetTwoStepFor } from "@/actions/mfa-actions";
 import { assignStaffToCamp, removeStaffFromCamp } from "@/actions/camp-staff-actions";
 import { CAMP_DAY_ROLES } from "@/lib/policy";
 import { EXTRA_PERMISSIONS } from "@/lib/policy";
@@ -47,6 +48,14 @@ export default function AdminUsersPage() {
     setUsersList((list) => list.map((x) => (x.id === u.id ? { ...x, camps: (x.camps ?? []).filter((y: { id: string }) => y.id !== campId) } : x)));
   };
   // Super Admin: switch an extra permission on / off for one user (saved at once, logged).
+  // 0029: Super Admin switches off another person's two-step login (lost phone).
+  const resetTwoStep = async (u: { id: string; name: string }) => {
+    if (!window.confirm(`Switch off two-step login for ${u.name}? They can sign in with only the password until they turn it on again.`)) return;
+    const r = await resetTwoStepFor(u.id);
+    if (!r.success) window.alert(r.error);
+    await loadData();
+  };
+
   const togglePermission = async (u: { id: string; extraPermissions?: string[] }, key: string) => {
     const now = Array.isArray(u.extraPermissions) ? u.extraPermissions : [];
     const next = now.includes(key) ? now.filter((k) => k !== key) : [...now, key];
@@ -457,6 +466,16 @@ export default function AdminUsersPage() {
                             </div>
                           )}
                           {u.clientName && <div className="text-[10px] text-slate-500">Client: {u.clientName}</div>}
+                          {u.twoStepOn && (
+                            <div className="flex items-center gap-1 mt-0.5">
+                              <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-700 text-[10px] font-bold">2-step ON</span>
+                              {isSuper && (
+                                <button type="button" onClick={() => resetTwoStep(u)} className="text-[10px] font-bold text-rose-600 hover:underline" title="Lost phone: switch off two-step login for this person">
+                                  Reset 2-step
+                                </button>
+                              )}
+                            </div>
+                          )}
                           {u.registrationNumber && (
                             <div className="text-[10px] text-slate-500">Reg. No. {u.registrationNumber}</div>
                           )}

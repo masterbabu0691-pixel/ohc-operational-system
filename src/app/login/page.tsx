@@ -4,7 +4,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { getCurrentUserSummary, loginUser } from "@/actions/auth-actions";
+import { getCurrentUserSummary, loginUser, verifyLoginCode } from "@/actions/auth-actions";
 import { getCampServerBasics } from "@/actions/camp-server-actions";
 import { Lock, Mail, AlertTriangle, ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 
@@ -16,6 +16,9 @@ export default function LoginPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [locked, setLocked] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  // 0029: two-step login – after the right password the server gives a short ticket and asks for the phone code.
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [code, setCode] = useState("");
 
   // Camp server with no camp yet: there are no staff logins on it, so go to the setup screen instead.
   const [campServer, setCampServer] = useState<{ loaded: boolean; campName: string | null } | null>(null);
@@ -51,11 +54,31 @@ export default function LoginPage() {
     setIsLoading(false);
     if (res.success) {
       // replace: the login page leaves the phone's history, so Back never shows it again.
-      window.location.replace(res.landingPath || "/");
+      window.location.replace(("landingPath" in res && res.landingPath) || "/");
+    } else if ("needCode" in res && res.needCode && res.ticket) {
+      setTicket(res.ticket);
+      setCode("");
     } else {
-      setErrorMsg(res.error || "Login failed");
+      setErrorMsg(("error" in res && res.error) || "Login failed");
       setLocked(Boolean((res as { locked?: boolean }).locked));
     }
+  };
+
+  const handleCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ticket) return;
+    setErrorMsg("");
+    setIsLoading(true);
+    const res = await verifyLoginCode(ticket, code);
+    setIsLoading(false);
+    if (res.success) {
+      window.location.replace(("landingPath" in res && res.landingPath) || "/");
+      return;
+    }
+    setErrorMsg(res.error || "Wrong code");
+    setLocked(Boolean((res as { locked?: boolean }).locked));
+    setCode("");
+    if ((res as { restart?: boolean }).restart) { setTicket(null); setPassword(""); }
   };
 
   const clearError = () => {
@@ -93,6 +116,35 @@ export default function LoginPage() {
               </div>
             )}
 
+            {ticket ? (
+            <form onSubmit={handleCode} className="space-y-4">
+              <div className="text-center space-y-1">
+                <div className="text-sm font-bold text-[#002642]">Two-step login</div>
+                <p className="text-xs text-slate-500">Open your authenticator app (Zoho OneAuth / Google Authenticator) and type the 6-digit code for Vyora OHC.</p>
+              </div>
+              <input
+                id="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                maxLength={7}
+                placeholder="000000"
+                value={code}
+                onChange={(e) => { setCode(e.target.value.replace(/[^\d ]/g, "")); clearError(); }}
+                className="w-full px-3 py-3 bg-white border border-slate-300 rounded-xl text-2xl tracking-[0.4em] text-center text-slate-900 placeholder:text-slate-300 focus:outline-none focus:border-[#008C8C] focus:ring-2 focus:ring-teal-100"
+              />
+              <button
+                type="submit"
+                disabled={isLoading || code.replace(/\s/g, "").length !== 6}
+                className="w-full py-3 bg-[#008C8C] hover:bg-[#006e6e] text-white font-bold text-sm rounded-xl shadow-md shadow-teal-600/20 transition disabled:opacity-60"
+              >
+                {isLoading ? "Checking…" : "Confirm code"}
+              </button>
+              <button type="button" onClick={() => { setTicket(null); setPassword(""); clearError(); }} className="w-full text-xs text-slate-500 hover:text-[#008C8C]">
+                ← Back to email and password
+              </button>
+            </form>
+            ) : (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
                 <label htmlFor="email" className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -156,6 +208,7 @@ export default function LoginPage() {
                 {!isLoading && <ArrowRight className="w-4 h-4" />}
               </button>
             </form>
+            )}
             <InstallAppButton />
 
             <div className="pt-4 border-t border-slate-100 text-center text-[11px] text-slate-500 space-y-1">

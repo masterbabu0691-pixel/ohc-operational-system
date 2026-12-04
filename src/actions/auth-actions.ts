@@ -13,6 +13,10 @@ import { writeAudit, getRequestMeta } from "@/lib/audit";
 import { ADMIN_ROLES, canManageUser, landingPathForRole } from "@/lib/policy";
 import { toActionError } from "@/lib/action-errors";
 import { redirect } from "next/navigation";
+import { SignJWT, jwtVerify } from "jose";
+import { createHash } from "crypto";
+import { getJwtSecretKey } from "@/lib/env";
+import { openSecret, verifyTotp } from "@/lib/totp";
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MINUTES = 30;
@@ -43,6 +47,41 @@ async function recordAttempt(email: string, ipAddress: string | null, success: b
   } catch (err) {
     console.error("[login attempt log failed]", err);
   }
+}
+
+// Two-step login (0029): after the right password, a 5-minute ticket that only the code step accepts.
+// Its own key (derived), so it can never be used as a session cookie.
+const ticketKey = () => createHash("sha256").update(Buffer.from(getJwtSecretKey())).update("vyora-mfa-ticket-v1").digest();
+async function makeTicket(userId: string, tv: number) {
+  return new SignJWT({ p: "mfa", tv }).setProtectedHeader({ alg: "HS256" }).setSubject(userId).setIssuedAt().setExpirationTime("5m").sign(ticketKey());
+}
+
+type UserRow = typeof users.$inferSelect;
+/** Wrong password or wrong code: same counting and the same 30-minute lock. */
+async function countFailure(user: UserRow, now: Date) {
+  // Lockout expired → start counting afresh.
+  const base = user.lockedUntil && user.lockedUntil <= now ? 0 : user.failedAttempts;
+  const attempts = base + 1;
+  if (attempts >= MAX_FAILED_ATTEMPTS) {
+    const until = new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000);
+    await db.update(users).set({ failedAttempts: attempts, lockedUntil: until }).where(eq(users.id, user.id));
+    await writeAudit({ id: user.id, role: user.role }, { action: "SECURITY_LOCKOUT_TRIGGERED", entityType: "USER", entityId: user.id, newState: { attempts } });
+    return { locked: true as const, until, attempts };
+  }
+  await db.update(users).set({ failedAttempts: attempts, lockedUntil: null }).where(eq(users.id, user.id));
+  return { locked: false as const, attempts };
+}
+
+async function finishLogin(user: UserRow, cleanEmail: string, ipAddress: string | null, mfaStep?: number) {
+  const now = new Date();
+  await db
+    .update(users)
+    .set({ failedAttempts: 0, lockedUntil: null, lastLoginAt: now, ...(mfaStep !== undefined ? { mfaLastStep: mfaStep } : {}) })
+    .where(eq(users.id, user.id));
+  await recordAttempt(cleanEmail, ipAddress, true);
+  await createSession({ userId: user.id, name: user.name, email: user.email, role: user.role, assignedClientId: user.assignedClientId, tv: user.tokenVersion });
+  await writeAudit({ id: user.id, role: user.role }, { action: "LOGIN_SUCCESS", entityType: "AUTH", entityId: user.id, ...(mfaStep !== undefined ? { newState: { twoStep: true } } : {}) });
+  return { success: true as const, role: user.role, landingPath: landingPathForRole(user.role) };
 }
 
 // 1. Login: IP throttling + per-account lockout (applies to ALL roles, incl. Super Admin)
@@ -94,21 +133,9 @@ export async function loginUser(email: string, passwordPlain: string) {
 
     if (!isPasswordValid || !user.isActive) {
       await recordAttempt(cleanEmail, ipAddress, false);
-      // Lockout expired → start counting afresh.
-      const base = user.lockedUntil && user.lockedUntil <= now ? 0 : user.failedAttempts;
-      const attempts = base + 1;
-
-      if (attempts >= MAX_FAILED_ATTEMPTS) {
-        const until = new Date(Date.now() + LOCKOUT_DURATION_MINUTES * 60 * 1000);
-        await db.update(users).set({ failedAttempts: attempts, lockedUntil: until }).where(eq(users.id, user.id));
-        await writeAudit(
-          { id: user.id, role: user.role },
-          { action: "SECURITY_LOCKOUT_TRIGGERED", entityType: "USER", entityId: user.id, newState: { attempts } }
-        );
-        return { success: false, locked: true, error: lockedMessage(until) };
-      }
-      await db.update(users).set({ failedAttempts: attempts, lockedUntil: null }).where(eq(users.id, user.id));
-      return { success: false, attemptsLeft: MAX_FAILED_ATTEMPTS - attempts, error: wrongPasswordMessage(attempts) };
+      const f = await countFailure(user, now);
+      if (f.locked) return { success: false, locked: true, error: lockedMessage(f.until) };
+      return { success: false, attemptsLeft: MAX_FAILED_ATTEMPTS - f.attempts, error: wrongPasswordMessage(f.attempts) };
     }
 
     // 0028: camp-day staff whose duty ended / camps completed: right password, but no sign-in until allowed again.
@@ -121,26 +148,53 @@ export async function loginUser(email: string, passwordPlain: string) {
 
     // Old-format password (bcrypt) -> stored again in the new format on this successful sign-in.
     const upgraded = needsUpgrade(user.passwordHash) ? await hashPassword(password) : null;
-    await db
-      .update(users)
-      .set({ failedAttempts: 0, lockedUntil: null, lastLoginAt: now, ...(upgraded ? { passwordHash: upgraded } : {}) })
-      .where(eq(users.id, user.id));
-    await recordAttempt(cleanEmail, ipAddress, true);
+    if (upgraded) await db.update(users).set({ passwordHash: upgraded }).where(eq(users.id, user.id));
 
-    await createSession({
-      userId: user.id,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      assignedClientId: user.assignedClientId,
-      tv: user.tokenVersion,
-    });
-
-    await writeAudit({ id: user.id, role: user.role }, { action: "LOGIN_SUCCESS", entityType: "AUTH", entityId: user.id });
-
-    return { success: true, role: user.role, landingPath: landingPathForRole(user.role) };
+    // 0029: two-step login on → no session yet; the login page asks for the code from the phone.
+    if (user.mfaEnabledAt && user.mfaSecret) {
+      return { success: false, needCode: true, ticket: await makeTicket(user.id, user.tokenVersion) };
+    }
+    return await finishLogin(user, cleanEmail, ipAddress);
   } catch (err: unknown) {
     console.error("Login action error:", err);
+    return { success: false, error: "The sign-in service is unavailable. Please try again shortly." };
+  }
+}
+
+// 1b. Two-step login: the 6-digit code from the authenticator app (after the right password).
+export async function verifyLoginCode(ticket: string, code: string) {
+  try {
+    let userId = "", tv = -1;
+    try {
+      const { payload } = await jwtVerify(String(ticket || ""), ticketKey());
+      if (payload.p !== "mfa" || !payload.sub) throw new Error("bad");
+      userId = payload.sub; tv = Number(payload.tv);
+    } catch {
+      return { success: false, restart: true, error: "This sign-in took too long. Please enter your email and password again." };
+    }
+    const { ipAddress } = await getRequestMeta();
+    const user = (await db.select().from(users).where(eq(users.id, userId)).limit(1))[0];
+    if (!user || !user.isActive || user.tokenVersion !== tv || !user.mfaEnabledAt) {
+      return { success: false, restart: true, error: "Please enter your email and password again." };
+    }
+    const now = new Date();
+    if (user.lockedUntil && user.lockedUntil > now) return { success: false, locked: true, restart: true, error: lockedMessage(user.lockedUntil) };
+    const secret = openSecret(user.mfaSecret);
+    if (!secret) {
+      return { success: false, error: "Two-step login for this account cannot be read (server key changed). Ask another Super Admin to reset it." };
+    }
+    const step = verifyTotp(secret, code);
+    // A code may be used once (stops someone re-using a code they saw).
+    if (step === null || (user.mfaLastStep !== null && step <= user.mfaLastStep)) {
+      await recordAttempt(user.email, ipAddress, false);
+      const f = await countFailure(user, now);
+      if (f.locked) return { success: false, locked: true, restart: true, error: lockedMessage(f.until) };
+      const left = MAX_FAILED_ATTEMPTS - f.attempts;
+      return { success: false, error: `Wrong code. Use the newest 6-digit code in your authenticator app. ${left} attempt${left === 1 ? "" : "s"} left.` };
+    }
+    return await finishLogin(user, user.email, ipAddress, step);
+  } catch (err: unknown) {
+    console.error("Login code error:", err);
     return { success: false, error: "The sign-in service is unavailable. Please try again shortly." };
   }
 }

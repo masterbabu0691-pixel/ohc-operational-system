@@ -77,6 +77,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Lists & Content", href: "/admin/content", icon: FileEdit, color: "text-teal-300", superAdminOnly: true },
     { title: "Recycle Bin", href: "/admin/recycle-bin", icon: Trash2, color: "text-rose-300", superAdminOnly: true },
     { title: "HR Messages", href: "/admin/messages", icon: Inbox, color: "text-teal-300", adminOnly: true },
+    { title: "My security", href: "/admin/security", icon: ShieldAlert, color: "text-emerald-300", adminOnly: true },
     { title: "Client HR Dashboard", href: "/hr", icon: Building, color: "text-teal-300", adminOnly: true },
   ];
 

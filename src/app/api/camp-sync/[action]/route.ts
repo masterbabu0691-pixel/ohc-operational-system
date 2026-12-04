@@ -21,6 +21,7 @@ import {
   linkableCamps,
   receiveFilePart,
   verifyLinker,
+  makeLinkPass,
 } from "@/lib/camp-sync/main";
 
 export const dynamic = "force-dynamic";
@@ -46,11 +47,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     switch (action) {
       case "camps": {
-        const u = await verifyLinker(String(body.email ?? ""), String(body.password ?? ""));
-        return ok({ camps: await linkableCamps(u), name: u.name });
+        const u = await verifyLinker(String(body.email ?? ""), String(body.password ?? ""), { code: body.code ? String(body.code) : undefined });
+        return ok({ camps: await linkableCamps(u), name: u.name, linkPass: await makeLinkPass(u) });
       }
       case "link": {
-        const u = await verifyLinker(String(body.email ?? ""), String(body.password ?? ""));
+        const u = await verifyLinker(String(body.email ?? ""), String(body.password ?? ""), { code: body.code ? String(body.code) : undefined, linkPass: body.linkPass ? String(body.linkPass) : undefined });
         const link = await createLink(u, String(body.campId ?? ""));
         return ok({ ...link, tables: DOWNLOAD_TABLES.map((t) => t.table), linkedBy: u.name });
       }

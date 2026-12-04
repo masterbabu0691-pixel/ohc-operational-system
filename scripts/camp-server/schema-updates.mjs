@@ -9,6 +9,7 @@ export const CAMP_SCHEMA_UPDATES = [
   "0026_tests_per_employee.sql",
   "0027_converter_shifts_permissions.sql",
   "0028_camp_staff_access.sql",
+  "0029_two_step_login.sql",
 ];
 
 /** Runs the additive updates with an open pg client. Returns the files applied. */
