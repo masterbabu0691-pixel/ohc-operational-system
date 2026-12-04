@@ -21,13 +21,22 @@ export const DESK_TIMING_LABELS: Record<DeskTiming, string> = {
   POST: "Post camp",
 };
 
-export const DESK_FIELD_TYPES = ["text", "number", "yesno", "select"] as const;
+export const DESK_FIELD_TYPES = ["text", "number", "yesno", "select", "upload"] as const;
 export type DeskFieldType = (typeof DESK_FIELD_TYPES)[number];
 export const DESK_FIELD_TYPE_LABELS: Record<DeskFieldType, string> = {
   text: "Text",
   number: "Number",
   yesno: "Yes / No",
   select: "Pick-list",
+  upload: "Photo / file upload",
+};
+/** 04-12-2026: how a desk (or an upload field) takes files. */
+export const DESK_UPLOAD_MODES = ["none", "any", "photo"] as const;
+export type DeskUploadMode = (typeof DESK_UPLOAD_MODES)[number];
+export const DESK_UPLOAD_MODE_LABELS: Record<DeskUploadMode, string> = {
+  none: "No upload",
+  any: "File or photo (PDF / picture / camera)",
+  photo: "Camera photo only",
 };
 
 /** Existing roles Super Admin may put on a new desk ("existing staff"). */
@@ -69,6 +78,8 @@ export interface DeskField {
   /** Yes/No and pick-list: answers that mean "abnormal" (e.g. "Yes" for "Caries present"). */
   abnormalValues?: string[];
   required?: boolean;
+  /** Upload fields: "any" = file or photo, "photo" = camera only. The value is the uploaded file ids. */
+  uploadMode?: "any" | "photo";
 }
 
 export interface CustomDesk {
@@ -76,7 +87,12 @@ export interface CustomDesk {
   name: string;
   parent: string | null;
   timing: DeskTiming;
+  /** = reportMode !== "none" (kept for older code and stored desks). */
   allowReport: boolean;
+  /** 04-12-2026: the desk's own report upload – none / file or photo / camera photo only. */
+  reportMode: DeskUploadMode;
+  /** The report must be attached (now, or "attach later"). */
+  reportRequired: boolean;
   fields: DeskField[];
   staffMode: "EXISTING" | "NEW_ROLE";
   operatorRoles: DeskOperatorRole[];
@@ -146,6 +162,7 @@ function cleanField(raw: unknown, used: Set<string>): DeskField | null {
     field.normalMin = cleanNumber(r.normalMin);
     field.normalMax = cleanNumber(r.normalMax);
   }
+  if (type === "upload") field.uploadMode = r.uploadMode === "photo" ? "photo" : "any";
   if (type === "yesno" || type === "select") {
     const allowed = type === "yesno" ? ["Yes", "No"] : field.options ?? [];
     field.abnormalValues = Array.isArray(r.abnormalValues)
@@ -162,6 +179,7 @@ export function deskProblems(d: CustomDesk): string[] {
   if (d.staffMode === "NEW_ROLE" && !d.roleLabel) out.push("Enter the name of the new role (e.g. Dental Technician).");
   if (d.staffMode === "EXISTING" && d.operatorRoles.length === 0) out.push("Choose which staff work at this desk.");
   if (!d.allowReport && d.fields.length === 0) out.push("Allow a report upload or add at least one field.");
+  if (d.reportRequired && !d.allowReport) out.push("A required report needs an upload choice (file or photo / camera photo).");
   for (const f of d.fields) {
     if (f.type === "select" && (f.options?.length ?? 0) < 2) out.push(`"${f.label}": a pick-list needs at least 2 choices.`);
     if (f.type === "number" && f.normalMin != null && f.normalMax != null && f.normalMin > f.normalMax)
@@ -189,7 +207,13 @@ export function cleanDesk(raw: unknown, existingCodes: readonly string[]): Custo
     name,
     parent: typeof r.parent === "string" && PARENTS.has(r.parent) ? r.parent : null,
     timing: (DESK_TIMINGS as readonly string[]).includes(String(r.timing)) ? (r.timing as DeskTiming) : "DURING",
-    allowReport: r.allowReport === undefined ? true : Boolean(r.allowReport),
+    ...(() => {
+      // older desks only had allowReport (true = file or photo)
+      const mode: DeskUploadMode = (DESK_UPLOAD_MODES as readonly string[]).includes(String(r.reportMode))
+        ? (r.reportMode as DeskUploadMode)
+        : r.allowReport === undefined || Boolean(r.allowReport) ? "any" : "none";
+      return { reportMode: mode, allowReport: mode !== "none", reportRequired: mode !== "none" && Boolean(r.reportRequired) };
+    })(),
     fields,
     staffMode,
     operatorRoles: staffMode === "EXISTING" ? Array.from(new Set(operatorRoles)) : [],
@@ -228,7 +252,7 @@ export function evaluateDeskValues(
   for (const f of desk.fields) {
     const raw = clean(input?.[f.key], 500);
     if (!raw) {
-      if (f.required) problems.push(`"${f.label}" is required.`);
+      if (f.required) problems.push(f.type === "upload" ? `"${f.label}": attach the ${f.uploadMode === "photo" ? "photo" : "file or photo"}.` : `"${f.label}" is required.`);
       continue;
     }
     if (f.type === "number") {
@@ -247,6 +271,14 @@ export function evaluateDeskValues(
       }
       values[f.key] = v;
       if (f.abnormalValues?.includes(v)) abnormalKeys.push(f.key);
+    } else if (f.type === "upload") {
+      // uploaded file ids, comma separated (linked to the result when saved)
+      const ids = raw.split(",").map((x) => x.trim()).filter((x) => /^[A-Za-z0-9_-]{4,80}$/.test(x));
+      if (!ids.length) {
+        if (f.required) problems.push(`"${f.label}": attach the ${f.uploadMode === "photo" ? "photo" : "file or photo"}.`);
+        continue;
+      }
+      values[f.key] = ids.join(",");
     } else if (f.type === "select") {
       const v = (f.options ?? []).find((o) => o.toLowerCase() === raw.toLowerCase());
       if (!v) {
@@ -285,7 +317,11 @@ export function deskResultText(desk: CustomDesk, r: DeskRecordLike | undefined |
   const abn = new Set(r.abnormalKeys ?? []);
   const parts = desk.fields
     .filter((f) => String(values[f.key] ?? "").trim())
-    .map((f) => `${f.label}: ${values[f.key]}${f.type === "number" && f.unit ? ` ${f.unit}` : ""}${abn.has(f.key) ? " (abnormal)" : ""}`);
+    .map((f) =>
+      f.type === "upload"
+        ? `${f.label}: ${String(values[f.key]).split(",").filter(Boolean).length} attached`
+        : `${f.label}: ${values[f.key]}${f.type === "number" && f.unit ? ` ${f.unit}` : ""}${abn.has(f.key) ? " (abnormal)" : ""}`
+    );
   const findings = String(r.findingsSummary ?? "").trim();
   const text = [parts.join(" · "), findings].filter(Boolean).join(" — ");
   if (r.reportStatus === "REPORT_PENDING") return text ? `${text} (report pending)` : "Report pending";

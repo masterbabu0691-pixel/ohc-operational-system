@@ -19,7 +19,7 @@ export async function listDesks(): Promise<{ desks: CustomDesk[]; canEdit: boole
     const user = await getCurrentUser();
     if (!user) return { desks: [], canEdit: false };
     const { desks } = await loadDesksConfig();
-    return { desks, canEdit: user.role === "SUPER_ADMIN" };
+    return { desks, canEdit: user.role === "SUPER_ADMIN" || user.role === "ADMIN" };
   } catch {
     return { desks: [], canEdit: false };
   }
@@ -68,7 +68,7 @@ async function upsertDeskService(desk: CustomDesk) {
 /** Create or update a desk (Super Admin). Returns the saved desk. */
 export async function saveDesk(input: unknown) {
   try {
-    const actor = await requireUser(["SUPER_ADMIN"]);
+    const actor = await requireUser(["SUPER_ADMIN", "ADMIN"]);
     const config = await loadDesksConfig();
     const rawCode = (input as { code?: unknown })?.code;
     const current = config.desks.find((d) => d.code === rawCode);
@@ -103,7 +103,7 @@ export async function saveDesk(input: unknown) {
 /** Switch a desk off (kept for old records) or on again (Super Admin). */
 export async function setDeskActive(params: { code: string; active: boolean }) {
   try {
-    const actor = await requireUser(["SUPER_ADMIN"]);
+    const actor = await requireUser(["SUPER_ADMIN", "ADMIN"]);
     const config = await loadDesksConfig();
     const desk = config.desks.find((d) => d.code === params.code);
     if (!desk) throw new ValidationError("Desk not found.");

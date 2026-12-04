@@ -8,6 +8,9 @@ import { SamplesPanel } from "@/components/admin/SamplesPanel";
 import {
   DESK_FIELD_TYPES,
   DESK_FIELD_TYPE_LABELS,
+  DESK_UPLOAD_MODES,
+  DESK_UPLOAD_MODE_LABELS,
+  type DeskUploadMode,
   DESK_OPERATOR_ROLE_CHOICES,
   DESK_PARENT_CHOICES,
   DESK_TIMINGS,
@@ -28,6 +31,7 @@ type FieldDraft = {
   normalMax: string;
   abnormalValues: string[];
   required: boolean;
+  uploadMode: "any" | "photo";
 };
 
 type Draft = {
@@ -36,6 +40,8 @@ type Draft = {
   parent: string;
   timing: string;
   allowReport: boolean;
+  reportMode: DeskUploadMode;
+  reportRequired: boolean;
   staffMode: "EXISTING" | "NEW_ROLE";
   operatorRoles: string[];
   roleLabel: string;
@@ -47,6 +53,8 @@ const EMPTY: Draft = {
   parent: "",
   timing: "DURING",
   allowReport: true,
+  reportMode: "any",
+  reportRequired: false,
   staffMode: "EXISTING",
   operatorRoles: [],
   roleLabel: "",
@@ -62,6 +70,7 @@ const newField = (): FieldDraft => ({
   normalMax: "",
   abnormalValues: [],
   required: false,
+  uploadMode: "any",
 });
 
 function toDraft(d: CustomDesk): Draft {
@@ -71,6 +80,8 @@ function toDraft(d: CustomDesk): Draft {
     parent: d.parent ?? "",
     timing: d.timing,
     allowReport: d.allowReport,
+    reportMode: d.reportMode ?? (d.allowReport ? "any" : "none"),
+    reportRequired: Boolean(d.reportRequired),
     staffMode: d.staffMode,
     operatorRoles: [...d.operatorRoles],
     roleLabel: d.roleLabel,
@@ -84,6 +95,7 @@ function toDraft(d: CustomDesk): Draft {
       normalMax: f.normalMax == null ? "" : String(f.normalMax),
       abnormalValues: [...(f.abnormalValues ?? [])],
       required: Boolean(f.required),
+      uploadMode: f.uploadMode === "photo" ? "photo" : "any",
     })),
   };
 }
@@ -100,7 +112,9 @@ function fromDraft(d: Draft) {
     name: d.name,
     parent: d.parent || null,
     timing: d.timing,
-    allowReport: d.allowReport,
+    allowReport: d.reportMode !== "none",
+    reportMode: d.reportMode,
+    reportRequired: d.reportMode !== "none" && d.reportRequired,
     staffMode: d.staffMode,
     operatorRoles: d.operatorRoles,
     roleLabel: d.roleLabel,
@@ -115,6 +129,7 @@ function fromDraft(d: Draft) {
         normalMax: f.type === "number" && f.normalMax !== "" ? Number(f.normalMax) : null,
         abnormalValues: f.type === "yesno" || f.type === "select" ? f.abnormalValues : undefined,
         required: f.required,
+        uploadMode: f.type === "upload" ? f.uploadMode : undefined,
       })
     ),
   };
@@ -185,7 +200,7 @@ export default function DesksSettingsPage() {
   };
 
   if (loaded && !canEdit) {
-    return <div className="p-6 text-sm text-slate-600">Only the Super Admin can manage desks.</div>;
+    return <div className="p-6 text-sm text-slate-600">Only the Super Admin or an Admin can manage desks.</div>;
   }
 
   return (
@@ -240,7 +255,7 @@ export default function DesksSettingsPage() {
                   {d.staffMode === "NEW_ROLE" ? `New role "${d.roleLabel}" (opens only this desk)` : d.operatorRoles.map(roleLabel).join(", ")}
                 </div>
                 <div className="text-xs text-slate-600">
-                  <strong>Entry:</strong> {d.allowReport ? "report / photo upload" : "no upload"}
+                  <strong>Entry:</strong> {d.reportMode === "photo" ? "camera photo" : d.allowReport ? "report / photo upload" : "no upload"}{d.reportRequired ? " (required)" : ""}
                   {d.fields.length > 0 && ` · ${d.fields.length} field(s): ${d.fields.map((f) => f.label).join(", ")}`}
                 </div>
                 <div className="flex gap-2 pt-1">
@@ -300,10 +315,29 @@ export default function DesksSettingsPage() {
             </div>
           </div>
 
-          <label className="flex items-center gap-2 text-sm sm:text-xs font-semibold">
-            <input type="checkbox" checked={draft.allowReport} onChange={(e) => set("allowReport", e.target.checked)} />
-            Allow attaching a report / photo (now or later)
-          </label>
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-slate-600">Report upload at this desk</div>
+            <div className="flex flex-wrap gap-2">
+              {DESK_UPLOAD_MODES.map((m) => (
+                <button
+                  type="button"
+                  key={m}
+                  onClick={() => setDraft((d) => (d ? { ...d, reportMode: m, allowReport: m !== "none", reportRequired: m === "none" ? false : d.reportRequired } : d))}
+                  className={`px-3 py-2 sm:py-1.5 rounded-full border text-xs font-semibold ${draft.reportMode === m ? "bg-[#008C8C] text-white border-[#008C8C]" : "bg-white text-slate-700 border-slate-300"}`}
+                >
+                  {draft.reportMode === m ? "✓ " : ""}
+                  {DESK_UPLOAD_MODE_LABELS[m]}
+                </button>
+              ))}
+            </div>
+            {draft.reportMode !== "none" && (
+              <label className="flex items-center gap-2 text-sm sm:text-xs">
+                <input type="checkbox" checked={draft.reportRequired} onChange={(e) => set("reportRequired", e.target.checked)} />
+                Required (cannot save without it – or “Done – attach report later”)
+              </label>
+            )}
+            <div className="text-[11px] text-slate-500">Need several named uploads (e.g. “Dental photo”, “Signed consent”)? Add fields of type “Photo / file upload” below.</div>
+          </div>
 
           <div>
             <div className="text-xs font-bold text-slate-600 mb-1">Who works here</div>
@@ -358,6 +392,16 @@ export default function DesksSettingsPage() {
                     ))}
                   </select>
                 </div>
+                {f.type === "upload" && (
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    {(["any", "photo"] as const).map((m) => (
+                      <button type="button" key={m} onClick={() => setField(i, { uploadMode: m })} className={`px-2.5 py-1.5 sm:py-1 rounded-full border font-semibold ${f.uploadMode === m ? "bg-[#002642] text-white border-[#002642]" : "bg-white border-slate-300 text-slate-700"}`}>
+                        {f.uploadMode === m ? "✓ " : ""}
+                        {m === "any" ? "File or photo" : "Camera photo only"}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {f.type === "select" && (
                   <input value={f.optionsText} onChange={(e) => setField(i, { optionsText: e.target.value })} placeholder="Choices, comma separated: Good, Fair, Poor" className={inputCls} />
                 )}
@@ -388,7 +432,7 @@ export default function DesksSettingsPage() {
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <label className="flex items-center gap-2">
-                    <input type="checkbox" checked={f.required} onChange={(e) => setField(i, { required: e.target.checked })} /> Must be filled
+                    <input type="checkbox" checked={f.required} onChange={(e) => setField(i, { required: e.target.checked })} /> {f.type === "upload" ? "Must be attached" : "Must be filled"}
                   </label>
                   <div className="flex gap-1.5">
                     <button type="button" onClick={() => moveField(i, -1)} className="px-2.5 py-1.5 sm:py-1 border border-slate-300 rounded-lg" aria-label="Move up">↑</button>

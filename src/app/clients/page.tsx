@@ -26,6 +26,9 @@ import {
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
 
+import { applyCampPackage, getClientRunningCampDiffs } from "@/actions/camp-package-actions";
+import { PackageDiffText, ScopeChoice } from "@/components/shared/CampPackagePanel";
+import type { PackageDiff, PackageScope } from "@/lib/camp-package-update";
 import { DeleteToBinButton } from "@/components/admin/DeleteToBinButton";
 interface ServiceItem {
   id: string;
@@ -133,6 +136,24 @@ export default function ClientsPage() {
   const [optionalServices, setOptionalServices] = useState<string[]>([]);
   const [printDoj, setPrintDoj] = useState(false);
   const [shiftMonitoring, setShiftMonitoringOn] = useState(false);
+  // package change → running camps (ask each time)
+  const [applyCamps, setApplyCamps] = useState<PackageDiff[]>([]);
+  const [applyTicked, setApplyTicked] = useState<string[]>([]);
+  const [applyScope, setApplyScope] = useState<PackageScope | "">("");
+  const [applyBusy, setApplyBusy] = useState(false);
+  const doApplyCamps = async () => {
+    const needsScope = applyCamps.some((c) => applyTicked.includes(c.campId) && c.addedForEveryone.length);
+    if (needsScope && !applyScope) return alert("Choose who gets the new test(s).");
+    setApplyBusy(true);
+    const done: string[] = [];
+    for (const c of applyCamps.filter((x) => applyTicked.includes(x.campId))) {
+      const r = await applyCampPackage({ campId: c.campId, scope: (applyScope || "upcoming_onsite") as PackageScope });
+      done.push(r.success ? `${c.campName}: ${r.changedPeople} people updated` : `${c.campName}: ${r.error}`);
+    }
+    setApplyBusy(false);
+    setApplyCamps([]);
+    setSuccessMessage(done.length ? `Applied to running camps – ${done.join(" · ")}` : "Running camps left as they were.");
+  };
   // Specialist sign-off: tests needing it for this client + default specialist { [station]: userId }
   const [specialistDefaults, setSpecialistDefaults] = useState<Record<string, string>>({});
   const [specRules, setSpecRules] = useState<{ station: string; specialty: string }[]>([]);
@@ -342,8 +363,16 @@ export default function ClientsPage() {
         setSuccessMessage(
           `Client "${clientName}" updated with ${selectedServices.length} active services!`
         );
+        // 04-12-2026: running camps keep the tests they were created with – offer to apply the change to them
+        const savedClientId = editingClientId;
         resetForm();
         await loadData();
+        const diffs = await getClientRunningCampDiffs(savedClientId);
+        if ("camps" in diffs && diffs.camps && diffs.camps.length) {
+          setApplyCamps(diffs.camps);
+          setApplyTicked(diffs.camps.map((c) => c.campId));
+          setApplyScope("");
+        }
       } else {
         const res = await createClientWithPackage({
           name: clientName,
@@ -405,6 +434,30 @@ export default function ClientsPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900 p-6 md:p-10">
       <div className="max-w-5xl mx-auto space-y-8">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
+
+        {applyCamps.length > 0 && (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-3">
+            <div className="bg-white rounded-2xl p-5 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-3 shadow-xl">
+              <div className="text-base font-black text-[#002642]">Apply this change to running camps?</div>
+              <div className="text-xs text-slate-600">These camps were created before the change and still have their old tests. Tick the camps that should get the change.</div>
+              {applyCamps.map((c) => (
+                <label key={c.campId} className="flex items-start gap-2 p-2 rounded-xl border border-slate-200">
+                  <input type="checkbox" checked={applyTicked.includes(c.campId)} onChange={(e) => setApplyTicked(e.target.checked ? [...applyTicked, c.campId] : applyTicked.filter((x) => x !== c.campId))} className="mt-1" />
+                  <div className="flex-1">
+                    <div className="text-sm font-bold text-[#002642]">{c.campName}</div>
+                    <PackageDiffText d={c} />
+                  </div>
+                </label>
+              ))}
+              {applyCamps.some((c) => applyTicked.includes(c.campId) && c.addedForEveryone.length > 0) && <ScopeChoice value={applyScope} onChange={setApplyScope} disabled={applyBusy} />}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button onClick={doApplyCamps} disabled={applyBusy || !applyTicked.length} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold disabled:opacity-40">{applyBusy ? "Applying…" : `Apply to ${applyTicked.length} camp(s)`}</button>
+                <button onClick={() => setApplyCamps([])} disabled={applyBusy} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold">Not now</button>
+              </div>
+              <div className="text-[11px] text-slate-500">You can also do this later on the Coordinator screen (it shows the change for that camp).</div>
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-200 pb-6">
           <div>

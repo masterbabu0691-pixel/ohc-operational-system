@@ -15,7 +15,7 @@ export async function listSamples(): Promise<{ config: SamplesConfig; canEdit: b
   try {
     const user = await getCurrentUser();
     if (!user) return { config: { samples: [] }, canEdit: false };
-    return { config: await loadSamplesConfig(), canEdit: user.role === "SUPER_ADMIN" };
+    return { config: await loadSamplesConfig(), canEdit: user.role === "SUPER_ADMIN" || user.role === "ADMIN" };
   } catch {
     return { config: { samples: [] }, canEdit: false };
   }
@@ -23,7 +23,7 @@ export async function listSamples(): Promise<{ config: SamplesConfig; canEdit: b
 
 export async function saveSamples(input: unknown) {
   try {
-    const actor = await requireUser(["SUPER_ADMIN"]);
+    const actor = await requireUser(["SUPER_ADMIN", "ADMIN"]);
     const before = await loadSamplesConfig();
     const next = normalizeSamplesConfig(input);
     const rawCount = Array.isArray((input as SamplesConfig)?.samples) ? (input as SamplesConfig).samples.filter((s) => String(s?.name ?? "").trim()).length : 0;

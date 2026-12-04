@@ -104,6 +104,7 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
   }, [campId, desk.code]);
 
   const resetForm = () => {
+    setFieldFiles({});
     setValues({});
     setFindings("");
     setIsAbnormal(false);
@@ -134,13 +135,29 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
     return !q || e.fullName.toLowerCase().includes(q) || e.uhid.toLowerCase().includes(q) || (e.empCode ?? "").toLowerCase().includes(q);
   });
 
+  // 04-12-2026: named upload fields ("Dental photo", "Signed consent") keep their own files; null = the desk's report
+  const [fieldFiles, setFieldFiles] = useState<Record<string, UploadedFile[]>>({});
+  const uploadTarget = useRef<string | null>(null);
+  const pickFor = (target: string | null, camera: boolean) => {
+    uploadTarget.current = target;
+    (camera ? photoRef : fileRef).current?.click();
+  };
   const upload = async (picked: File[]) => {
     if (!selected || !picked.length) return;
+    const target = uploadTarget.current;
     setUploading(true);
     try {
       const out: UploadedFile[] = [];
       for (const f of picked) {
         out.push(await uploadClinicalFile(f, { kind: "DIAGNOSTIC_REPORT", station: desk.code, campId, employeeId: selected.employeeId, name: f.name }));
+      }
+      if (target) {
+        setFieldFiles((x) => {
+          const list = [...(x[target] ?? []), ...out];
+          setValues((v) => ({ ...v, [target]: list.map((f) => f.id).join(",") }));
+          return { ...x, [target]: list };
+        });
+        return;
       }
       setAttached((a) => [...a, ...out]);
     } catch (err) {
@@ -289,7 +306,15 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
                       <div key={f.key} className={`p-2.5 rounded-xl border ${savedAbnormal.has(f.key) ? "border-rose-300 bg-rose-50" : "border-slate-200"}`}>
                         <div className="text-slate-500">{f.label}</div>
                         <div className={`font-bold ${savedAbnormal.has(f.key) ? "text-rose-800" : "text-[#002642]"}`}>
-                          {saved[f.key] ? `${saved[f.key]}${f.type === "number" && f.unit ? ` ${f.unit}` : ""}` : "—"}
+                          {f.type === "upload" ? (
+                            saved[f.key] ? (
+                              <span className="flex flex-wrap gap-1.5">
+                                {String(saved[f.key]).split(",").filter(Boolean).map((id, i) => (
+                                  <a key={id} href={fileUrl(id)} target="_blank" rel="noreferrer" className="underline text-[#008C8C]">File {i + 1}</a>
+                                ))}
+                              </span>
+                            ) : "—"
+                          ) : saved[f.key] ? `${saved[f.key]}${f.type === "number" && f.unit ? ` ${f.unit}` : ""}` : "—"}
                           {savedAbnormal.has(f.key) && " · Abnormal"}
                         </div>
                       </div>
@@ -315,7 +340,7 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
                 {reportPending && !record?.finalReviewLocked ? (
                   <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 space-y-3">
                     <div className="text-xs font-bold text-amber-900">Report pending – attach it now.</div>
-                    <UploadButtons uploading={uploading} onPick={() => fileRef.current?.click()} onPhoto={() => photoRef.current?.click()} />
+                    <UploadButtons uploading={uploading} photoOnly={desk.reportMode === "photo"} onPick={() => pickFor(null, false)} onPhoto={() => pickFor(null, true)} />
                     <AttachedList files={attached} />
                     <textarea rows={2} value={findings} onChange={(e) => setFindings(e.target.value)} placeholder="Findings (optional)" className={inputCls} />
                     <button type="button" disabled={saving || !attached.length} onClick={attachNow} className="w-full sm:w-auto px-5 py-3 sm:py-2 bg-amber-600 text-white rounded-xl text-sm sm:text-xs font-bold disabled:opacity-40">
@@ -349,7 +374,14 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
                             {f.label}
                             {f.required ? " *" : ""}
                           </label>
-                          <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => setValues((x) => ({ ...x, [f.key]: v }))} disabled={!isArrived} />
+                          {f.type === "upload" ? (
+                            <div className="space-y-1.5">
+                              <UploadButtons uploading={uploading} disabled={!isArrived} photoOnly={f.uploadMode === "photo"} onPick={() => pickFor(f.key, false)} onPhoto={() => pickFor(f.key, true)} />
+                              <AttachedList files={fieldFiles[f.key] ?? []} />
+                            </div>
+                          ) : (
+                            <FieldInput field={f} value={values[f.key] ?? ""} onChange={(v) => setValues((x) => ({ ...x, [f.key]: v }))} disabled={!isArrived} />
+                          )}
                           <div className={`mt-0.5 text-[10px] ${abnormal ? "font-bold text-rose-700" : "text-slate-400"}`}>
                             {abnormal ? "Abnormal" : ""}
                             {abnormal && range ? " · " : ""}
@@ -362,8 +394,8 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
                 )}
                 {desk.allowReport && (
                   <div className="space-y-2">
-                    <div className="text-xs font-bold text-slate-600">Report / photo</div>
-                    <UploadButtons uploading={uploading} disabled={!isArrived} onPick={() => fileRef.current?.click()} onPhoto={() => photoRef.current?.click()} />
+                    <div className="text-xs font-bold text-slate-600">{desk.reportMode === "photo" ? "Photo" : "Report / photo"}{desk.reportRequired ? " *" : ""}</div>
+                    <UploadButtons uploading={uploading} disabled={!isArrived} photoOnly={desk.reportMode === "photo"} onPick={() => pickFor(null, false)} onPhoto={() => pickFor(null, true)} />
                     <AttachedList files={attached} />
                   </div>
                 )}
@@ -398,12 +430,12 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
   );
 }
 
-function UploadButtons({ uploading, disabled, onPick, onPhoto }: { uploading: boolean; disabled?: boolean; onPick: () => void; onPhoto: () => void }) {
+function UploadButtons({ uploading, disabled, onPick, onPhoto, photoOnly }: { uploading: boolean; disabled?: boolean; onPick: () => void; onPhoto: () => void; photoOnly?: boolean }) {
   return (
     <div className="flex gap-2">
-      <button type="button" disabled={disabled || uploading} onClick={onPick} className="flex-1 sm:flex-none px-4 py-3 sm:py-2 bg-[#002642] text-white rounded-xl text-sm sm:text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40">
+      {!photoOnly && <button type="button" disabled={disabled || uploading} onClick={onPick} className="flex-1 sm:flex-none px-4 py-3 sm:py-2 bg-[#002642] text-white rounded-xl text-sm sm:text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40">
         <Upload className="w-4 h-4" /> {uploading ? "Uploading…" : "Upload file"}
-      </button>
+      </button>}
       <button type="button" disabled={disabled || uploading} onClick={onPhoto} className="flex-1 sm:flex-none px-4 py-3 sm:py-2 border border-slate-300 rounded-xl text-sm sm:text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40">
         <Camera className="w-4 h-4" /> Take photo
       </button>

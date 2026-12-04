@@ -16,7 +16,7 @@ import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
 import { plannedTests, visitTests } from "@/lib/visit-tests";
 
-export type TestChangeSource = "RECEPTION" | "COORDINATOR" | "DOCTOR" | "SUPER_ADMIN" | "HR_REQUEST" | "IMPORT";
+export type TestChangeSource = "RECEPTION" | "COORDINATOR" | "DOCTOR" | "SUPER_ADMIN" | "HR_REQUEST" | "IMPORT" | "PACKAGE_UPDATE";
 
 export async function applyVisitTestChange(
   actor: { id: string; name: string; role: string },

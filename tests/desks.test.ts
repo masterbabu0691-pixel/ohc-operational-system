@@ -113,3 +113,22 @@ describe("desk results on reports", () => {
     expect(deskResultText(dental, { reportStatus: "REPORT_PENDING" })).toBe("Report pending");
   });
 });
+
+describe("desk uploads (owner 04-12-2026)", () => {
+  const base = { name: "Dental", staffMode: "EXISTING", operatorRoles: ["NURSE"], timing: "DURING" };
+  it("older desks keep their upload setting; new choice none / any / photo + required", () => {
+    expect(cleanDesk({ ...base, allowReport: true }, [])).toMatchObject({ reportMode: "any", allowReport: true, reportRequired: false });
+    expect(cleanDesk({ ...base, allowReport: false, fields: [{ label: "Caries", type: "yesno" }] }, [])).toMatchObject({ reportMode: "none", allowReport: false });
+    expect(cleanDesk({ ...base, reportMode: "photo", reportRequired: true }, [])).toMatchObject({ reportMode: "photo", allowReport: true, reportRequired: true });
+    expect(cleanDesk({ ...base, reportMode: "none", reportRequired: true, fields: [{ label: "x", type: "text" }] }, [])).toMatchObject({ reportRequired: false });
+  });
+  it("named upload fields: camera-only option, required check, file ids kept", () => {
+    const d = cleanDesk({ ...base, fields: [{ label: "Dental photo", type: "upload", uploadMode: "photo", required: true }, { label: "Consent form", type: "upload" }] }, []);
+    expect(d.fields.map((f) => [f.type, f.uploadMode])).toEqual([["upload", "photo"], ["upload", "any"]]);
+    expect(evaluateDeskValues(d, {}).problems.join()).toMatch(/Dental photo.*attach the photo/);
+    const ok = evaluateDeskValues(d, { dentalPhoto: "fil_abc123, fil_def456", consentForm: "" });
+    expect(ok.problems).toEqual([]);
+    expect(ok.values).toEqual({ dentalPhoto: "fil_abc123,fil_def456" });
+    expect(evaluateDeskValues(d, { dentalPhoto: "<script>" }).problems.length).toBe(1);
+  });
+});

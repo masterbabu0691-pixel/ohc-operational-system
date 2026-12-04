@@ -374,7 +374,7 @@ async function storeDiagnosticResult(
     const { user } = await requireStationWrite(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
     const identityNote = identityNoteAfterCheck(user, params.identityMismatch, params.identityMismatchNote, params.identityConfirmed);
-    const fileIds = params.fileIds ?? [];
+    let fileIds = params.fileIds ?? [];
     if (params.attachLater && fileIds.length) {
       throw new ValidationError("Choose either 'attach report later' or attach the file now, not both.");
     }
@@ -386,6 +386,13 @@ async function storeDiagnosticResult(
       }
       const checked = evaluateDeskValues(desk, params.structuredData);
       if (checked.problems.length) throw new ValidationError(checked.problems.join(" "));
+      // 04-12-2026: a required report must be attached now or marked "attach later"
+      if (desk.reportRequired && !fileIds.length && !params.attachLater) {
+        throw new ValidationError("This desk needs its report – attach the file / photo, or choose 'Done – attach report later'.");
+      }
+      // files of the named upload fields are linked to this result too (checked like any report file)
+      const fieldFiles = desk.fields.filter((f) => f.type === "upload").flatMap((f) => String(checked.values[f.key] ?? "").split(",").filter(Boolean));
+      if (fieldFiles.length) fileIds = Array.from(new Set([...fileIds, ...fieldFiles]));
       const hasFindings = Boolean(String(params.findingsSummary || "").trim());
       if (!params.attachLater && !hasFindings && Object.keys(checked.values).length === 0 && !fileIds.length) {
         throw new ValidationError("Fill in the desk's fields or the findings (or attach the report).");
