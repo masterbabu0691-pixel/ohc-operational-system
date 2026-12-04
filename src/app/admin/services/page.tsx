@@ -380,7 +380,7 @@ export default function AdminServicesPage() {
                         <button
                           type="button"
                           onClick={() => { handleEditService(srv); toForm(); }}
-                          className="px-3 py-1.5 border border-slate-200 hover:border-[#008C8C] hover:text-[#008C8C] text-slate-600 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                          className="px-3 py-1.5 border border-slate-200 hover:border-[#008C8C] hover:text-[#008C8C] text-slate-600 rounded-lg text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
                         >
                           <Pencil className="w-3 h-3" /> Edit
                         </button>
