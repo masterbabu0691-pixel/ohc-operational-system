@@ -1,11 +1,18 @@
-# Uptime check for the live site (owner 04-12-2026). If a check fails, this run fails and GitHub emails the
+# Uptime check + warm-up for the live site (owner 04/05-12-2026). If a check fails, this run fails and GitHub emails the
 # repository owner (GitHub → Settings → Notifications → Actions: "Email" + "Only notify for failed workflows").
 # Note: GitHub pauses scheduled checks after 60 days without any repository activity – a push re-enables them.
+#
+# Database (Neon Free = 100 compute-hours / month; when used up the database STOPS until next month):
+#   woken only 06:30–08:30 IST Mon–Sat, so it is ready before staff sign in. During a camp the open desk screens
+#   (refresh every 8 s) keep it awake by themselves. ≈10 compute-hours / month. Never widen this without checking
+#   Neon usage – or upgrade Neon and switch "scale to zero" off instead.
 name: Uptime check
 on:
   schedule:
-    - cron: "*/15 * * * *"   # site every 15 minutes (does not wake the database)
-    - cron: "7 1,7,13,19 * * *"  # + database 4× a day (06:37, 12:37, 18:37, 00:37 IST)
+    - cron: "*/15 * * * *"         # site every 15 minutes, all day (no database)
+    - cron: "*/5 1-13 * * 1-6"     # site kept warm 06:30–19:30 IST Mon–Sat (no database)
+    - cron: "*/5 1-2 * * 1-6"      # database woken 06:30–08:30 IST Mon–Sat (before staff sign in)
+    - cron: "7 1,7,13,19 * * *"    # database health 4× a day (06:37, 12:37, 18:37, 00:37 IST)
   workflow_dispatch: {}
 permissions: {}
 jobs:
@@ -22,7 +29,7 @@ jobs:
           body=$(curl -s --max-time 30 --retry 2 --retry-delay 20 "$URL/api/public/health")
           echo "health: $body"; echo "$body" | grep -q '"ok":true'
       - name: Database answers
-        if: github.event.schedule == '7 1,7,13,19 * * *' || github.event_name == 'workflow_dispatch'
+        if: github.event.schedule == '7 1,7,13,19 * * *' || github.event.schedule == '*/5 1-2 * * 1-6' || github.event_name == 'workflow_dispatch'
         run: |
           set -e
           # the database may be asleep (Neon Free) – first answer can take a few seconds
