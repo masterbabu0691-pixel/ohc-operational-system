@@ -39,6 +39,10 @@ check("Wrong main-system password is refused", wrong.value?.success === false, J
 const recepTry = await call(campUrl, "camp-server-actions.listCampsOnMain", [{ mainUrl, email: "reception@test.vyora.local", password: creds["reception@test.vyora.local"].password }], null, "/camp-server");
 check("A receptionist cannot move a camp to a camp server", recepTry.value?.success === false, JSON.stringify(recepTry.value));
 
+// 0026-0028 fields must travel to the laptop and back (owner 04-12-2026): shift monitoring, duty shift,
+// employee type, the client's plan per person.
+await mainDb.query("update clients set shift_monitoring = true where id = 'cli_testA'");
+await mainDb.query("update employees set duty_shift = 'Night Shift', employee_type = 'Contract', planned_service_ids = assigned_service_ids, extra_details = '{\"Plant / Location\":\"Kalol\"}'::jsonb where camp_id = 'cmp_testA' and check_in_status = 'PRE_REGISTERED'");
 const dl = await call(campUrl, "camp-server-actions.downloadCampToServer", [{ mainUrl, email: coordEmail, password: creds[coordEmail].password, campId: "cmp_testA" }], null, "/camp-server");
 check("Camp downloaded to the camp server with a UHID block", dl.value?.success === true && dl.value.uhidTo >= dl.value.uhidFrom, JSON.stringify(dl.value));
 const block = { from: dl.value?.uhidFrom, to: dl.value?.uhidTo };
@@ -46,6 +50,9 @@ const mainCamp = await one(mainDb, "select offline_link_id from camps where id='
 check("Main system: the camp is marked as running on a camp server", Boolean(mainCamp?.offline_link_id));
 const again = await call(campUrl, "camp-server-actions.downloadCampToServer", [{ mainUrl, email: coordEmail, password: creds[coordEmail].password, campId: "cmp_testB" }], null, "/camp-server");
 check("A camp server holds one camp at a time", again.value?.success === false, JSON.stringify(again.value));
+const campNew = await one(campDb, "select count(*) filter (where duty_shift = 'Night Shift' and employee_type = 'Contract' and extra_details->>'Plant / Location' = 'Kalol')::int n from employees where camp_id='cmp_testA'");
+const campCli = await one(campDb, "select shift_monitoring from clients where id='cli_testA'");
+check("New fields reached the camp server (duty shift, employee type, plant, shift monitoring)", Number(campNew?.n) > 0 && campCli?.shift_monitoring === true, JSON.stringify([campNew, campCli]));
 check("Camp server has the camp's people, packages and staff logins",
   Number((await one(campDb, "select count(*)::int n from employees where camp_id='cmp_testA'")).n) > 0 &&
   Number((await one(campDb, "select count(*)::int n from users")).n) > 0 &&
@@ -64,7 +71,7 @@ const ci = await call(campUrl, "clinical-actions.receptionCheckIn", [{ employeeI
 const n = Number(String(ci.value?.uhid || "").split("-")[2]);
 check("Check-in on the camp server issues a UHID from its block", ci.value?.success === true && n >= block.from && n <= block.to, JSON.stringify(ci.value));
 const pkg = (await one(campDb, "select config_snapshot->'serviceIds' ids from camps where id='cmp_testA'"))?.ids ?? [];
-const walk = await call(campUrl, "reception-actions.registerWalkInEmployeeAndCheckIn", [{ campId: "cmp_testA", fullName: "Camp Walkin Person", age: 33, gender: "MALE", heightCm: "165", weightKg: "60", assignedServiceIds: pkg }], RC, "/reception");
+const walk = await call(campUrl, "reception-actions.registerWalkInEmployeeAndCheckIn", [{ campId: "cmp_testA", fullName: "Camp Walkin Person", age: 33, gender: "MALE", heightCm: "165", weightKg: "60", assignedServiceIds: pkg, dutyShift: "General" }], RC, "/reception");
 const walkRow = await one(campDb, "select id, uhid, person_id from employees where camp_id='cmp_testA' and full_name='Camp Walkin Person'");
 check("Walk-in registered on the camp server (new person + UHID from the block)", walk.value?.success === true && Number(String(walkRow?.uhid).split("-")[2]) <= block.to, JSON.stringify(walk.value));
 const NU = await login(campUrl, "nurse@test.vyora.local");
@@ -90,12 +97,22 @@ check("X-ray report + files (one of 7 MB) saved on the camp server", Boolean(up.
 
 // ------------------------------------------------------------------ 4. send to the main system
 const CO = await login(campUrl, coordEmail);
+// a test added on the laptop by the coordinator (logged as an extra – must reach the main system for billing)
+const extraSvc = (await one(campDb, "select s.id from services s, employees e where e.id=$1 and s.is_active and s.code='SRV_ZINC' and not (coalesce(e.assigned_service_ids,'[]'::jsonb) ? s.id)", [pre.id]))?.id;
+const tc = await call(campUrl, "visit-test-actions.changeVisitTest", [{ employeeId: pre.id, campId: "cmp_testA", serviceId: extraSvc, action: "ADD", reason: "camp test change" }], CO, "/coordinator");
+check("Test change on the camp server (Zinc added, logged)", Boolean(extraSvc) && tc.value?.success === true, JSON.stringify([extraSvc, tc.value]));
 const st1 = await call(campUrl, "camp-server-actions.getCampServerStatus", [], CO, "/camp-server");
 check("Camp server shows what is waiting to be sent", st1.value?.success === true && st1.value.waiting > 0, JSON.stringify(st1.value));
 const s1 = await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
 check("Send now: everything goes to the main system", s1.value?.success === true, JSON.stringify(s1.value));
 const m1 = await one(mainDb, "select check_in_status, uhid, nurse_bp_systolic from employees where id=$1", [pre.id]);
 check("Main system: check-in arrived with the SAME UHID", m1?.check_in_status === "CHECKED_IN" && m1?.uhid === ci.value?.uhid, JSON.stringify(m1));
+const mNew = await one(mainDb, "select duty_shift, employee_type, assigned_service_ids ? $2 ecg from employees where id=$1", [pre.id, extraSvc ?? ""]);
+const mWalkShift = await one(mainDb, "select duty_shift from employees where camp_id='cmp_testA' and full_name='Camp Walkin Person'");
+const mChange = await one(mainDb, "select count(*)::int n from visit_test_changes where employee_id=$1 and service_id=$2 and action='ADD'", [pre.id, extraSvc ?? ""]);
+check("Main system: shift + employee type kept, Zinc added on the laptop arrived", mNew?.duty_shift === "Night Shift" && mNew?.employee_type === "Contract" && mNew?.ecg === true, JSON.stringify(mNew));
+check("Main system: walk-in's duty shift (General) arrived", mWalkShift?.duty_shift === "General", JSON.stringify(mWalkShift));
+check("Main system: the laptop's test-change log arrived (extras for billing)", Number(mChange?.n) === 1, JSON.stringify(mChange));
 check("Main system: nurse vitals arrived", m1?.nurse_bp_systolic === "128", JSON.stringify(m1));
 const mw = await one(mainDb, "select e.uhid, p.uhid puhid from employees e left join persons p on p.id=e.person_id where e.id=$1", [walkRow?.id]);
 check("Main system: walk-in arrived (visit + person, same UHID)", Boolean(mw) && mw.uhid === walkRow.uhid && mw.puhid === walkRow.uhid, JSON.stringify(mw));

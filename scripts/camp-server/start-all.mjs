@@ -1,6 +1,7 @@
 // ONE-CLICK CAMP SERVER (zero-internet camps, owner 30-11-2026). Started by "Start Camp Server.cmd".
 // Starts, in order: the camp database -> the Vyora system -> the secure link for phones (camera needs https),
 // prints the addresses to open on phones / tablets, and stops everything cleanly with Ctrl+C.
+import { applyCampSchemaUpdates } from "./schema-updates.mjs";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -102,6 +103,14 @@ if (dbStart.status !== 0) {
     }
     await db.query(fs.readFileSync(path.join(root, "src/db/sql/0023_uhid_blocks.sql"), "utf8"));
     say("Camp database tables ready.");
+  }
+  // Every start: new tables / columns of later updates (a laptop set up before an update gets them too).
+  try {
+    await applyCampSchemaUpdates(db, root, say);
+  } catch (e) {
+    await db.end();
+    say(String(e instanceof Error ? e.message : e));
+    process.exit(1);
   }
   await db.end();
 }
