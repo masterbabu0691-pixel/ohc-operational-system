@@ -20,6 +20,9 @@ const run = (cmd, args, opts = {}) => {
   const r = spawnSync(cmd, args, { stdio: "inherit", shell: process.platform === "win32", ...opts });
   if (r.status !== 0) { console.error(`FAILED: ${cmd} ${args.join(" ")}`); process.exit(1); }
 };
+// Windows' own tar (bsdtar: reads and writes .zip); Git's GNU tar misreads "D:\…" as a remote host.
+const TAR = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar";
+const tar = (args) => run(TAR, args, { shell: false });
 const git = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
 
 // 1. Version + clean check (the package holds only committed code)
@@ -35,7 +38,7 @@ say(`version ${version} → ${stage}`);
 // 2. Committed program
 const tarFile = path.join(outDir, `src-${version}.tar`);
 run("git", ["archive", "--format=tar", "-o", tarFile, "HEAD"], { cwd: root });
-run("tar", ["-x", "-f", tarFile, "-C", stage]);
+tar(["-x", "-f", tarFile, "-C", stage]);
 fs.rmSync(tarFile, { force: true });
 for (const p of ["docs", "samples", "files ohc client"]) if (fs.existsSync(path.join(stage, p))) { console.error(`REFUSING: ${p} must never be in a package.`); process.exit(2); }
 for (const f of fs.readdirSync(stage)) if (/^\.env/.test(f) && f !== ".env.example") { console.error(`REFUSING: settings file ${f} in the package.`); process.exit(2); }
@@ -61,7 +64,7 @@ const got = crypto.createHash("sha256").update(buf).digest("hex");
 if (got !== want) { console.error("FAILED: Node.js download does not match the official checksum."); process.exit(1); }
 const nodeZip = path.join(outDir, `${nodeName}.zip`);
 fs.writeFileSync(nodeZip, buf);
-run("tar", ["-x", "-f", nodeZip, "-C", stage]);
+tar(["-x", "-f", nodeZip, "-C", stage]);
 fs.renameSync(path.join(stage, nodeName), path.join(stage, "node"));
 fs.rmSync(nodeZip, { force: true });
 say("Node.js checked (official SHA-256) and added");
@@ -103,7 +106,7 @@ fs.writeFileSync(
 // 6. One ZIP
 say("making the ZIP…");
 fs.rmSync(zip, { force: true });
-run("tar", ["-a", "-c", "-f", zip, "-C", stage, "."]);
+tar(["-a", "-c", "-f", zip, "-C", stage, "."]);
 const mb = (fs.statSync(zip).size / 1048576).toFixed(0);
 const sha = crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
 fs.writeFileSync(zip + ".sha256.txt", `${sha}  ${path.basename(zip)}\r\n`);
