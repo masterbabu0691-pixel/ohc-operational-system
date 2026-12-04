@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 04-12-2026 12:34 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 04-12-2026 12:42 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -53,7 +53,7 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 8. ~~Offline-sync blood-group overwrite~~ – DONE 04-12 on the branch (online Lab / Office Doctor changes are kept; refused Lab save no longer changes the blood group).
 9. ~~Camp laptop copying admin / client password data~~ – DONE 04-12 on the branch (offline rehearsal 48/48).
 10. Move scratch test scripts (recycle bin, HR, PDF routes) into `scripts/test-env`.
-11. Restore drill on a Neon branch; monthly `pg_dump` + R2 second copy.
+11. ~~Restore drill~~ – DONE 04-12 (scripts/ops db-backup / db-restore, guide BACKUP_AND_RESTORE.md; test DB 18,398 rows restored + verified). Owner: monthly backup to a second place (see guide); check Neon history retention.
 12. Camp ZIP in parts; email provider set-up. (Faster MRD + Lab lists – DONE 04-12 on the branch: 30× less data per refresh; Lab selected-only bug fixed.)
 13. Uptime monitoring / error alerts; MFA for Super Admin in the app. (`xlsx` updated to 0.20.3 – done.)
 14. Version tag v1.0.0 and changelog routine.
