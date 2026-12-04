@@ -135,6 +135,25 @@ const linkCol = fileCols.find((c) => /record/.test(c));
 const linked = linkCol ? (await q(`select count(*)::int n from files where id = any($1) and "${linkCol}" = $2`, [[consent, photo], rec1?.id]))[0].n : -1;
 check("Both files kept with the result; the consent field holds its file", rec1?.sd?.signedConsent === consent && (linked === 2 || linked === -1), JSON.stringify([rec1, linkCol, linked]));
 
+// ---- specialist sign-off for a desk added in settings (owner bug 04-12-2026: CIH could not see Vision Test)
+// a test specialist (CIH) with the office doctor's test password
+await q(`insert into users (id, name, email, password_hash, role, specialty, is_active)
+  select 'usr_t_cih', 'TEST Dr CIH', 'cih-test@test.vyora.local', password_hash, 'SPECIALIST_DOCTOR', 'CIH', true from users where id='usr_t_office'
+  on conflict (id) do nothing`);
+const spec = { id: "usr_t_cih", email: "cih-test@test.vyora.local", specialty: "CIH" };
+creds[spec.email] = creds["officedoctor@test.vyora.local"];
+const cfgNow = (await call("specialist-actions.getSpecialistConfig", [], sa, "/admin/settings")).value?.config;
+if (cfgNow && !cfgNow.specialties.includes("CIH")) cfgNow.specialties = [...cfgNow.specialties, "CIH"];
+r = await call("specialist-actions.saveSpecialistConfig", [{ ...cfgNow, rules: [...(cfgNow?.rules ?? []).filter((x) => x.station !== dd.code), { station: dd.code, specialty: spec.specialty, position: "bottom-right" }] }], sa, "/admin/settings");
+check("Super Admin sets the new desk to be signed by a specialty", r.value?.success === true, JSON.stringify(r.value));
+const specCookie = await login(spec.email);
+let sq = await call("specialist-actions.getSpecialistQueue", [], specCookie, "/specialist");
+check("…without choosing the doctor for the client/camp, the specialist sees nothing (the demo situation)", !(sq.value ?? []).some((x) => x.station === dd.code), JSON.stringify(sq.value).slice(0, 200));
+await q(`update clients set specialist_defaults = coalesce(specialist_defaults,'{}'::jsonb) || jsonb_build_object($1::text, $2::text) where id='cli_testA'`, [dd.code, spec.id]);
+sq = await call("specialist-actions.getSpecialistQueue", [], specCookie, "/specialist");
+const sqRow = (sq.value ?? []).find((x) => x.station === dd.code && x.employeeId === dk1);
+check("…once the doctor is chosen for the client, the desk's report is in the specialist's list with its files", Boolean(sqRow) && (sqRow.result?.files?.length ?? 0) >= 1, JSON.stringify(sq.value).slice(0, 300));
+
 await q(`update users set extra_permissions='[]'::jsonb where id='usr_t_coord'`);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

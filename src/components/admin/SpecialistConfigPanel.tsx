@@ -87,6 +87,9 @@ export function SpecialistConfigPanel() {
         </div>
       </div>
       <div className="overflow-x-auto -mx-1 px-1">
+      <div className="mb-2 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+        Step 2 after choosing a test here: pick the actual doctor for each client (Client Manager → “Specialist sign-off”) or for a camp. Until a doctor is chosen, nobody sees that test’s reports to sign.
+      </div>
       <table className="w-full min-w-[520px] border-collapse">
         <thead>
           <tr className="text-left text-slate-500">

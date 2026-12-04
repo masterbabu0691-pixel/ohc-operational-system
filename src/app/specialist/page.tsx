@@ -191,6 +191,11 @@ export default function SpecialistPage() {
         {!loading && groups.length === 0 && (
           <div className="text-center text-xs text-slate-400 py-10">
             {term ? "Nobody matches the search." : tab === "todo" ? "Nothing to sign right now." : "No signed reports yet."}
+            {!term && tab === "todo" && rows.length === 0 && (
+              <div className="mt-2 text-[11px] text-slate-500 max-w-md mx-auto">
+                Reports appear here only for camps where you are chosen as the doctor: Super Admin → Client Manager → client → “Specialist sign-off” (or the camp&apos;s specialist settings). Choosing your specialty for a test alone is not enough.
+              </div>
+            )}
           </div>
         )}
         {groups.map(([title, list]) => (
