@@ -27,6 +27,7 @@ import {
   Trash2,
   Inbox,
   Building,
+  Download,
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { canAccessPath } from "@/lib/policy";
@@ -78,6 +79,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Recycle Bin", href: "/admin/recycle-bin", icon: Trash2, color: "text-rose-300", superAdminOnly: true },
     { title: "HR Messages", href: "/admin/messages", icon: Inbox, color: "text-teal-300", adminOnly: true },
     { title: "My security", href: "/admin/security", icon: ShieldAlert, color: "text-emerald-300", adminOnly: true },
+    { title: "Camp laptop package", href: "/admin/camp-package", icon: Download, color: "text-teal-300", superAdminOnly: true },
     { title: "Client HR Dashboard", href: "/hr", icon: Building, color: "text-teal-300", adminOnly: true },
   ];
 
