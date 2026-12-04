@@ -45,6 +45,8 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 
 **05-12-2026 – v1.1 LIVE** (two-step login, uptime alerts, camp package page, PFR clarity; 0029 on live; backup D:Vyora-Backups 05-12 00:35). **Live data cleaned** (owner choices): 3 demo logins off, 2 Schaeffler test camps → Recycle Bin, 5 old test clients erased for good (1,592 visits). **Built, waiting for owner OK to push:** Settings menu group, Exit desk duty, new Tests & OCR page, modern Staff list, Recycle Bin erase fix (missed camp staff / converter tables). Tests: unit 436 · regression 386/386 · camp access 33/33 · two-step 28/28. Demo on dc41754 minus last button fix. **Waiting on owner:** PFT machine brand/software (integration), Zoho app password, upload of offline package (needs OK).
 
+**05-12-2026 night – LIVE is a clean slate for the first real camp (06-12):** 0 camps, 0 visits, 0 person records, Recycle Bin empty, UHID counter reset (first UHID tomorrow = no. 1). Kept: client Schaeffler India + its package + 34 agencies, 13 staff logins (3 demo ones off), tests / lab ranges / settings, audit history. Live = `main` @ `c2c1121` (Settings menu, Exit desk duty, Tests & OCR page, Staff list, uptime + morning database wake-up 06:30–08:30 IST Mon–Sat; Neon stays FREE – never keep it awake all day). Backups in D:Vyora-Backups (last one before the clean-up: 05-12 02:21 IST).
+
 **Next session:** start with `NEXT_SESSION_START.md` (short handover).
 
 ## Pending
