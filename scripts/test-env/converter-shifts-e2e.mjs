@@ -139,6 +139,18 @@ check("…after the Super Admin gives 'Shift monitoring', the nurse sees it", Ar
 const page = await fetch(base + "/shifts", { headers: { Cookie: nurse }, redirect: "manual" });
 check("The /shifts page opens for the nurse", page.status === 200, String(page.status));
 
+// ---- 3a. faster Lab / MRD lists + Lab shows only the person's tests (04-12-2026)
+await q(`update employees set assigned_service_ids = null where camp_id='cmp_cv' and emp_code=$1`, [nocode.emp_code]);
+const labUser = (await call("auth-actions.loginUser", ["lab@test.vyora.local", creds["lab@test.vyora.local"].password], null, "/login")).cookie;
+const lq = await call("diagnostic-actions.getLabQueue", ["cmp_cv", { search: nocode.emp_code, limit: 100 }], labUser, "/lab");
+const lqRow = (lq.value ?? [])[0];
+check("Lab list searched on the server: exactly the person searched for", Array.isArray(lq.value) && lq.value.length === 1 && lqRow?.empCode === nocode.emp_code, JSON.stringify(lq.value).slice(0, 200));
+check("Lab shows only 'for everyone' lab tests – not Zinc (selected only) – for a person without their own list", Array.isArray(lqRow?.labTests) && lqRow.labTests.length > 0 && !lqRow.labTests.some((t) => /zinc/i.test(t.name)), JSON.stringify(lqRow?.labTests?.map((t) => t.name)));
+const lsum = await call("diagnostic-actions.getLabQueueSummary", ["cmp_cv"], labUser, "/lab");
+check("Lab summary counts everyone checked in", typeof lsum.value?.total === "number" && lsum.value.total >= 2, JSON.stringify(lsum.value));
+const ml = await call("mrd-actions.getCampMrdList", ["cmp_cv", { search: "CV-1", limit: 100 }], sa, "/mrd");
+check("MRD list searched on the server, with total and fitness counts", ml.value?.employees?.length === 1 && ml.value.total === 1 && typeof ml.value.counts?.fit === "number", JSON.stringify(ml.value).slice(0, 200));
+
 // ---- 3b. any staff on any desk (Coordinator)
 let qn = await call("diagnostic-actions.getStationQueue", ["cmp_cv", "SPIROMETRY_PFT"], nurse, "/diagnostics");
 check("A nurse cannot open the PFT desk queue before being given the desk", !Array.isArray(qn.value) || qn.value.length === 0);

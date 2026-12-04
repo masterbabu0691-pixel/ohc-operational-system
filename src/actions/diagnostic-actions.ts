@@ -17,7 +17,7 @@ import {
   files,
   stationTypeEnum,
 } from "@/db/schema";
-import { eq, and, desc, inArray, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, sql, or, ilike } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
 import {
@@ -521,10 +521,24 @@ async function storeDiagnosticResult(
 }
 
 // Deduplicated Lab Queue with each employee's own saved lab values
-export async function getLabQueue(campId: string) {
+/**
+ * Lab queue. Without `opts`: everyone (used by lab-report reading to find the patient). With `opts` (the Lab
+ * screen, 04-12-2026): search and a page of people done by the database, and only their lab results – fast on
+ * big camps and on phones, every 8 s.
+ */
+export async function getLabQueue(campId: string, opts?: { search?: string; limit?: number; offset?: number }) {
   try {
     await requireStationRead("PATHOLOGY_LAB", campId);
-    const [rows, labRecords, campConfig, allServices, library] = await Promise.all([
+    const term = String(opts?.search ?? "").trim();
+    const like = term ? `%${term.replace(/[%_\\]/g, (m) => "\\" + m)}%` : "";
+    const listWhere = and(
+      eq(employees.campId, campId),
+      eq(employees.checkInStatus, "CHECKED_IN"),
+      ...(like ? [or(ilike(employees.fullName, like), ilike(employees.uhid, like), ilike(employees.empCode, like), ilike(employees.labKitBarcode, like))!] : [])
+    );
+    const limit = opts ? Math.min(Math.max(Number(opts.limit) || 100, 1), 500) : null;
+    const offset = opts ? Math.max(Number(opts.offset) || 0, 0) : 0;
+    const [rows, campConfig, allServices, library] = await Promise.all([
       db
         .select({
           employeeId: employees.id,
@@ -558,18 +572,24 @@ export async function getLabQueue(campId: string) {
             eq(stationChecklist.station, "PATHOLOGY_LAB")
           )
         )
-        .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")))
-        .orderBy(employees.uhid),
-      db
-        .select(diagnosticListColumns)
-        .from(diagnosticRecords)
-        .where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, "PATHOLOGY_LAB")))
-        .orderBy(desc(diagnosticRecords.createdAt)),
+        .where(listWhere)
+        .orderBy(employees.uhid)
+        .limit(limit ?? 100000)
+        .offset(offset),
       getCampServiceConfig(campId),
       db.select().from(services).where(eq(services.isActive, true)),
       loadLabLibrary(),
     ]);
     const knownKeys = new Set(library.map((p) => p.canonicalKey));
+    // only the lab results of the people on this page
+    const pageIds = Array.from(new Set(rows.map((r) => r.employeeId)));
+    const labRecords = pageIds.length
+      ? await db
+          .select(diagnosticListColumns)
+          .from(diagnosticRecords)
+          .where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, "PATHOLOGY_LAB"), inArray(diagnosticRecords.employeeId, pageIds)))
+          .orderBy(desc(diagnosticRecords.createdAt))
+      : [];
 
     // This camp's frozen package (Phase 2); snapshot definitions take precedence over the
     // live catalogue, which only supplies person-specific extras.
@@ -589,8 +609,9 @@ export async function getLabQueue(campId: string) {
       if (!seen.has(r.employeeId)) {
         seen.add(r.employeeId);
         const savedRec = recordMap.get(r.employeeId);
-        const empServiceIds =
-          Array.isArray(r.assignedServiceIds) && r.assignedServiceIds.length > 0 ? r.assignedServiceIds : campServiceIds;
+        // 0026 (fixed 04-12-2026): the person's tests, else the package's tests FOR EVERYONE – never the
+        // "selected employees only" tests for people who were not selected.
+        const empServiceIds = visitTests(r.assignedServiceIds, campServiceIds, campConfig.optionalServiceIds);
 
         const contractedLabServices = empServiceIds
           .map((id) => serviceMap.get(id))
@@ -729,6 +750,23 @@ export async function saveLabPathologyResult(params: {
     }
   }
   return stored;
+}
+
+/** Lab screen header: people checked in, and how many have a lab report with a name mismatch. */
+export async function getLabQueueSummary(campId: string) {
+  try {
+    await requireStationRead("PATHOLOGY_LAB", campId);
+    const [t, m] = await Promise.all([
+      db.select({ n: sql<number>`count(*)::int` }).from(employees).where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN"))),
+      db
+        .select({ n: sql<number>`count(distinct ${diagnosticRecords.employeeId})::int` })
+        .from(diagnosticRecords)
+        .where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, "PATHOLOGY_LAB"), eq(diagnosticRecords.identityMismatch, true))),
+    ]);
+    return { total: t[0]?.n ?? 0, mismatch: m[0]?.n ?? 0 };
+  } catch {
+    return { total: 0, mismatch: 0 };
+  }
 }
 
 export async function getLabMismatchAlerts(campId?: string) {

@@ -8,6 +8,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
   getLabQueue,
+  getLabQueueSummary,
   getLabParameterAliases,
   getLabTestCatalogue,
   markDiagnosticArrived,
@@ -45,6 +46,9 @@ export default function LaboratoryQueuePage() {
   const [extraPick, setExtraPick] = useState("");
   const [selectedEmp, setSelectedEmp] = useState<any | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  // 04-12-2026: the list is searched and paged on the server (fast on big camps / phones).
+  const [summary, setSummary] = useState<{ total: number; mismatch: number }>({ total: 0, mismatch: 0 });
+  const LAB_PAGE = 100;
 
   const [bloodGroup, setBloodGroup] = useState("");
   const [labValues, setLabValues] = useState<Record<string, string>>({});
@@ -77,8 +81,9 @@ export default function LaboratoryQueuePage() {
 
   const loadQueue = async (o?: { silent?: boolean }) => {
     if (!selectedCampId) return;
-    const list = await getLabQueue(selectedCampId);
+    const [list, sum] = await Promise.all([getLabQueue(selectedCampId, { search: searchQuery, limit: LAB_PAGE }), getLabQueueSummary(selectedCampId)]);
     setQueue(list);
+    setSummary(sum);
     if (selectedEmp && !o?.silent) {
       const updated = list.find((e) => e.employeeId === selectedEmp.employeeId);
       if (updated) setSelectedEmp(updated);
@@ -91,6 +96,12 @@ export default function LaboratoryQueuePage() {
   useEffect(() => {
     loadQueue();
   }, [selectedCampId]);
+  // search on the server, shortly after typing stops
+  useEffect(() => {
+    const t = setTimeout(() => loadQueue({ silent: true }), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
 
   const aliasMap = useMemo(() => {
     const m = new Map<string, LabParameter>();
@@ -261,14 +272,17 @@ export default function LaboratoryQueuePage() {
     notify("Correction request sent to Camp Coordinator.");
   };
 
+  // already searched on the server; also keep it instant while the next answer is on its way
   const filtered = queue.filter(
     (e) =>
+      !searchQuery.trim() ||
       e.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       e.uhid.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      String(e.empCode ?? "").toLowerCase().includes(searchQuery.toLowerCase()) ||
       (e.labKitBarcode && e.labKitBarcode.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
-  const mismatchCount = queue.filter((e) => e.identityMismatch).length;
+  const mismatchCount = summary.mismatch;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 p-3 sm:p-6 space-y-5">
@@ -313,13 +327,18 @@ export default function LaboratoryQueuePage() {
               <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search name, UHID, or barcode..."
+                placeholder="Search name, UHID, code or barcode..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-8 pr-3 py-2.5 sm:py-1.5 border border-slate-300 rounded-xl text-sm sm:text-xs outline-none"
               />
             </div>
 
+            <div className="text-[11px] text-slate-500">
+              {queue.length >= LAB_PAGE
+                ? `Showing the first ${LAB_PAGE} of ${summary.total} – type a name, UHID, code or barcode to find anyone.`
+                : `${filtered.length} of ${summary.total} checked-in people`}
+            </div>
             <div className="space-y-2 lg:max-h-[540px] lg:overflow-y-auto">
               {filtered.map((emp) => (
                 <div

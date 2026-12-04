@@ -3,7 +3,7 @@
 
 import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
-import { getCampMrdRecords, updateMrdPhysicalLocation } from "@/actions/mrd-actions";
+import { getCampMrdList, getCampMrdRecords, updateMrdPhysicalLocation } from "@/actions/mrd-actions";
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
 import { 
@@ -36,9 +36,10 @@ export default function MrdPage() {
     load();
   }, []);
 
+  // 04-12-2026: the screen loads a searched page (fast); exports fetch the complete list when clicked.
   const loadCampData = async () => {
     if (!selectedCampId) return;
-    const data = await getCampMrdRecords(selectedCampId);
+    const data = await getCampMrdList(selectedCampId, { search: searchQuery, limit: 100 });
     setMrdData(data);
   };
 
@@ -48,8 +49,15 @@ export default function MrdPage() {
   useEffect(() => {
     loadCampData();
   }, [selectedCampId]);
+  useEffect(() => {
+    const t = setTimeout(() => loadCampData(), 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
+    if (!selectedCampId) return;
+    const mrdData = await getCampMrdRecords(selectedCampId); // complete list for the export
     if (!mrdData) return;
 
     const exportRows = mrdData.employees.map((emp: any) => {
@@ -94,10 +102,12 @@ export default function MrdPage() {
   };
 
   const handleExportHierarchicalZip = async () => {
-    if (!mrdData) return;
+    if (!selectedCampId) return;
     setIsExportingZip(true);
 
     try {
+      const mrdData = await getCampMrdRecords(selectedCampId); // complete list for the archive
+      if (!mrdData) return;
       const zip = new JSZip();
       const clientFolder = zip.folder(mrdData.camp.clientName.replace(/[^a-zA-Z0-9_-]/g, "_"))!;
 
@@ -274,14 +284,14 @@ export default function MrdPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
               <div className="text-xs text-slate-500 font-medium">Total Registered</div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">{mrdData.employees.length}</div>
+              <div className="text-2xl font-bold text-slate-900 mt-1">{mrdData.total}</div>
               <div className="text-[10px] text-slate-400 mt-0.5">{mrdData.camp.clientName}</div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
               <div className="text-xs text-slate-500 font-medium">Certified Fit</div>
               <div className="text-2xl font-bold text-emerald-600 mt-1">
-                {mrdData.employees.filter((e: any) => e.doctorReview?.fitnessStatus === "FIT").length}
+                {mrdData.counts?.fit ?? 0}
               </div>
               <div className="text-[10px] text-emerald-600 font-medium mt-0.5">Approved for duty</div>
             </div>
@@ -289,7 +299,7 @@ export default function MrdPage() {
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
               <div className="text-xs text-slate-500 font-medium">Follow-Up Required</div>
               <div className="text-2xl font-bold text-amber-600 mt-1">
-                {mrdData.employees.filter((e: any) => e.doctorReview?.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP").length}
+                {mrdData.counts?.followUp ?? 0}
               </div>
               <div className="text-[10px] text-amber-600 font-medium mt-0.5">Temporary review</div>
             </div>
@@ -297,7 +307,7 @@ export default function MrdPage() {
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
               <div className="text-xs text-slate-500 font-medium">Unfit / Disqualified</div>
               <div className="text-2xl font-bold text-rose-600 mt-1">
-                {mrdData.employees.filter((e: any) => e.doctorReview?.fitnessStatus === "UNFIT").length}
+                {mrdData.counts?.unfit ?? 0}
               </div>
               <div className="text-[10px] text-rose-600 font-medium mt-0.5">Disqualified</div>
             </div>
@@ -338,6 +348,11 @@ export default function MrdPage() {
         </div>
 
         {/* Table */}
+        {mrdData && mrdData.total > (mrdData.employees?.length ?? 0) && (
+          <div className="text-[11px] text-slate-500">
+            Showing {mrdData.employees.length} of {mrdData.total} – search a name, UHID, code or contractor to find anyone. Excel and ZIP downloads always include everyone.
+          </div>
+        )}
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
