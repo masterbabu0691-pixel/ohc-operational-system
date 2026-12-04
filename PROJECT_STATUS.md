@@ -47,7 +47,7 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 **Owner – do first (security & ownership)**
 1. Move secrets to a password manager; delete `.env.golive` and `.env.vercel-production` from this PC; change the Super Admin password.
 2. MFA on GitHub, Vercel, Neon, Cloudflare; add a second trusted admin on each; create a second Super Admin in Vyora.
-3. Vercel: delete old Preview deployments, set Deployment Retention (Preview shortest), optional "Ignored Build Step" (build only `main`). Functions Storage was ~7.8/10 GB.
+3. Vercel: ~~delete old deployments~~ DONE 04-12 (31 deleted); still: Deployment Retention (Preview shortest), optional "Ignored Build Step" (build only `main`).
 4. Neon: reset password on `pre-golive-backup` (keep ~2 weeks, then delete).
 5. Decide: delete old project `vyora-camp-system`; Vercel Pro + paid Neon before several camps a day.
 6. Live: fill Contact details (HR Messages), delete dummy clients/camps (Recycle Bin), create real staff logins, reinstall the app from the live address.
@@ -56,11 +56,11 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 **Claude – next (needs owner approval)**
 8. ~~Offline-sync blood-group overwrite~~ – DONE 04-12 on the branch (online Lab / Office Doctor changes are kept; refused Lab save no longer changes the blood group).
 9. ~~Camp laptop copying admin / client password data~~ – DONE 04-12 on the branch (offline rehearsal 48/48).
-10. Move scratch test scripts (recycle bin, HR, PDF routes) into `scripts/test-env`.
+10. ~~Move scratch test scripts into `scripts/test-env`~~ – DONE 04-12 (start-ci, fresh-run, camp-old-db, speed-lists, start-camp-test).
 11. ~~Restore drill~~ – DONE 04-12 (scripts/ops db-backup / db-restore, guide BACKUP_AND_RESTORE.md; test DB 18,398 rows restored + verified). Owner: monthly backup to a second place (see guide); check Neon history retention.
-12. Camp ZIP in parts; email provider set-up. (Faster MRD + Lab lists – DONE 04-12 on the branch: 30× less data per refresh; Lab selected-only bug fixed.)
+12. ~~Camp ZIP in parts~~ DONE 04-12 (live); email provider set-up (owner chooses the provider). (Faster MRD + Lab lists – DONE 04-12 on the branch: 30× less data per refresh; Lab selected-only bug fixed.)
 13. Uptime monitoring / error alerts; MFA for Super Admin in the app. (`xlsx` updated to 0.20.3 – done.)
-14. Version tag v1.0.0 and changelog routine.
+14. ~~Version tag v1.0.0 and changelog~~ – DONE 04-12 (CHANGELOG.md; add a section with every live update).
 
 **Zero-internet camp – remaining**
 15. Full offline pen-drive package; test on the real laptop + router (owner to buy: 16 GB laptop + Wi-Fi router with battery).
