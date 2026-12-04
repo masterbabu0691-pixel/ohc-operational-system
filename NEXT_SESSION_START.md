@@ -1,6 +1,6 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 04-12-2026 17:05 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 05-12-2026 00:33 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
 - **LIVE = v1.0.0** since 04-12-2026 16:53 IST: `main` @ `b981915` (tag `v1.0.0`), live DB at migration **0028**. Branch `feature/tests-per-employee` = same commit (merged by fast-forward).
