@@ -34,6 +34,10 @@ async function eraseCamps(campIds: string[]): Promise<string[]> {
     await del("phlebotomy_handovers", sql`camp_id in (${ids})`);
     await del("staff_attendance", sql`camp_id in (${ids})`);
     await del("camp_offline_links", sql`camp_id in (${ids})`);
+    // 05-12-2026: newer tables that point at camps (0027 converter projects, 0028 camp staff) – the erase failed without them
+    await del("camp_staff", sql`camp_id in (${ids})`);
+    await del("converter_projects", sql`camp_id in (${ids})`);
+    await del("hr_messages", sql`camp_id in (${ids})`);
     await del("employees", sql`camp_id in (${ids})`);
     await del("camps", sql`id in (${ids})`);
   });
@@ -46,6 +50,10 @@ async function eraseClient(clientId: string): Promise<string[]> {
   const moreKeys = (await db.select({ k: files.storageKey }).from(files).where(eq(files.clientId, clientId))).map((r) => r.k);
   await withTransaction(async (tx) => {
     await tx.execute(sql`delete from files where client_id = ${clientId}`);
+    // 05-12-2026: client-level rows of newer tables (0026 test change requests, 0027 converter projects)
+    await tx.execute(sql`delete from converter_projects where client_id = ${clientId}`);
+    await tx.execute(sql`delete from test_change_requests where client_id = ${clientId}`);
+    await tx.execute(sql`delete from mrd_dossiers where client_id = ${clientId}`);
     await tx.execute(sql`create temporary table if not exists _vy_erase_persons (id text) on commit drop`);
     await tx.execute(sql`insert into _vy_erase_persons select person_id from client_employees where client_id = ${clientId}`);
     await tx.execute(sql`delete from client_employees where client_id = ${clientId}`);

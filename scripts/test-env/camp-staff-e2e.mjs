@@ -111,5 +111,13 @@ check("Office doctor cannot add a test", r.value?.success !== true, String(JSON.
 // clean up
 await call("camp-staff-actions.setCampStaffAccess", [false], sa, "/coordinator");
 await q(`delete from camp_staff`); await q(`update users set access_until=null`);
+
+// ---- Recycle Bin: a camp that had staff assigned is still erased after 30 days (bug found 05-12-2026)
+await q(`insert into camps (id, client_id, package_id, name, location, start_date, end_date, status, deleted_at, deleted_prev_status, deleted_by_name)
+  values ('cmp_rb_old','cli_testA','pkg_testA','RB old camp','X', current_date - 40, current_date - 40, 'DELETED', now() - interval '31 days', 'ACTIVE', 'test')`);
+await q(`insert into camp_staff (id, camp_id, user_id, assigned_by_name) values ('cs_rb_1','cmp_rb_old','usr_t_nurse','test')`);
+await call("admin-actions.getCampMonitorMetrics", [], sa, "/admin");
+const rbLeft = (await q(`select count(*)::int n from camps where id='cmp_rb_old'`))[0].n;
+check("Recycle Bin: a camp with staff assigned is erased after 30 days", rbLeft === 0, String(rbLeft));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
