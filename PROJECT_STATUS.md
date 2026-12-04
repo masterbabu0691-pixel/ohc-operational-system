@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 04-12-2026 10:26 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
+**Last updated:** 04-12-2026 11:48 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `0786a88` · database at migration 0025
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -50,12 +50,12 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 7. Provide: Neon plan/restore window, email provider, record-retention period, incident contacts (docs 28.5).
 
 **Claude – next (needs owner approval)**
-8. Fix offline-sync **blood-group overwrite** (High, offline camps only).
-9. Camp laptop: do not copy Super Admin / Admin / client password data (High) + camp rehearsal.
+8. ~~Offline-sync blood-group overwrite~~ – DONE 04-12 on the branch (online Lab / Office Doctor changes are kept; refused Lab save no longer changes the blood group).
+9. ~~Camp laptop copying admin / client password data~~ – DONE 04-12 on the branch (offline rehearsal 48/48).
 10. Move scratch test scripts (recycle bin, HR, PDF routes) into `scripts/test-env`.
 11. Restore drill on a Neon branch; monthly `pg_dump` + R2 second copy.
 12. Camp ZIP in parts; faster MRD + Lab lists; email provider set-up.
-13. Uptime monitoring / error alerts; MFA for Super Admin in the app; replace `xlsx` for imports.
+13. Uptime monitoring / error alerts; MFA for Super Admin in the app. (`xlsx` updated to 0.20.3 – done.)
 14. Version tag v1.0.0 and changelog routine.
 
 **Zero-internet camp – remaining**
