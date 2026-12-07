@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 07-12-2026 15:40 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · **v1.1 live since 05-12-2026 ~00:40 IST** · live code = GitHub `main` @ `f7a99c1` · database at migration **0029**
+**Last updated:** 07-12-2026 21:35 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · **v1.1 live since 05-12-2026 ~00:40 IST** · live code = GitHub `main` @ `7eb5fbf` · database at migration **0031**
 **Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -47,13 +47,13 @@ Camp database starts with pg_ctl (no extra windows) · camp laptop fresh-install
 
 **05-12-2026 night – LIVE is a clean slate for the first real camp (06-12):** 0 camps, 0 visits, 0 person records, Recycle Bin empty, UHID counter reset (first UHID tomorrow = no. 1). Kept: client Schaeffler India + its package + 34 agencies, 13 staff logins (3 demo ones off), tests / lab ranges / settings, audit history. Live = `main` @ `c2c1121` (Settings menu, Exit desk duty, Tests & OCR page, Staff list, uptime + morning database wake-up 06:30–08:30 IST Mon–Sat; Neon stays FREE – never keep it awake all day). Backups in D:Vyora-Backups (last one before the clean-up: 05-12 02:21 IST).
 
-**07-12-2026 15:40 IST – after the first real camp (05-12 Silox Atladra, 399 checked in). Built + tested on the branch, on the DEMO, NOT live (needs owner "go"):**
+**07-12-2026 21:25 IST – LIVE (owner "go live"): after the first real camp (05-12 Silox Atladra, 399 checked in).** Backup first: `D:/Vyora-Backups/vyora-backup-neondb-2026-12-07T15-47-40.ndjson.gz` (37 tables, 18,011 rows). 0030 + 0031 on live in ONE transaction – row counts identical before/after (615 people, 899 results, 3,125 desk records, 2 camps, 3 clients, 16 users, 70 agencies). Code `7eb5fbf` pushed to `main`; new Vercel build served from ~21:25 IST. Contents:
 - Lab queries answered (`D:\Vyora-Exports\Lab_Query_Answers_7-12-2026.xlsx`; kit check `Sample_Check_…xlsx`). Kit-scanner fixes discussed, **not built yet** (kit rule / range, confirm step, shared-number block, urine by main number, save check).
 - **Check-in slip** on thermal printer (80/58 mm, laptop USB or Android RawBT): UHID barcode, desks to visit with tick boxes, phlebotomy tests, kit-sticker box; auto-print + Reprint; parts switchable per client (Client Manager).
 - **Reception adds agency** with "already present / similar name" warning; camp laptop now sends new agencies too.
 - **HR:** "Pending at" desks per person, desk + agency filters, Excel; new **Agencies** page; **HR edits details** (Super Admin switch per client → direct, logged; off or report signed → request, Coordinator / Super Admin approves; HR test changes direct when switch on).
 - **Converter zinc guard:** a per-person test column on a "for everyone" test stops the import ("Make selected only" / "Keep everyone"). Silox cause: zinc was "for everyone" in the camp → 597/613 got zinc.
-- **Added desk upload made optional → "apply to all?"** (marks old "report pending" results complete). Live Silox vision desk: 318 results still "report pending" – fix after go.
+- **Added desk upload made optional → "apply to all?"** (marks old "report pending" results complete). Live Silox vision desk: 318 results still "report pending" – owner can clear them now: Settings → Desks & Samples → "Mark complete (no upload)".
 - 0030 reworked to the live card codes (SRV_FIELD_EXAM / SRV_OFFICE_REVIEW, no duplicates) + blood group. New migration **0031** (slip settings, HR edit switch, detail requests). Demo DB has 0030 + 0031.
 - Offline package fresh: `D:\Vyora-Camp-Package\Vyora-Camp-Offline-v1.1.0-12-g9a53471.zip` (before today's code). Owner's laptop runs it; demo camp downloaded. Found: camp-server screen wipes the typed address every 30 s; ZIP needs `tar -xf` (Explorer "invalid"). Load test (1500 people on the laptop) moved to 08-12 – camp "LOAD TEST Laptop 1500" ready in the demo.
 - Tests: unit 463 · new features 52/52 · regression 386/386 · per-employee 29/29 · camp access 33/33 · package 37/37. Not yet re-run: offline camp rehearsal (agency upload) – do with the laptop test.
