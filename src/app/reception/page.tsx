@@ -11,7 +11,10 @@ import {
   getCampReceptionCounts,
   getCampPackageAndAgencies,
   registerWalkInEmployeeAndCheckIn,
+  getCheckInSlip,
 } from "@/actions/reception-actions";
+import { printCheckInSlip } from "@/lib/print-slip";
+import { AgencyPicker } from "@/components/reception/AgencyPicker";
 import { receptionCheckIn } from "@/actions/clinical-actions";
 import { EditCheckedInDialog } from "@/components/reception/EditCheckedInDialog";
 import {
@@ -98,6 +101,19 @@ export default function ReceptionPage() {
     }
     loadCamps();
   }, []);
+
+  // Check-in slip on the thermal printer (owner 07-12-2026): automatic after check-in when the client wants it,
+  // and from the Print button any time.
+  const printSlipFor = async (employeeId: string | undefined, auto: boolean) => {
+    if (!employeeId || !selectedCampId) return;
+    const r = await getCheckInSlip(employeeId, selectedCampId);
+    if (!r.success) {
+      if (!auto) alert(r.error);
+      return;
+    }
+    if (auto && !r.settings.autoPrint) return;
+    printCheckInSlip(r.slip, r.settings);
+  };
 
   const loadEmployees = async (o?: { silent?: boolean }) => {
     try {
@@ -231,8 +247,10 @@ export default function ReceptionPage() {
         checkedInAt: new Date().toLocaleTimeString(),
       });
 
+      const printId = selectedEmp.id;
       setSelectedEmp(null);
       loadEmployees();
+      printSlipFor(printId, true);
     } else {
       alert("Check-in error: " + res.error);
     }
@@ -296,6 +314,7 @@ export default function ReceptionPage() {
     if (res.success) {
       const agencyObj = campAgencies.find((a) => a.id === walkInAgencyId);
       setLastSlip({
+        id: res.employeeId,
         fullName: walkInName,
         empCode: res.empCode,
         uhid: res.uhid,
@@ -307,6 +326,7 @@ export default function ReceptionPage() {
       });
       setShowWalkInModal(false);
       loadEmployees();
+      printSlipFor(res.employeeId, true);
     } else {
       alert("Walk-in error: " + res.error);
     }
@@ -502,7 +522,7 @@ export default function ReceptionPage() {
                       <button
                         onClick={() => setLastSlip(emp)}
                         className="p-1.5 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-lg text-xs transition"
-                        title="View Token Slip (Optional)"
+                        title="Check-in slip (print / reprint)"
                       >
                         <Printer className="w-3.5 h-3.5" />
                       </button>
@@ -782,16 +802,13 @@ export default function ReceptionPage() {
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Agency / Contractor</label>
-                <select
+                <AgencyPicker
+                  campId={selectedCampId}
+                  agencies={campAgencies}
                   value={walkInAgencyId}
-                  onChange={(e) => setWalkInAgencyId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white"
-                >
-                  <option value="">Direct Payroll</option>
-                  {campAgencies.map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
+                  onChange={setWalkInAgencyId}
+                  onAdded={(a) => setCampAgencies((prev) => [...prev, a].sort((x, y) => x.name.localeCompare(y.name)))}
+                />
               </div>
               {shiftMonitoring && (
                 <div>
@@ -928,7 +945,7 @@ export default function ReceptionPage() {
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white rounded-t-2xl sm:rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="text-[10px] font-bold text-[#008C8C] uppercase tracking-wider">Camp Token (Optional)</span>
+              <span className="text-[10px] font-bold text-[#008C8C] uppercase tracking-wider">Check-in slip</span>
               <button onClick={() => setLastSlip(null)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-5 h-5" />
               </button>
@@ -957,11 +974,11 @@ export default function ReceptionPage() {
                 Close (Paperless)
               </button>
               <button
-                onClick={() => window.print()}
+                onClick={() => printSlipFor(lastSlip.id, false)}
                 className="flex-1 py-2 bg-[#002642] hover:bg-[#001e38] text-white rounded-xl text-xs font-semibold flex items-center justify-center space-x-1"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Print Slip</span>
+                <span>Print check-in slip</span>
               </button>
             </div>
           </div>

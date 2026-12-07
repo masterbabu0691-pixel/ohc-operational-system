@@ -7,7 +7,7 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
-import { camps, clients, employees, services, stationChecklist, testChangeRequests, visitTestChanges } from "@/db/schema";
+import { camps, clients, doctorReviews, employees, services, stationChecklist, testChangeRequests, visitTestChanges } from "@/db/schema";
 import { assertCampAccess, assertCampWritable, assertEmployeeInCamp, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
@@ -99,12 +99,27 @@ export async function requestTestChange(input: { employeeId: string; serviceId: 
     if (!user.assignedClientId) throw new ValidationError("Your login is not linked to a company.");
     const emp = (await db.select({ campId: employees.campId, clientId: employees.clientId, name: employees.fullName }).from(employees).where(eq(employees.id, input.employeeId)).limit(1))[0];
     if (!emp || emp.clientId !== user.assignedClientId || !emp.campId) throw new ValidationError("Employee not found.");
-    await assertEmployeeInCamp(user, input.employeeId, emp.campId);
+    const { camp } = await assertEmployeeInCamp(user, input.employeeId, emp.campId);
     if (input.action !== "ADD" && input.action !== "REMOVE") throw new ValidationError("Choose add or remove.");
     const srv = (await db.select({ id: services.id, name: services.name }).from(services).where(eq(services.id, input.serviceId)).limit(1))[0];
     if (!srv) throw new ValidationError("Test not found.");
     const open = await db.select({ id: testChangeRequests.id }).from(testChangeRequests).where(and(eq(testChangeRequests.employeeId, input.employeeId), eq(testChangeRequests.serviceId, srv.id), eq(testChangeRequests.status, "OPEN"))).limit(1);
     if (open.length) throw new ValidationError(`A request for ${srv.name} for ${emp.name} is already waiting.`);
+    // 07-12-2026: the client may let its HR change things directly (Super Admin switch) – applied at once, logged,
+    // unless the report is already signed (then it stays a request).
+    const direct = (await db.select({ on: clients.hrCanEditEmployees }).from(clients).where(eq(clients.id, emp.clientId)).limit(1))[0]?.on;
+    const signed = (await db.select({ s: doctorReviews.isSigned }).from(doctorReviews).where(eq(doctorReviews.employeeId, input.employeeId)).limit(1))[0]?.s;
+    if (direct && !signed) {
+      await assertCampWritable(camp);
+      const cfg = await getCampServiceConfig(emp.campId);
+      const cur = (await db.select({ planned: employees.plannedServiceIds }).from(employees).where(eq(employees.id, input.employeeId)).limit(1))[0];
+      const plan = plannedTests(cur?.planned, cfg.serviceIds, cfg.optionalServiceIds);
+      const nextPlan = input.action === "ADD" ? Array.from(new Set([...plan, srv.id])) : plan.filter((x) => x !== srv.id);
+      await db.update(employees).set({ plannedServiceIds: nextPlan }).where(eq(employees.id, input.employeeId));
+      await applyVisitTestChange(user, { employeeId: input.employeeId, campId: emp.campId, serviceId: srv.id, action: input.action, reason: `Client HR (${user.name})${cleanText(input.note) ? `: ${cleanText(input.note)!.slice(0, 300)}` : ""}`, source: "HR_REQUEST" });
+      await writeAudit(user, { action: "TEST_CHANGED_BY_HR", entityType: "EMPLOYEE", entityId: input.employeeId, newState: { test: srv.name, action: input.action } });
+      return { success: true as const, applied: true as const };
+    }
     const id = `tcr_${nanoid(12)}`;
     await db.insert(testChangeRequests).values({
       id, clientId: user.assignedClientId, campId: emp.campId, employeeId: input.employeeId, serviceId: srv.id, action: input.action,

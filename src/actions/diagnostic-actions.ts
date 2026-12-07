@@ -43,7 +43,7 @@ import {
 import { CLINICAL_RANGES, ValidationError, cleanText, optionalNumber, toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig, type SnapshotService } from "@/lib/camp-config";
 import { diagnosticListColumns, filesForRecords, isFinalReviewLocked, linkFilesToRecord, pendingReportStations } from "@/lib/diagnostic-files";
-import { contractedLabTests, labTestCatalogue, loadLabLibrary, toLabTest, type LabTest } from "@/lib/lab-library";
+import { contractedLabTests, isBloodGroupTest, labTestCatalogue, loadLabLibrary, toLabTest, type LabTest } from "@/lib/lab-library";
 import { abnormalKeysOf, type LabParameter } from "@/lib/lab-params";
 import { cleanTemplateFields, type TemplateDesk } from "@/lib/templates";
 import { redactJudgement } from "@/lib/judgement";
@@ -698,8 +698,16 @@ export async function saveLabPathologyResult(params: {
       if (val.length > 60) throw new ValidationError(`Value for ${k} is too long.`);
       values[k] = val;
     }
-    if (allowed.size === 0) {
+    // 0030: the Blood Group test has no value boxes – the lab's Blood Group box (group + Rh) is its result.
+    const hasBloodGroupTest = [...contracted, ...(extras as LabTest[])].some((t) => isBloodGroupTest(t.code));
+    if (allowed.size === 0 && !hasBloodGroupTest) {
       throw new ValidationError("No lab tests in this patient's package. Add a test as \"Extra\" to enter values.");
+    }
+    const bgIn = cleanText(params.bloodGroup);
+    if (bgIn && !normalizeBloodGroup(bgIn)) throw new ValidationError("Blood group must be A, B, AB or O with Rh +ve / -ve (e.g. B +ve).");
+    if (hasBloodGroupTest && !bgIn) {
+      const had = (await db.select({ bg: employees.bloodGroup }).from(employees).where(eq(employees.id, params.employeeId)).limit(1))[0]?.bg;
+      if (!normalizeBloodGroup(had)) throw new ValidationError("Choose the blood group (group and Rh) – Blood Group is in this patient's package.");
     }
     abnormal = abnormalKeysOf(values, library, gender);
 
@@ -728,7 +736,9 @@ export async function saveLabPathologyResult(params: {
   });
   // Blood group only once the lab result itself was accepted (04-12-2026: a refused save – not arrived, locked,
   // wrong patient – must not change the blood group).
-  const bloodGroup = cleanText(params.bloodGroup);
+  // saved in one format, e.g. "B +ve" (the summary, card and Excel print it as it is)
+  const bgNorm = normalizeBloodGroup(cleanText(params.bloodGroup));
+  const bloodGroup = bgNorm ? `${bgNorm.slice(0, -1)} ${bgNorm.endsWith("+") ? "+ve" : "-ve"}` : "";
   if (stored.success && bloodGroup && labUser) {
     try {
       const user = labUser;

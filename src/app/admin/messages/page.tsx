@@ -8,6 +8,7 @@ import { CheckCircle2, Inbox, Reply } from "lucide-react";
 import { answerHrMessage, getHrInbox, getVyoraContact, saveVyoraContact } from "@/actions/hr-actions";
 import { notify } from "@/lib/notify";
 import { TestRequestsInbox } from "@/components/shared/TestRequestsInbox";
+import { DetailRequestsInbox } from "@/components/shared/DetailRequestsInbox";
 
 type Row = Awaited<ReturnType<typeof getHrInbox>>[number];
 
@@ -46,6 +47,7 @@ export default function HrMessagesPage() {
       <ContactEditor />
 
       <TestRequestsInbox />
+      <DetailRequestsInbox />
 
       <div className="flex gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold w-fit">
         {(["open", "all"] as const).map((f) => (

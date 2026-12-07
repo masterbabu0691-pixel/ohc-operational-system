@@ -113,9 +113,9 @@ await q(`update station_checklist set arrival_status='ARRIVED' where employee_id
 await q(`update employees set blood_collected=true, lab_kit_barcode='TPE-KIT-3' where id=$1`, [e3.id]);
 r = await call("diagnostic-actions.saveLabPathologyResult", [{ employeeId: e3.id, campId: "cmp_tpe", bloodGroup: "B+", labValues: { hb: "13.2" }, findingsSummary: "", isAbnormal: false, extractedViaOcr: false }], lab, "/lab");
 const e3b = await emp("TPE3");
-check("Lab blood group B+ vs declared O+ -> flagged; lab value kept", e3b.blood_group === "B+" && e3b.blood_group_mismatch === true, JSON.stringify({ r: r.value, bg: e3b.blood_group, f: e3b.blood_group_mismatch }));
+check("Lab blood group B+ vs declared O+ -> flagged; lab value kept", e3b.blood_group === "B +ve" && e3b.blood_group_mismatch === true, JSON.stringify({ r: r.value, bg: e3b.blood_group, f: e3b.blood_group_mismatch }));
 const alerts = (await call("diagnostic-actions.getBloodGroupMismatchAlerts", ["cmp_tpe"], sa, "/admin")).value ?? [];
-check("Dashboard alert lists the person", alerts.some((a) => a.employeeId === e3.id && a.declared === "O+" && a.tested === "B+"));
+check("Dashboard alert lists the person", alerts.some((a) => a.employeeId === e3.id && a.declared === "O+" && (a.tested === "B +ve" || a.tested === "B+")));
 
 // ---- 7. Excel: Not advised + Test_Counts
 const xl = await fetch(`${base}/api/reports/camp-excel?camp=cmp_tpe`, { headers: { cookie: sa } });

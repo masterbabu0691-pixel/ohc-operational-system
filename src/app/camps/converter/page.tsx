@@ -10,7 +10,7 @@ import * as XLSX from "xlsx";
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, FileSpreadsheet, Save, Trash2, Upload, X } from "lucide-react";
 import {
   deleteConverterProject, getConverterV2Clients, getConverterV2Setup, listConverterProjects, loadConverterProject,
-  markConverterProjectImported, saveConverterProject, saveConverterV2Profile,
+  markConverterProjectImported, saveConverterProject, saveConverterV2Profile, makeCampTestSelectedOnly,
 } from "@/actions/converter-v2-actions";
 import { bulkUploadEmployees } from "@/actions/camp-actions";
 import { consolidate, type Decisions, type Employee, type SheetConfig, type ColumnConfig } from "@/lib/converter/engine";
@@ -50,6 +50,7 @@ export default function ConverterPage() {
   const [denied, setDenied] = useState("");
   const [clientId, setClientId] = useState("");
   const [setup, setSetup] = useState<Setup | null>(null);
+  const [ackEveryone, setAckEveryone] = useState<string[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectName, setProjectName] = useState("");
@@ -257,7 +258,31 @@ export default function ConverterPage() {
   const unchosen = configs
     .filter((c) => c.kind === "list" && listOnly(c.key) > 0 && !ui[c.key]?.notInMasterChosen)
     .map((c) => sheets.find((x) => `${x.fileId}|${x.sheetName}` === c.key)?.fileName ?? c.key);
-  const blocking = (result?.totals.blockingIssues ?? 0) + unchosen.length;
+  // 07-12-2026 zinc guard: the file gives a test per person, but in the camp it is "for everyone" → everyone would get it.
+  const everyoneWarnings = useMemo(() => {
+    if (!result || !setup) return [] as { campId: string; campName: string; testId: string; testName: string; marked: number; total: number }[];
+    const out: { campId: string; campName: string; testId: string; testName: string; marked: number; total: number }[] = [];
+    const people = result.employees.filter((e) => !e.excluded && e.campId);
+    for (const c of setup.camps) {
+      const full = people.filter((e) => e.campId === c.id && e.regimen === "full");
+      if (!full.length) continue;
+      const mentioned = new Set(full.flatMap((e) => Object.keys(e.services)));
+      for (const t of mentioned) {
+        if (!c.serviceIds.includes(t) || c.optionalServiceIds.includes(t)) continue;
+        const marked = full.filter((e) => e.assigned.includes(t)).length;
+        if (marked < full.length) out.push({ campId: c.id, campName: c.name, testId: t, testName: setup.tests.find((x) => x.id === t)?.name ?? t, marked, total: full.length });
+      }
+    }
+    return out;
+  }, [result, setup]);
+  const openEveryone = everyoneWarnings.filter((w) => !ackEveryone.includes(`${w.campId}|${w.testId}`));
+  const makeSelectedOnly = async (w: (typeof everyoneWarnings)[number]) => {
+    const r = await makeCampTestSelectedOnly({ campId: w.campId, serviceId: w.testId });
+    if (!r.success) return alert(r.error);
+    setSetup((p) => (p ? { ...p, camps: p.camps.map((c) => (c.id === w.campId ? { ...c, optionalServiceIds: r.optionalServiceIds } : c)) } : p));
+    notify(`${w.testName} is now "selected only" in ${w.campName}: only the people marked in your file get it.`, { title: "Changed", scrollTop: false });
+  };
+  const blocking = (result?.totals.blockingIssues ?? 0) + unchosen.length + openEveryone.length;
 
   return (
     <div className="min-h-screen bg-slate-50 p-3 sm:p-6">
@@ -526,6 +551,20 @@ export default function ConverterPage() {
             <div className="text-[11px] text-slate-500">
               {result.sheets.map((s) => `${s.fileName}: ${s.dataRows} rows → ${s.used} used${s.rejected.length ? `, ${s.rejected.length} rejected` : ""}${s.unmatched.length ? `, ${s.unmatched.length} not matched` : ""}`).join(" · ")}
             </div>
+            {!importDone && openEveryone.length > 0 && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-sm space-y-2">
+                <div className="font-black text-rose-800 flex items-center gap-2"><AlertTriangle className="w-4 h-4" /> Your file marks these tests for some people only – but in the camp they are “for everyone”</div>
+                {openEveryone.map((w) => (
+                  <div key={`${w.campId}|${w.testId}`} className="p-2 rounded-lg bg-white border border-rose-200 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="flex-1 text-xs">
+                      <b>{w.testName}</b> · {w.campName}: the file marks <b>{w.marked}</b> of {w.total} people. If you import now, <b>all {w.total}</b> get {w.testName}.
+                    </div>
+                    <button onClick={() => makeSelectedOnly(w)} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white text-xs font-bold">Make “selected only” (file decides)</button>
+                    <button onClick={() => setAckEveryone((p) => [...p, `${w.campId}|${w.testId}`])} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-bold">Keep: everyone gets it</button>
+                  </div>
+                ))}
+              </div>
+            )}
             {importDone ? (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm space-y-1">
                 <div className="font-black text-emerald-800">Imported {importDone.count} people{importDone.returning ? ` (${importDone.returning} returning – same UHID)` : ""}.</div>

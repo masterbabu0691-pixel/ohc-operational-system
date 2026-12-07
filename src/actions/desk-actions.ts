@@ -2,7 +2,7 @@
 // Desks added by Super Admin from settings (owner decisions 27-11-2026). See lib/desks.ts.
 "use server";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { services, systemSettings } from "@/db/schema";
@@ -120,6 +120,54 @@ export async function setDeskActive(params: { code: string; active: boolean }) {
     revalidatePath("/admin/desks");
     revalidatePath("/desk");
     return { success: true as const };
+  } catch (err: unknown) {
+    return { success: false as const, error: toActionError(err) };
+  }
+}
+
+// ---------------------------------------------------------------- upload no longer mandatory (owner 07-12-2026)
+// Results saved with "attach later" while the upload was mandatory stay "report pending". When Super Admin makes
+// the upload optional, they may apply it to the people already done: those results become complete (no upload).
+// Camps on a camp laptop are left alone (the laptop owns their desk records until the camp is finished there).
+
+/** How many results of this desk still wait for an upload (per camp). */
+export async function countPendingDeskUploads(code: string) {
+  try {
+    await requireUser(["SUPER_ADMIN", "ADMIN"]);
+    const rows = (await db.execute(sql`select c.id "campId", c.name, count(*)::int n
+        from diagnostic_records r join camps c on c.id = r.camp_id
+        where r.station = ${code} and r.report_status = 'REPORT_PENDING' and c.offline_link_id is null
+        group by 1, 2 order by 3 desc`)) as unknown as { rows?: { campId: string; name: string; n: number }[] };
+    const list = rows.rows ?? (rows as unknown as { campId: string; name: string; n: number }[]);
+    return { success: true as const, total: list.reduce((a, r) => a + r.n, 0), camps: list };
+  } catch (err: unknown) {
+    return { success: false as const, error: toActionError(err), total: 0, camps: [] };
+  }
+}
+
+/** Marks those results complete without an upload. Only when the desk's upload is no longer mandatory. */
+export async function completePendingDeskUploads(code: string) {
+  try {
+    const actor = await requireUser(["SUPER_ADMIN", "ADMIN"]);
+    const desk = (await loadDesksConfig()).desks.find((d) => d.code === code);
+    if (!desk) throw new ValidationError("Desk not found.");
+    if (desk.reportRequired) throw new ValidationError("The upload is still mandatory for this desk – make it optional first.");
+    const done = (await db.execute(sql`update diagnostic_records r set report_status = 'COMPLETE'
+        from camps c where c.id = r.camp_id and r.station = ${code} and r.report_status = 'REPORT_PENDING' and c.offline_link_id is null
+        returning r.id, r.camp_id`)) as unknown as { rows?: { id: string; camp_id: string }[] };
+    const list = done.rows ?? (done as unknown as { id: string; camp_id: string }[]);
+    const perCamp: Record<string, number> = {};
+    for (const r of list) perCamp[r.camp_id] = (perCamp[r.camp_id] ?? 0) + 1;
+    await writeAudit(actor, {
+      action: "DESK_PENDING_UPLOADS_COMPLETED",
+      entityType: "SYSTEM_SETTING",
+      entityId: code,
+      newState: { desk: desk.name, count: list.length, perCamp, recordIds: list.map((r) => r.id).slice(0, 5000) },
+    });
+    revalidatePath("/admin/desks");
+    revalidatePath("/desk");
+    revalidatePath("/doctor/office");
+    return { success: true as const, count: list.length };
   } catch (err: unknown) {
     return { success: false as const, error: toActionError(err) };
   }

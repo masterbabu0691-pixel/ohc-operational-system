@@ -20,6 +20,7 @@ import { TechnicianDesksPanel } from "@/components/coordinator/TechnicianDesksPa
 
 import { VisitTestsPanel } from "@/components/shared/VisitTestsPanel";
 import { TestRequestsInbox } from "@/components/shared/TestRequestsInbox";
+import { DetailRequestsInbox } from "@/components/shared/DetailRequestsInbox";
 import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { CampStaffPanel } from "@/components/coordinator/CampStaffPanel";
 import { CampPackagePanel } from "@/components/shared/CampPackagePanel";
@@ -165,6 +166,7 @@ export default function CampCoordinatorPage() {
           <>
             <CampPackagePanel campId={selectedCampId} />
             <TestRequestsInbox />
+            <DetailRequestsInbox />
             <LiveStationBoard campId={selectedCampId} />
             <ShiftMonitor campId={selectedCampId} />
             <CampStaffPanel campId={selectedCampId} />

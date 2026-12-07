@@ -3,7 +3,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { listDesks, saveDesk, setDeskActive } from "@/actions/desk-actions";
+import { completePendingDeskUploads, countPendingDeskUploads, listDesks, saveDesk, setDeskActive } from "@/actions/desk-actions";
 import { SamplesPanel } from "@/components/admin/SamplesPanel";
 import {
   DESK_FIELD_TYPES,
@@ -148,11 +148,29 @@ export default function DesksSettingsPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
+  // 07-12-2026: results still waiting for an upload on desks where the upload is no longer mandatory
+  const [pendingUploads, setPendingUploads] = useState<Record<string, number>>({});
   const load = async () => {
     const r = await listDesks();
     setDesks(r.desks);
     setCanEdit(r.canEdit);
     setLoaded(true);
+    if (r.canEdit) {
+      const counts = await Promise.all(r.desks.filter((d) => !d.reportRequired).map(async (d) => [d.code, (await countPendingDeskUploads(d.code)).total] as const));
+      setPendingUploads(Object.fromEntries(counts));
+    }
+  };
+  /** Ask, then mark the waiting results of this desk complete without an upload. */
+  const offerCompletePending = async (code: string, name: string, askFirst = true) => {
+    const c = await countPendingDeskUploads(code);
+    if (!c.success || !c.total) return;
+    const where = c.camps.map((x) => `${x.name}: ${x.n}`).join("\n");
+    const ask = `Upload is no longer mandatory at "${name}".\n\n${c.total} people already done at this desk are still waiting for an upload:\n${where}\n\nOK = apply to ALL of them: mark complete without upload.\nCancel = only new people (the waiting ones stay "report pending").`;
+    if (askFirst && !window.confirm(ask)) return;
+    const r = await completePendingDeskUploads(code);
+    if (!r.success) return setError(r.error);
+    setMessage(`"${name}": ${r.count} result(s) marked complete – no upload needed.`);
+    load();
   };
   useEffect(() => {
     load();
@@ -175,6 +193,7 @@ export default function DesksSettingsPage() {
     if (!draft) return;
     setSaving(true);
     setError("");
+    const wasRequired = Boolean(desks.find((x) => x.code === draft.code)?.reportRequired);
     const res = await saveDesk(fromDraft(draft));
     setSaving(false);
     if (!res.success) {
@@ -187,7 +206,8 @@ export default function DesksSettingsPage() {
         : `Desk "${res.desk.name}" added. Its test "${res.desk.name}" is now in Client Manager (group 5) – tick it in a client's package.`
     );
     setDraft(null);
-    load();
+    await load();
+    if (wasRequired && !res.desk.reportRequired) await offerCompletePending(res.desk.code, res.desk.name);
   };
 
   const toggleActive = async (d: CustomDesk) => {
@@ -258,6 +278,14 @@ export default function DesksSettingsPage() {
                   <strong>Entry:</strong> {d.reportMode === "photo" ? "camera photo" : d.allowReport ? "report / photo upload" : "no upload"}{d.reportRequired ? " (required)" : ""}
                   {d.fields.length > 0 && ` · ${d.fields.length} field(s): ${d.fields.map((f) => f.label).join(", ")}`}
                 </div>
+                {canEdit && !d.reportRequired && (pendingUploads[d.code] ?? 0) > 0 && (
+                  <div className="text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-2 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <span className="flex-1">{pendingUploads[d.code]} result(s) from when the upload was mandatory still show &quot;report pending&quot;.</span>
+                    <button type="button" onClick={() => offerCompletePending(d.code, d.name)} className="px-2.5 py-1.5 rounded-lg bg-amber-600 text-white font-bold">
+                      Mark complete (no upload)
+                    </button>
+                  </div>
+                )}
                 <div className="flex gap-2 pt-1">
                   <button type="button" onClick={() => { setDraft(toDraft(d)); setError(""); setMessage(""); }} className="flex-1 sm:flex-none px-3 py-2 sm:py-1.5 border border-slate-300 rounded-lg text-xs font-bold">
                     Edit

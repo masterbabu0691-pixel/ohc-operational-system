@@ -33,6 +33,10 @@ export async function loadLabLibrary(): Promise<LabParameter[]> {
   return withTypedParameterNames(merged, labServices.map((s) => s.schemaDefinition));
 }
 
+/** 0030 (owner 05-12-2026): the Blood Group test – recorded in the lab's own Blood Group box (group + Rh). */
+export const BLOOD_GROUP_CODES = ["SRV_BLOOD_GROUP", "SRV_BLOOD GROUP"];
+export const isBloodGroupTest = (code: string | null | undefined) => BLOOD_GROUP_CODES.includes(String(code ?? ""));
+
 export interface LabTest {
   id: string;
   code: string;

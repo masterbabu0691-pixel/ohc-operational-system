@@ -30,6 +30,7 @@ import { applyCampPackage, getClientRunningCampDiffs } from "@/actions/camp-pack
 import { PackageDiffText, ScopeChoice } from "@/components/shared/CampPackagePanel";
 import type { PackageDiff, PackageScope } from "@/lib/camp-package-update";
 import { DeleteToBinButton } from "@/components/admin/DeleteToBinButton";
+import { DEFAULT_SLIP_SETTINGS, SLIP_SETTING_LABELS, normalizeSlipSettings, type SlipSettings } from "@/lib/checkin-slip";
 interface ServiceItem {
   id: string;
   code: string;
@@ -116,7 +117,7 @@ export default function ClientsPage() {
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [editingPackageId, setEditingPackageId] = useState<string | null>(null);
 
-  const [selectedServices, setSelectedServices] = useState<string[]>(["srv_vitals", "srv_doc_exam"]);
+  const [selectedServices, setSelectedServices] = useState<string[]>(["srv_vitals"]);
   const [clientName, setClientName] = useState("");
   const [clientCode, setClientCode] = useState("");
   const [codeManuallyEdited, setCodeManuallyEdited] = useState(false);
@@ -136,6 +137,9 @@ export default function ClientsPage() {
   const [optionalServices, setOptionalServices] = useState<string[]>([]);
   const [printDoj, setPrintDoj] = useState(false);
   const [shiftMonitoring, setShiftMonitoringOn] = useState(false);
+  // 0031: check-in slip settings + HR may edit employee details
+  const [slipSettings, setSlipSettings] = useState<SlipSettings>(DEFAULT_SLIP_SETTINGS);
+  const [hrCanEdit, setHrCanEdit] = useState(false);
   // package change → running camps (ask each time)
   const [applyCamps, setApplyCamps] = useState<PackageDiff[]>([]);
   const [applyTicked, setApplyTicked] = useState<string[]>([]);
@@ -228,10 +232,12 @@ export default function ClientsPage() {
     setAdditionalContacts([]);
     setAgenciesInput("Direct Payroll, Apex Labor Services");
     setPackageName("Standard Health Checkup Package");
-    setSelectedServices(["srv_vitals", "srv_doc_exam"]);
+    setSelectedServices(["srv_vitals"]);
     setOptionalServices([]);
     setPrintDoj(false);
     setShiftMonitoringOn(false);
+    setSlipSettings(DEFAULT_SLIP_SETTINGS);
+    setHrCanEdit(false);
   };
 
   const handleEditClient = (c: any) => {
@@ -254,6 +260,8 @@ export default function ClientsPage() {
     setFitnessInStamp(Boolean(c.showFitnessInStamp));
     setPrintDoj(Boolean(c.printDoj));
     setShiftMonitoringOn(Boolean(c.shiftMonitoring));
+    setSlipSettings(normalizeSlipSettings(c.slipSettings));
+    setHrCanEdit(Boolean(c.hrCanEditEmployees));
     setOptionalServices(Array.isArray(c.optionalServiceIds) ? c.optionalServiceIds : []);
     setSpecialistDefaults(c.specialistDefaults && typeof c.specialistDefaults === "object" ? c.specialistDefaults : {});
     setValidityMonths(String(c.defaultValidityMonths ?? 12));
@@ -277,10 +285,17 @@ export default function ClientsPage() {
   };
 
   const toggleService = (id: string) => {
+    if (officeDoctorId && id === officeDoctorId) return; // 0030: always included (reports are signed there)
     setSelectedServices((prev) =>
       prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]
     );
   };
+
+  // 0030 (owner 05-12-2026): the Office doctor review & sign-off is in every package – shown ticked and locked.
+  const officeDoctorId = servicesList.find((s) => s.code === "SRV_OFFICE_REVIEW")?.id;
+  useEffect(() => {
+    if (officeDoctorId && !selectedServices.includes(officeDoctorId)) setSelectedServices((prev) => (prev.includes(officeDoctorId) ? prev : [...prev, officeDoctorId]));
+  }, [officeDoctorId, selectedServices]);
 
   // Owner 05-12-2026: PFR is chosen with the PFT test – Yes = the PFT desk must enter PFR, No = no PFR box.
   const pfrService = servicesList.find((s) => s.code === "SRV_PFR");
@@ -298,7 +313,7 @@ export default function ClientsPage() {
     const ids = items.map((i) => i.id);
     const allSelected = ids.every((id) => selectedServices.includes(id));
     if (allSelected) {
-      setSelectedServices((prev) => prev.filter((id) => !ids.includes(id)));
+      setSelectedServices((prev) => prev.filter((id) => !ids.includes(id) || id === officeDoctorId));
     } else {
       setSelectedServices((prev) => Array.from(new Set([...prev, ...ids])));
     }
@@ -356,6 +371,8 @@ export default function ClientsPage() {
           showFitnessInStamp: fitnessInStamp,
           printDoj,
           shiftMonitoring,
+          slipSettings,
+          hrCanEditEmployees: hrCanEdit,
           optionalServiceIds: optionalServices,
           specialistDefaults,
           defaultValidityMonths: validityMonths,
@@ -403,6 +420,8 @@ export default function ClientsPage() {
           showFitnessInStamp: fitnessInStamp,
           printDoj,
           shiftMonitoring,
+          slipSettings,
+          hrCanEditEmployees: hrCanEdit,
           optionalServiceIds: optionalServices,
           specialistDefaults,
           defaultValidityMonths: validityMonths,
@@ -657,6 +676,30 @@ export default function ClientsPage() {
                 <input type="checkbox" checked={shiftMonitoring} onChange={(e) => setShiftMonitoringOn(e.target.checked)} className="mt-0.5" />
                 <span>Shift-wise monitoring (reception picks 1st / 2nd / Night / General; shift view for coordinator and HR)</span>
               </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={hrCanEdit} onChange={(e) => setHrCanEdit(e.target.checked)} className="mt-0.5" />
+                <span>Client HR may edit employee details directly (name, dept, DOB, phone, agency, selected tests – every change logged). Off: HR sends a change request for approval.</span>
+              </label>
+              <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-bold text-slate-800">Check-in slip (thermal printer at reception)</span>
+                  <label className="flex items-center gap-2">
+                    <span>Paper</span>
+                    <select value={slipSettings.paper} onChange={(e) => setSlipSettings({ ...slipSettings, paper: e.target.value === "58" ? "58" : "80" })} className="px-2 py-1 border border-slate-300 rounded-md bg-white">
+                      <option value="80">80 mm</option>
+                      <option value="58">58 mm</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-1.5">
+                  {(Object.keys(SLIP_SETTING_LABELS) as (keyof typeof SLIP_SETTING_LABELS)[]).map((k) => (
+                    <label key={k} className="flex items-start gap-2 cursor-pointer">
+                      <input type="checkbox" checked={slipSettings[k]} onChange={(e) => setSlipSettings({ ...slipSettings, [k]: e.target.checked })} className="mt-0.5" />
+                      <span>{SLIP_SETTING_LABELS[k]}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
               <label className="flex items-center gap-2">
                 <span>Certificate valid for</span>
                 <input
@@ -838,6 +881,12 @@ export default function ClientsPage() {
                                   <div className="min-w-0 flex-1">
                                     <div className="text-sm font-semibold truncate">{srv.name}</div>
                                     <div className="text-xs text-slate-400 font-mono mt-0.5">{srv.code}</div>
+                                    {srv.code === "SRV_OFFICE_REVIEW" && (
+                                      <div className="text-[11px] font-semibold text-teal-700 mt-1">Always included – every final report is signed here.</div>
+                                    )}
+                                    {srv.code === "SRV_FIELD_EXAM" && (
+                                      <div className="text-[11px] text-slate-500 mt-1">Doctor examination at the camp. Untick if this client has no field doctor.</div>
+                                    )}
                                     {srv.code === "SRV_PFR" && (
                                       <div className="text-[11px] text-slate-500 mt-1">Done at the PFT desk. Ticked = the PFT technician must enter PFR (L/min).</div>
                                     )}
@@ -864,7 +913,7 @@ export default function ClientsPage() {
                                         </div>
                                       </div>
                                     )}
-                                    {isChecked && (
+                                    {isChecked && srv.code !== "SRV_OFFICE_REVIEW" && (
                                       // 0026: for everyone, or only for employees the client selects (import / camp day)
                                       <div className="mt-2 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold" onClick={(e) => e.stopPropagation()}>
                                         {[

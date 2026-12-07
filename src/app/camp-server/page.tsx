@@ -16,6 +16,7 @@ import {
 
 const input = "w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm text-slate-900 bg-white focus:outline-none focus:border-[#008C8C]";
 const LABELS: Record<string, string> = {
+  agencies: "Agencies",
   persons: "People",
   client_employees: "Company links",
   employees: "Visits / check-ins",

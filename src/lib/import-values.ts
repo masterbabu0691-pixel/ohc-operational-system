@@ -49,7 +49,8 @@ export function ageFrom(dobIso: string | null, on: Date = new Date()): number | 
 /** Blood group as "A+", "AB-" …; "NA", blanks and unknown text → null. Accepts "O +VE", "B-ve", "AB POS". */
 export function normalizeBloodGroup(v: unknown): string | null {
   if (v === null || v === undefined) return null;
-  const s = String(v).toUpperCase().replace(/\s+/g, "").replace(/VE$/, "").replace(/POS(ITIVE)?$/, "+").replace(/NEG(ATIVE)?$/, "-");
+  // 05-12-2026: words first ("B POSITIVE" lost its "VE" before and was not read), then "+ve" / "-ve"; "Rh" ignored
+  const s = String(v).toUpperCase().replace(/\s+/g, "").replace(/RH/g, "").replace(/(POSITIVE|POS)$/, "+").replace(/(NEGATIVE|NEG)$/, "-").replace(/([+-])VE$/, "$1");
   const m = s.match(/^(AB|A|B|O)([+-])$/);
   return m ? `${m[1]}${m[2]}` : null;
 }

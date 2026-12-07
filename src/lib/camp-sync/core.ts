@@ -8,6 +8,7 @@ export type Row = Record<string, unknown>;
 
 /** Camp-day records the camp server sends back, in the order they must be written online. */
 export const UPLOAD_TABLES = [
+  "agencies", // 07-12-2026: agencies added at reception on the laptop (before the people who use them)
   "persons",
   "client_employees",
   "employees",
@@ -26,6 +27,8 @@ export function campScope(table: UploadTable | "files", campId: string, clientId
   switch (table) {
     case "persons":
       return sql`id in (select person_id from employees where camp_id = ${campId} and person_id is not null)`;
+    case "agencies":
+      return sql`client_id = ${clientId}`;
     case "client_employees":
       return sql`client_id = ${clientId} and person_id in (select person_id from employees where camp_id = ${campId} and person_id is not null)`;
     default:

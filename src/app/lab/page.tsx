@@ -121,6 +121,15 @@ export default function LaboratoryQueuePage() {
     return [...pkg.map((t) => ({ ...t, extra: false })), ...extras.map((t) => ({ ...t, extra: true }))];
   }, [selectedEmp, extraTestIds, catalogue]);
 
+  // 0030 (owner 05-12-2026): Blood Group test → the Blood Group box is required; group + Rh pick-lists (e.g. "B +ve").
+  const needsBloodGroup = patientTests.some((t) => t.code === "SRV_BLOOD_GROUP" || t.code === "SRV_BLOOD GROUP");
+  const bgParsed = (() => {
+    const s = String(bloodGroup || "").toUpperCase().replace(/\s+/g, "").replace(/RH/g, "").replace(/(POSITIVE|POS)$/, "+").replace(/(NEGATIVE|NEG)$/, "-").replace(/([+-])VE$/, "$1");
+    const m = s.match(/^(AB|A|B|O)([+-])?$/);
+    return { group: m?.[1] ?? "", rh: m?.[2] ?? "", unclear: Boolean(bloodGroup.trim()) && !m };
+  })();
+  const setBg = (group: string, rh: string) => setBloodGroup(group && rh ? `${group} ${rh === "+" ? "+ve" : "-ve"}` : group ? group : "");
+
   const dynamicFields = useMemo(() => {
     const seen = new Set<string>();
     const list: { key: string; label: string; test: string; alias?: LabParameter }[] = [];
@@ -196,7 +205,7 @@ export default function LaboratoryQueuePage() {
     // Snapshot of THIS patient and THIS patient's parameters: the result belongs to them only.
     const emp = selectedEmp;
     if (picked.length === 0 || !emp) return;
-    if (dynamicFields.length === 0) {
+    if (dynamicFields.length === 0 && !needsBloodGroup) {
       alert("No lab tests in this patient's package. Add a test as \"Extra\" first, then upload the report.");
       return;
     }
@@ -224,6 +233,15 @@ export default function LaboratoryQueuePage() {
     const job = jobs[selectedEmp.employeeId];
     if (job?.status === "reading") {
       alert("This patient's report is still being read. Please wait for 'Scan done'.");
+      return;
+    }
+
+    if (needsBloodGroup && !(bgParsed.group && bgParsed.rh)) {
+      alert("Choose the blood group and Rh (+ve / -ve) – Blood Group is in this patient's package.");
+      return;
+    }
+    if (bloodGroup.trim() && !(bgParsed.group && bgParsed.rh)) {
+      alert("Blood group must be A, B, AB or O with Rh +ve / -ve.");
       return;
     }
 
@@ -495,9 +513,23 @@ export default function LaboratoryQueuePage() {
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">Blood Group</label>
-                    <input type="text" value={bloodGroup} onChange={(e) => setBloodGroup(e.target.value)} placeholder="e.g. O +ve" disabled={selectedEmp.isLocked} className="w-full px-3 py-2.5 sm:py-1.5 border rounded-xl text-sm sm:text-xs" />
+                  <div className="col-span-2 sm:col-span-2">
+                    <label className="block font-semibold text-slate-600 mb-1">
+                      Blood Group{needsBloodGroup ? " *" : ""}
+                      {needsBloodGroup && <span className="ml-1 font-normal text-teal-700">(in this client&apos;s package)</span>}
+                    </label>
+                    <div className="flex gap-2">
+                      <select value={bgParsed.group} disabled={selectedEmp.isLocked} onChange={(e) => setBg(e.target.value, bgParsed.rh)} className="flex-1 px-3 py-2.5 sm:py-1.5 border rounded-xl text-sm sm:text-xs bg-white text-slate-900">
+                        <option value="">Group…</option>
+                        {["A", "B", "AB", "O"].map((g) => <option key={g} value={g}>{g}</option>)}
+                      </select>
+                      <select value={bgParsed.rh} disabled={selectedEmp.isLocked} onChange={(e) => setBg(bgParsed.group, e.target.value)} className="flex-1 px-3 py-2.5 sm:py-1.5 border rounded-xl text-sm sm:text-xs bg-white text-slate-900">
+                        <option value="">Rh…</option>
+                        <option value="+">Positive (+ve)</option>
+                        <option value="-">Negative (-ve)</option>
+                      </select>
+                    </div>
+                    {bgParsed.unclear && <p className="mt-1 text-[11px] font-semibold text-amber-700">Read from the report: &quot;{bloodGroup}&quot; – choose group and Rh.</p>}
                   </div>
                 </div>
 
@@ -509,6 +541,9 @@ export default function LaboratoryQueuePage() {
 
                 {patientTests.map((t) => (
                   <div key={t.id} className="border border-slate-200 rounded-xl p-3 space-y-2">
+                    {t.keys.length === 0 && (t.code === "SRV_BLOOD_GROUP" || t.code === "SRV_BLOOD GROUP") && (
+                      <p className="text-[11px] text-slate-500 order-last">Recorded in the Blood Group box above (group + Rh).</p>
+                    )}
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-black text-[#002642]">{t.name}</span>
                       {t.extra && (

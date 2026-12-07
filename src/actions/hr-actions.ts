@@ -13,6 +13,10 @@ import { ValidationError, cleanText, requireText, toActionError } from "@/lib/ac
 import { HIDDEN_CAMP_STATUSES } from "@/lib/camp-config";
 import { CONTACT_SETTINGS_KEY, cleanPhone, loadVyoraContact, type VyoraContact } from "@/lib/contact-settings";
 import { isClientScoped } from "@/lib/policy";
+import { loadCms } from "@/lib/cms-store";
+import { stationName } from "@/lib/cms";
+import { loadDesksConfig } from "@/lib/desk-store";
+import { findDesk } from "@/lib/desks";
 
 const HR_VIEW_ROLES = ["CLIENT_HR", "CLIENT_COORDINATOR", "SUPER_ADMIN", "ADMIN"] as const;
 const FOLLOW_UP = ["TEMPORARILY_UNFIT_FOLLOW_UP", "UNFIT", "FIT_WITH_CONDITION"];
@@ -43,6 +47,16 @@ async function visibleCamps(clientId: string) {
 
 const inList = (ids: string[]) => sql.join(ids.map((i) => sql`${i}`), sql`, `);
 const rowsOf = <T,>(r: unknown) => ((r as { rows?: T[] }).rows ?? (r as T[])) as T[];
+
+/** Desks still open for a checked-in person (in queue or not yet visited). */
+const PENDING_DESKS = sql`(select array_agg(p.station order by p.station) from station_checklist p where p.employee_id = e.id and p.arrival_status in (${"PENDING"}, ${"ARRIVED"}) and p.station not in (${"REGISTRATION"}, ${"DOCTOR_EXAMINATION"}))`;
+/** Desks done after the camp (a person is "camp done" when only these are left). */
+const POST_CAMP = ["PATHOLOGY_LAB", "OFFICE_DOCTOR_REVIEW", "DOCTOR_EXAMINATION", "REGISTRATION"];
+
+async function deskLabeller() {
+  const [cms, desks] = await Promise.all([loadCms(), loadDesksConfig()]);
+  return (st: string) => (st === "PATHOLOGY_LAB" ? "Lab report" : st === "OFFICE_DOCTOR_REVIEW" ? "Doctor sign-off" : findDesk(desks, st)?.name ?? stationName(cms, st, "short"));
+}
 
 export async function getHrDashboard(input?: { clientId?: string | null; campId?: string | null }) {
   try {
@@ -110,7 +124,7 @@ export async function getHrDashboard(input?: { clientId?: string | null; campId?
   }
 }
 
-export async function getHrEmployees(input: { clientId?: string | null; campId?: string | null; search?: string; status?: "all" | "pending" | "ready" | "followup"; offset?: number }) {
+export async function getHrEmployees(input: { clientId?: string | null; campId?: string | null; search?: string; status?: "all" | "pending" | "ready" | "followup"; offset?: number; agencyId?: string | null; pendingAt?: string | null; limit?: number }) {
   try {
     const user = await requireUser([...HR_VIEW_ROLES]);
     const clientId = clientFor(user, input.clientId);
@@ -124,23 +138,69 @@ export async function getHrEmployees(input: { clientId?: string | null; campId?:
     const like = `%${q.replace(/[%_]/g, "")}%`;
     const status = input.status ?? "all";
     const offset = Math.max(0, Math.min(Number(input.offset) || 0, 100000));
-    const LIMIT = 50;
-    const rows = rowsOf<{ id: string; campId: string; name: string; empCode: string | null; uhid: string | null; department: string | null; checkedIn: boolean; signed: boolean; fitness: string | null; examDate: string | null; validTill: string | null }>(
-      await db.execute(sql`select e.id, e.camp_id "campId", e.full_name name, e.emp_code "empCode", e.uhid, e.department,
+    const LIMIT = Math.max(1, Math.min(Number(input.limit) || 50, 5000));
+    const agencyId = cleanText(input.agencyId)?.slice(0, 40) ?? "";
+    const pendingAt = cleanText(input.pendingAt)?.slice(0, 60) ?? "";
+    const rows = rowsOf<{ id: string; campId: string; name: string; empCode: string | null; uhid: string | null; department: string | null; agency: string | null; checkedIn: boolean; signed: boolean; fitness: string | null; examDate: string | null; validTill: string | null; pending: string[] | null }>(
+      await db.execute(sql`select e.id, e.camp_id "campId", e.full_name name, e.emp_code "empCode", e.uhid, e.department, a.name agency,
+          ${PENDING_DESKS} pending,
           (e.checked_in_at is not null or e.check_in_status = 'CHECKED_IN') "checkedIn", coalesce(r.is_signed, false) signed,
           case when r.is_signed then r.fitness_status::text end fitness, r.examination_date::text "examDate", r.valid_till::text "validTill"
-        from employees e left join doctor_reviews r on r.employee_id = e.id
+        from employees e left join doctor_reviews r on r.employee_id = e.id left join agencies a on a.id = e.agency_id
         where e.camp_id in (${inList(campIds)})
+          ${agencyId === "direct" ? sql`and e.agency_id is null` : agencyId ? sql`and e.agency_id = ${agencyId}` : sql``}
+          ${pendingAt === "not_checked_in" ? sql`and not (e.checked_in_at is not null or e.check_in_status = ${"CHECKED_IN"})` : pendingAt ? sql`and (e.checked_in_at is not null or e.check_in_status = ${"CHECKED_IN"}) and exists (select 1 from station_checklist p where p.employee_id = e.id and p.station = ${pendingAt} and p.arrival_status in (${"PENDING"}, ${"ARRIVED"}))` : sql``}
           ${q ? sql`and (e.full_name ilike ${like} or e.emp_code ilike ${like} or e.uhid ilike ${like} or e.department ilike ${like})` : sql``}
           ${status === "ready" ? sql`and r.is_signed` : status === "pending" ? sql`and not coalesce(r.is_signed, false)` : status === "followup" && !hide ? sql`and r.is_signed and r.fitness_status in (${inList(FOLLOW_UP)})` : sql``}
         order by e.full_name limit ${LIMIT + 1} offset ${offset}`)
     );
+    const label = await deskLabeller();
     return {
-      rows: rows.slice(0, LIMIT).map((r) => (hide ? { ...r, fitness: null } : r)),
+      rows: rows.slice(0, LIMIT).map((r) => ({ ...r, fitness: hide ? null : r.fitness, pending: r.checkedIn ? (r.pending ?? []).map((st) => ({ station: st, label: label(st) })) : [] })),
       more: rows.length > LIMIT,
     };
   } catch (err) {
     return { rows: [], more: false, error: toActionError(err) };
+  }
+}
+
+/**
+ * HR progress (owner 07-12-2026): agency-wise counts and, per desk, how many checked-in people are still pending
+ * there. Only the signed-in person's company (admins: the chosen one).
+ */
+export async function getHrProgress(input: { clientId?: string | null; campId?: string | null }) {
+  try {
+    const user = await requireUser([...HR_VIEW_ROLES]);
+    const clientId = clientFor(user, input.clientId);
+    if (!clientId) return { agencies: [], desks: [] };
+    const campList = await visibleCamps(clientId);
+    const campIds = input.campId && campList.some((c) => c.id === input.campId) ? [input.campId] : campList.map((c) => c.id);
+    if (!campIds.length) return { agencies: [], desks: [] };
+    const checkedIn = sql`(e.checked_in_at is not null or e.check_in_status = ${"CHECKED_IN"})`;
+    const openCampDesk = sql`exists (select 1 from station_checklist p where p.employee_id = e.id and p.arrival_status in (${"PENDING"}, ${"ARRIVED"}) and p.station not in (${inList(POST_CAMP)}))`;
+    const agencies = rowsOf<{ agencyId: string | null; agency: string | null; total: number; checkedIn: number; campDone: number; deskPending: number; notCheckedIn: number; signed: number }>(
+      await db.execute(sql`select e.agency_id "agencyId", a.name agency, count(*)::int total,
+          count(*) filter (where ${checkedIn})::int "checkedIn",
+          count(*) filter (where ${checkedIn} and not ${openCampDesk})::int "campDone",
+          count(*) filter (where ${checkedIn} and ${openCampDesk})::int "deskPending",
+          count(*) filter (where not ${checkedIn})::int "notCheckedIn",
+          count(r.id) filter (where r.is_signed)::int signed
+        from employees e left join agencies a on a.id = e.agency_id left join doctor_reviews r on r.employee_id = e.id
+        where e.camp_id in (${inList(campIds)})
+        group by 1, 2 order by total desc`)
+    );
+    const desks = rowsOf<{ station: string; pending: number }>(
+      await db.execute(sql`select p.station, count(*)::int pending from station_checklist p join employees e on e.id = p.employee_id
+        where e.camp_id in (${inList(campIds)}) and ${checkedIn} and p.arrival_status in (${"PENDING"}, ${"ARRIVED"}) and p.station not in (${"REGISTRATION"}, ${"DOCTOR_EXAMINATION"})
+        group by 1 order by 2 desc`)
+    );
+    const label = await deskLabeller();
+    return {
+      agencies: agencies.map((a) => ({ ...a, agency: a.agency ?? "Direct Payroll", agencyId: a.agencyId ?? "direct" })),
+      desks: desks.map((d) => ({ ...d, label: label(d.station) })),
+    };
+  } catch (err) {
+    return { agencies: [], desks: [], error: toActionError(err) };
   }
 }
 

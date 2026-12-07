@@ -7,6 +7,7 @@ import { eq, desc, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/authz";
+import { normalizeSlipSettings } from "@/lib/checkin-slip";
 import { writeAudit } from "@/lib/audit";
 import { ADMIN_ROLES, COORDINATOR_ROLES } from "@/lib/policy";
 import { ValidationError, toActionError } from "@/lib/action-errors";
@@ -29,6 +30,17 @@ function clientValidity(raw: unknown): number | null {
   } catch (e) {
     throw new ValidationError(e instanceof Error ? e.message : "Invalid validity.");
   }
+}
+
+/** 0030 (owner 05-12-2026): every package includes the Office doctor review & sign-off (reports are signed there). */
+async function withOfficeDoctor<T extends { selectedServiceIds: string[]; optionalServiceIds?: string[] }>(f: T): Promise<T> {
+  const office = (await db.select({ id: services.id }).from(services).where(eq(services.code, "SRV_OFFICE_REVIEW")).limit(1))[0]?.id;
+  if (!office) return f;
+  return {
+    ...f,
+    selectedServiceIds: Array.from(new Set([...(f.selectedServiceIds ?? []), office])),
+    optionalServiceIds: (f.optionalServiceIds ?? []).filter((id) => id !== office),
+  };
 }
 
 export async function getMasterServices() {
@@ -88,6 +100,10 @@ export async function createClientWithPackage(formData: {
   printDoj?: boolean;
   /** 0027: shift-wise monitoring (reception picks the duty shift). */
   shiftMonitoring?: boolean;
+  /** 0031: reception check-in slip settings (src/lib/checkin-slip.ts). */
+  slipSettings?: unknown;
+  /** 0031: client HR may edit employee details directly. */
+  hrCanEditEmployees?: boolean;
   /** 0026: package tests only for SELECTED employees (subset of selectedServiceIds). */
   optionalServiceIds?: string[];
   /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
@@ -101,6 +117,7 @@ export async function createClientWithPackage(formData: {
 }) {
   try {
     const actor = await requireUser(ADMIN_ROLES);
+    formData = await withOfficeDoctor(formData);
     if (!formData.name?.trim()) throw new ValidationError("Client name is required.");
     const clientId = `cli_${nanoid(10)}`;
 
@@ -156,6 +173,8 @@ export async function createClientWithPackage(formData: {
       showFitnessInStamp: Boolean(formData.showFitnessInStamp),
       printDoj: Boolean(formData.printDoj),
       shiftMonitoring: Boolean(formData.shiftMonitoring),
+      slipSettings: normalizeSlipSettings(formData.slipSettings) as unknown as Record<string, unknown>,
+      hrCanEditEmployees: Boolean(formData.hrCanEditEmployees),
       specialistDefaults: await cleanAssignments(formData.specialistDefaults, false),
       defaultValidityMonths: clientValidity(formData.defaultValidityMonths) ?? 12,
       additionalContacts: cleanContacts,
@@ -230,6 +249,10 @@ export async function updateClientWithPackage(formData: {
   printDoj?: boolean;
   /** 0027: shift-wise monitoring (reception picks the duty shift). */
   shiftMonitoring?: boolean;
+  /** 0031: reception check-in slip settings (src/lib/checkin-slip.ts). */
+  slipSettings?: unknown;
+  /** 0031: client HR may edit employee details directly. */
+  hrCanEditEmployees?: boolean;
   /** 0026: package tests only for SELECTED employees (subset of selectedServiceIds). */
   optionalServiceIds?: string[];
   /** Tests needing specialist sign-off and the default specialist: { [station]: userId }. */
@@ -245,6 +268,7 @@ export async function updateClientWithPackage(formData: {
 }) {
   try {
     const actor = await requireUser(ADMIN_ROLES);
+    formData = await withOfficeDoctor(formData);
     if (!formData.name?.trim() || !formData.code?.trim()) throw new ValidationError("Client name and code are required.");
 
     const previousClient = (await db.select().from(clients).where(eq(clients.id, formData.id)).limit(1))[0];
@@ -285,6 +309,8 @@ export async function updateClientWithPackage(formData: {
         ...(formData.showFitnessInStamp !== undefined ? { showFitnessInStamp: Boolean(formData.showFitnessInStamp) } : {}),
         ...(formData.printDoj !== undefined ? { printDoj: Boolean(formData.printDoj) } : {}),
         ...(formData.shiftMonitoring !== undefined ? { shiftMonitoring: Boolean(formData.shiftMonitoring) } : {}),
+        ...(formData.slipSettings !== undefined ? { slipSettings: normalizeSlipSettings(formData.slipSettings) as unknown as Record<string, unknown> } : {}),
+        ...(formData.hrCanEditEmployees !== undefined ? { hrCanEditEmployees: Boolean(formData.hrCanEditEmployees) } : {}),
         ...(formData.specialistDefaults !== undefined ? { specialistDefaults: await cleanAssignments(formData.specialistDefaults, false) } : {}),
         ...(clientValidity(formData.defaultValidityMonths) !== null ? { defaultValidityMonths: clientValidity(formData.defaultValidityMonths)! } : {}),
         additionalContacts: cleanContacts,

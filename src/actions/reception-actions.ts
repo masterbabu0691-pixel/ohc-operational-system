@@ -2,7 +2,7 @@
 "use server";
 
 import { loadCms } from "@/lib/cms-store";
-import { matchShift } from "@/lib/cms";
+import { matchShift, stationName } from "@/lib/cms";
 import { db, withTransaction } from "@/db";
 import { employees, camps, clients, agencies, services, stationChecklist, persons, clientEmployees } from "@/db/schema";
 import { eq, and, sql, ne, or, ilike } from "drizzle-orm";
@@ -17,6 +17,10 @@ import { generateNextUhid } from "@/lib/uhid";
 import { COORDINATOR_ROLES, DOCTOR_ROLES, RECEPTION_ROLES, checkInEditDecision } from "@/lib/policy";
 import { parseValidityMonths } from "@/lib/validity";
 import { everyoneTests } from "@/lib/visit-tests";
+import { loadDesksConfig } from "@/lib/desk-store";
+import { findDesk } from "@/lib/desks";
+import { normalizeSlipSettings, slipDesks, slipTests } from "@/lib/checkin-slip";
+import { similarAgencies } from "@/lib/agency-match";
 import {
   CLINICAL_RANGES,
   ValidationError,
@@ -471,5 +475,110 @@ export async function editCheckedInDetails(input: {
     return { success: true, changed };
   } catch (err: unknown) {
     return { success: false, error: toActionError(err, "Could not save the changes.") };
+  }
+}
+
+/**
+ * Reception adds an agency / contractor (owner 07-12-2026). The same name (ignoring spelling like "Pvt Ltd",
+ * "Engg." or capitals) is never added twice: the existing one is returned. A similar name needs `confirmNew`.
+ */
+export async function addAgencyAtReception(input: { campId: string; name: string; confirmNew?: boolean }) {
+  try {
+    const actor = await requireUser(RECEPTION_ROLES);
+    const camp = await assertCampAccess(actor, input.campId);
+    await assertCampWritable(camp);
+    const name = requireText(input.name, "Agency / contractor name").replace(/\s+/g, " ").slice(0, 120);
+    const list = await db.select({ id: agencies.id, name: agencies.name }).from(agencies).where(eq(agencies.clientId, camp.clientId));
+    const { exact, similar } = similarAgencies(name, list);
+    if (exact) return { success: true as const, agency: exact, existed: true as const };
+    if (similar.length && !input.confirmNew) {
+      return { success: false as const, similar: similar.slice(0, 5), error: `Already present with a similar name: ${similar.slice(0, 5).map((a) => a.name).join(", ")}. Use one of them, or add "${name}" as a new agency.` };
+    }
+    const taken = new Set(list.map((a) => a.name.trim().toLowerCase()));
+    if (taken.has(name.toLowerCase())) throw new ValidationError("This agency already exists.");
+    const agency = { id: `agn_${nanoid(10)}`, clientId: camp.clientId, name, code: name.toUpperCase().replace(/[^A-Z0-9]/g, "-").slice(0, 60) };
+    await db.insert(agencies).values(agency);
+    await writeAudit(actor, { action: "AGENCY_ADDED_AT_RECEPTION", entityType: "AGENCY", entityId: agency.id, newState: { name, campId: input.campId, similarShown: similar.map((a) => a.name) } });
+    return { success: true as const, agency: { id: agency.id, name }, existed: false as const };
+  } catch (err: unknown) {
+    return { success: false as const, error: toActionError(err, "Could not add the agency.") };
+  }
+}
+
+/**
+ * Reception check-in slip (owner 07-12-2026): one checked-in person – who, the desks to visit (their own tests),
+ * the phlebotomy tests and the client's slip settings. Printed on a thermal printer by the Reception screen.
+ */
+export async function getCheckInSlip(employeeId: string, campId: string) {
+  try {
+    const user = await requireUser(RECEPTION_LIST_ROLES);
+    await assertCampAccess(user, campId);
+    const e = (
+      await db
+        .select({
+          uhid: employees.uhid,
+          empCode: employees.empCode,
+          fullName: employees.fullName,
+          gender: employees.gender,
+          age: employees.age,
+          department: employees.department,
+          heightCm: employees.heightCm,
+          weightKg: employees.weightKg,
+          bmi: employees.bmi,
+          checkInStatus: employees.checkInStatus,
+          checkedInAt: employees.checkedInAt,
+          assignedServiceIds: employees.assignedServiceIds,
+          agencyName: agencies.name,
+          clientName: clients.name,
+          hideClientName: clients.hideClientNameOnReports,
+          hideAgencyName: clients.hideAgencyNameOnReports,
+          slipSettings: clients.slipSettings,
+          campName: camps.name,
+        })
+        .from(employees)
+        .innerJoin(camps, eq(camps.id, employees.campId))
+        .innerJoin(clients, eq(clients.id, employees.clientId))
+        .leftJoin(agencies, eq(agencies.id, employees.agencyId))
+        .where(and(eq(employees.id, employeeId), eq(employees.campId, campId)))
+        .limit(1)
+    )[0];
+    if (!e) throw new ValidationError("Person not found in this camp.");
+    if (e.checkInStatus !== "CHECKED_IN") throw new ValidationError("The slip is printed after check-in.");
+    const [rows, cms, desks, tests] = await Promise.all([
+      db
+        .select({ station: stationChecklist.station, arrivalStatus: stationChecklist.arrivalStatus })
+        .from(stationChecklist)
+        .where(and(eq(stationChecklist.employeeId, employeeId), eq(stationChecklist.campId, campId))),
+      loadCms(),
+      loadDesksConfig(),
+      resolveServices(campId, e.assignedServiceIds ?? []),
+    ]);
+    return {
+      success: true as const,
+      settings: normalizeSlipSettings(e.slipSettings),
+      slip: {
+        uhid: e.uhid,
+        empCode: e.empCode,
+        fullName: e.fullName,
+        gender: e.gender,
+        age: e.age,
+        department: e.department,
+        heightCm: e.heightCm,
+        weightKg: e.weightKg,
+        bmi: e.bmi,
+        company: e.hideClientName ? null : e.clientName,
+        agency: e.hideAgencyName ? null : e.agencyName,
+        campName: e.campName,
+        checkedInAt: e.checkedInAt ? e.checkedInAt.toISOString() : null,
+        desks: slipDesks(
+          rows.map((r) => ({ station: String(r.station), arrivalStatus: String(r.arrivalStatus) })),
+          (st) => findDesk(desks, st)?.name ?? stationName(cms, st),
+          (st) => findDesk(desks, st)?.timing ?? null
+        ),
+        tests: slipTests(tests.map((t) => ({ name: t.name, station: t.station, subCategory: t.subCategory }))),
+      },
+    };
+  } catch (err: unknown) {
+    return { success: false as const, error: toActionError(err, "Could not load the slip.") };
   }
 }

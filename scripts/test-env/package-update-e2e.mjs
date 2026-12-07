@@ -76,7 +76,9 @@ check("Camp 1's test list = the package now", sorted(snap1) === sorted(["srv_vit
 check("On-site person got the ECG desk (pending)", (await desks("cmp_pk1", "PK1-ON")).includes("ECG"), JSON.stringify(await desks("cmp_pk1", "PK1-ON")));
 check("…and their pending Vision desk went away", !(await desks("cmp_pk1", "PK1-ON")).includes("VISION_SCREENING"), JSON.stringify(await desks("cmp_pk1", "PK1-ON")));
 check("Person who already left is NOT changed (no ECG)", !(await desks("cmp_pk1", "PK1-OUT")).includes("ECG") && !(await tests("cmp_pk1", "PK1-OUT") ?? []).includes("srv_ecg"), JSON.stringify([await desks("cmp_pk1", "PK1-OUT"), await tests("cmp_pk1", "PK1-OUT")]));
-check("Own-list person: + ECG, – Vision", sorted(await tests("cmp_pk1", "PK1-OWN")) === sorted(["srv_vitals", "srv_doctor_exam", "srv_ecg"]), JSON.stringify(await tests("cmp_pk1", "PK1-OWN")));
+// 0030 switches the old combined doctor card off; an import never gives anyone a switched-off test.
+const docOn = (await q(`select is_active from services where id='srv_doctor_exam'`))[0]?.is_active;
+check("Own-list person: + ECG, – Vision", sorted(await tests("cmp_pk1", "PK1-OWN")) === sorted(["srv_vitals", ...(docOn ? ["srv_doctor_exam"] : []), "srv_ecg"]), JSON.stringify(await tests("cmp_pk1", "PK1-OWN")));
 r = await call("clinical-actions.receptionCheckIn", [{ employeeId: await id("cmp_pk1", "PK1-PRE"), campId: "cmp_pk1", heightCm: "170", weightKg: "70", expectNew: true }], rec, "/reception");
 check("Not-yet-checked-in person gets ECG at check-in", (await desks("cmp_pk1", "PK1-PRE")).includes("ECG"), JSON.stringify([r.value, await desks("cmp_pk1", "PK1-PRE")]));
 const logged = (await q(`select count(*)::int n from visit_test_changes where camp_id='cmp_pk1' and source='PACKAGE_UPDATE'`))[0].n;
@@ -153,6 +155,39 @@ await q(`update clients set specialist_defaults = coalesce(specialist_defaults,'
 sq = await call("specialist-actions.getSpecialistQueue", [], specCookie, "/specialist");
 const sqRow = (sq.value ?? []).find((x) => x.station === dd.code && x.employeeId === dk1);
 check("…once the doctor is chosen for the client, the desk's report is in the specialist's list with its files", Boolean(sqRow) && (sqRow.result?.files?.length ?? 0) >= 1, JSON.stringify(sq.value).slice(0, 300));
+
+// ---- 0030 (owner 05-12-2026): doctor cards + one clean Blood Group test
+{
+  const sv = await q(`select code, is_active a, id from services where code in ('SRV_FIELD_EXAM','SRV_OFFICE_REVIEW','SRV_DOC_EXAM','SRV_BLOOD_GROUP')`);
+  const by = Object.fromEntries(sv.map((x) => [x.code, x]));
+  check("0030: Field doctor + Office doctor cards active, old combined doctor card off, Blood Group test there",
+    by.SRV_FIELD_EXAM?.a && by.SRV_OFFICE_REVIEW?.a && by.SRV_DOC_EXAM && !by.SRV_DOC_EXAM.a && by.SRV_BLOOD_GROUP?.a, JSON.stringify(sv));
+  // run 0030 again now (it is re-runnable): an earlier step here saved pkg_testA with the old doctor card
+  const sql0030 = fs.readFileSync(root + "/src/db/sql/0030_doctor_cards_blood_group.sql", "utf8").split(/\r?\n/).filter((l) => !l.trim().startsWith("--")).join("\n");
+  for (const st of sql0030.split(/;\s*(?:\n|$)/).map((x) => x.trim()).filter(Boolean)) await q(st);
+  const pk = (await q(`select active_service_ids s from client_packages where id='pkg_testA'`))[0].s;
+  check("0030: a package with the old doctor card now has both new cards (same desks)", pk.includes(by.SRV_FIELD_EXAM.id) && pk.includes(by.SRV_OFFICE_REVIEW.id) && !pk.includes(by.SRV_DOC_EXAM.id), JSON.stringify(pk));
+  r = await call("client-actions.createClientWithPackage", [{ name: "TEST Doc Card Co", agenciesList: [], packageName: "Basic", selectedServiceIds: ["srv_vitals"] }], sa, "/clients");
+  const np = (await q(`select p.active_service_ids s, p.optional_service_ids o from client_packages p join clients c on c.id=p.client_id where c.name='TEST Doc Card Co'`))[0];
+  check("0030: a package saved without the Office doctor still gets it (reports can always be signed)", r.value?.success !== false && np?.s?.includes(by.SRV_OFFICE_REVIEW.id) && !np?.s?.includes(by.SRV_FIELD_EXAM.id), JSON.stringify([r.value, np]));
+  // Blood Group test at the lab: the person's only lab test
+  const lab = await login("lab@test.vyora.local");
+  await q(`update employees set assigned_service_ids = coalesce(assigned_service_ids,'[]'::jsonb) || jsonb_build_array($2::text), blood_group = null, declared_blood_group = 'B+' where id=$1`, [dk1, by.SRV_BLOOD_GROUP.id]);
+  await q(`insert into station_checklist (id, employee_id, camp_id, station, arrival_status, is_locked) values ('chk_bg_dk1', $1, 'cmp_dk', 'PATHOLOGY_LAB', 'PENDING', false) on conflict do nothing`, [dk1]);
+  await wait(1200);
+  await call("diagnostic-actions.markDiagnosticArrived", [dk1, "cmp_dk", "PATHOLOGY_LAB"], lab, "/lab");
+  const lq = await call("diagnostic-actions.getLabQueue", ["cmp_dk", { search: "Dk Person", limit: 10 }], lab, "/lab");
+  const row = (lq.value ?? []).find((x) => x.employeeId === dk1);
+  check("Blood Group test shows at the lab for this person", (row?.labTests ?? []).some((t) => t.code === "SRV_BLOOD_GROUP"), JSON.stringify(row?.labTests));
+  const save = (bg) => call("diagnostic-actions.saveLabPathologyResult", [{ employeeId: dk1, campId: "cmp_dk", ...(bg !== undefined ? { bloodGroup: bg } : {}), labValues: {}, findingsSummary: "", isAbnormal: false, extractedViaOcr: false }], lab, "/lab");
+  r = await save(undefined);
+  check("Blood Group in the package: saving without it is refused", r.value?.success === false && /blood group/i.test(r.value?.error ?? ""), JSON.stringify(r.value));
+  r = await save("X+");
+  check("…a wrong blood group is refused", r.value?.success === false, JSON.stringify(r.value));
+  r = await save("b positive");
+  const bgNow = (await q(`select blood_group b, blood_group_mismatch m from employees where id=$1`, [dk1]))[0];
+  check("…'b positive' is saved as 'B +ve' (only lab test → still saves) and matches the declared B+", r.value?.success === true && bgNow.b === "B +ve" && bgNow.m === false, JSON.stringify([r.value, bgNow]));
+}
 
 // ---- B1: Admin → Users shows each person's camps; B2: camp ZIP in parts (04-12-2026)
 r = await call("camp-staff-actions.assignStaffToCamp", [{ campId: "cmp_dk", userIds: ["usr_t_nurse"] }], sa, "/admin/users");

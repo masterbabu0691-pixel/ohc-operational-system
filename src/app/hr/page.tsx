@@ -25,17 +25,20 @@ import {
   Users,
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
-import { getHrDashboard, getHrEmployees, getMyHrMessages, getVyoraContact, sendHrMessage } from "@/actions/hr-actions";
+import { getHrDashboard, getHrEmployees, getHrProgress, getMyHrMessages, getVyoraContact, sendHrMessage } from "@/actions/hr-actions";
 import { notify } from "@/lib/notify";
 import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { CampZipButtons } from "@/components/shared/CampZipButtons";
+import { HrEditEmployeeButton } from "@/components/hr/HrEditEmployeeButton";
+import { listEmployeeDetailRequests } from "@/actions/hr-edit-actions";
 import { getEmployeeTestsForClient, listTestChangeRequests, requestTestChange } from "@/actions/visit-test-actions";
 
 type Dash = Extract<Awaited<ReturnType<typeof getHrDashboard>>, { clientList: unknown }>;
 type Emp = Awaited<ReturnType<typeof getHrEmployees>>["rows"][number];
 type Contact = NonNullable<Awaited<ReturnType<typeof getVyoraContact>>>;
 type Msg = Awaited<ReturnType<typeof getMyHrMessages>>[number];
-type Section = "overview" | "employees" | "shifts" | "followups" | "downloads" | "contact";
+type Section = "overview" | "employees" | "agencies" | "shifts" | "followups" | "downloads" | "contact";
+type Progress = Awaited<ReturnType<typeof getHrProgress>>;
 
 const FIT_LABEL: Record<string, string> = { FIT: "Fit", FIT_WITH_CONDITION: "Fit with condition", TEMPORARILY_UNFIT_FOLLOW_UP: "Follow-up", UNFIT: "Unfit" };
 const FIT_COLOR: Record<string, string> = { FIT: "#10b981", FIT_WITH_CONDITION: "#f59e0b", TEMPORARILY_UNFIT_FOLLOW_UP: "#6366f1", UNFIT: "#ef4444" };
@@ -107,6 +110,7 @@ export default function HrDashboardPage() {
   const menu: { key: Section; label: string; icon: React.ElementType }[] = [
     { key: "overview", label: "Overview", icon: LayoutDashboard },
     { key: "employees", label: "Employees", icon: Users },
+    { key: "agencies", label: "Agencies", icon: Building2 },
     { key: "shifts", label: "Shifts", icon: Clock3 },
     ...(hidden ? [] : [{ key: "followups" as Section, label: "Follow-ups", icon: Stethoscope }]),
     { key: "downloads", label: "Downloads", icon: Download },
@@ -274,9 +278,11 @@ export default function HrDashboardPage() {
           {dash?.client && section === "employees" && (
             <>
               {!isAdmin && <MyTestRequests />}
-              <EmployeesSection clientId={clientId} campId={campId} hidden={hidden} />
+              {!isAdmin && <MyDetailRequests />}
+              <EmployeesSection clientId={clientId} campId={campId} hidden={hidden} canEdit={!isAdmin} />
             </>
           )}
+          {dash?.client && section === "agencies" && <AgenciesSection clientId={clientId} campId={campId} company={dash.client.name} />}
           {dash?.client && section === "shifts" &&
             (campId ? (
               <ShiftMonitor campId={campId} />
@@ -304,34 +310,81 @@ export default function HrDashboardPage() {
   );
 }
 
-function EmployeesSection({ clientId, campId, hidden }: { clientId: string; campId: string; hidden: boolean }) {
+function EmployeesSection({ clientId, campId, hidden, canEdit }: { clientId: string; campId: string; hidden: boolean; canEdit: boolean }) {
   const [rows, setRows] = useState<Emp[]>([]);
   const [more, setMore] = useState(false);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"all" | "pending" | "ready" | "followup">("all");
   const [loading, setLoading] = useState(false);
+  // 07-12-2026: where each person is still pending + agency filter
+  const [agencyId, setAgencyId] = useState("");
+  const [pendingAt, setPendingAt] = useState("");
+  const [progress, setProgress] = useState<Progress | null>(null);
+  useEffect(() => {
+    getHrProgress({ clientId: clientId || null, campId: campId || null }).then(setProgress);
+  }, [clientId, campId]);
+  const query = useMemo(() => ({ clientId: clientId || null, campId: campId || null, search, status, agencyId: agencyId || null, pendingAt: pendingAt || null }), [clientId, campId, search, status, agencyId, pendingAt]);
   const load = useCallback(
     async (offset = 0) => {
       setLoading(true);
-      const r = await getHrEmployees({ clientId: clientId || null, campId: campId || null, search, status, offset });
+      const r = await getHrEmployees({ ...query, offset });
       setRows((prev) => (offset ? [...prev, ...r.rows] : r.rows));
       setMore(r.more);
       setLoading(false);
     },
-    [clientId, campId, search, status]
+    [query]
   );
   useEffect(() => {
     const tm = setTimeout(() => load(0), 300);
     return () => clearTimeout(tm);
   }, [load]);
+  const downloadExcel = async () => {
+    const r = await getHrEmployees({ ...query, limit: 5000 });
+    const XLSX = await import("xlsx");
+    const sheet = XLSX.utils.json_to_sheet(
+      r.rows.map((e) => ({
+        "Emp code": e.empCode ?? "",
+        Name: e.name,
+        UHID: e.uhid ?? "",
+        Department: e.department ?? "",
+        Agency: e.agency ?? "Direct Payroll",
+        "Checked in": e.checkedIn ? "Yes" : "No",
+        "Pending at": e.checkedIn ? e.pending.map((p) => p.label).join(", ") : "Not checked in",
+        Report: e.signed ? "Ready" : "Pending",
+      }))
+    );
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet, "Employees");
+    XLSX.writeFile(wb, `employees_pending_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
 
   return (
     <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-lg shadow-slate-200/60 border border-slate-100 space-y-3">
-      <div className="flex flex-col sm:flex-row gap-2">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, employee code, UHID, department" className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </div>
+        <select value={pendingAt} onChange={(e) => setPendingAt(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white" title="Show people still pending at this desk">
+          <option value="">Pending at: any desk</option>
+          <option value="not_checked_in">Not checked in yet</option>
+          {(progress?.desks ?? []).map((d) => (
+            <option key={d.station} value={d.station}>
+              Pending at {d.label} ({d.pending})
+            </option>
+          ))}
+        </select>
+        <select value={agencyId} onChange={(e) => setAgencyId(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
+          <option value="">All agencies</option>
+          {(progress?.agencies ?? []).map((a) => (
+            <option key={a.agencyId} value={a.agencyId}>
+              {a.agency} ({a.total})
+            </option>
+          ))}
+        </select>
+        <button onClick={downloadExcel} className="px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-[#002642] inline-flex items-center gap-1.5 justify-center" title="This list as Excel">
+          <FileSpreadsheet className="w-4 h-4" /> Excel
+        </button>
         <div className="flex gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold overflow-x-auto">
           {(["all", "ready", "pending", ...(hidden ? [] : ["followup"])] as const).map((s) => (
             <button key={s} onClick={() => setStatus(s as typeof status)} className={`px-3 py-1.5 rounded-lg whitespace-nowrap ${status === s ? "bg-white text-[#002642] shadow" : "text-slate-500"}`}>
@@ -345,7 +398,17 @@ function EmployeesSection({ clientId, campId, hidden }: { clientId: string; camp
           <div key={e.id} className="py-3 flex flex-col sm:flex-row sm:items-center gap-2">
             <div className="flex-1 min-w-0">
               <div className="text-sm font-bold text-[#002642] break-words">{e.name}</div>
-              <div className="text-[11px] text-slate-400">{[e.empCode, e.department, e.uhid].filter(Boolean).join(" · ")}</div>
+              <div className="text-[11px] text-slate-400">{[e.empCode, e.department, e.agency ?? "Direct Payroll", e.uhid].filter(Boolean).join(" · ")}</div>
+              {e.checkedIn && e.pending.length > 0 && (
+                <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                  <span className="font-bold text-amber-700">Pending at:</span>
+                  {e.pending.map((p) => (
+                    <span key={p.station} className={`px-1.5 py-0.5 rounded-md font-bold ${p.station === "PATHOLOGY_LAB" || p.station === "OFFICE_DOCTOR_REVIEW" ? "bg-slate-100 text-slate-600" : "bg-amber-50 text-amber-800 border border-amber-200"}`}>
+                      {p.label}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {!e.checkedIn ? (
@@ -357,6 +420,7 @@ function EmployeesSection({ clientId, campId, hidden }: { clientId: string; camp
               )}
               {e.fitness && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white" style={{ background: FIT_COLOR[e.fitness] ?? "#64748b" }}>{FIT_LABEL[e.fitness] ?? e.fitness}</span>}
               {e.validTill && <span className="text-[10px] text-slate-400">valid till {d(e.validTill)}</span>}
+              {canEdit && <HrEditEmployeeButton employeeId={e.id} name={e.name} onSaved={() => load(0)} />}
               {!e.signed && <TestRequestButton employeeId={e.id} name={e.name} />}
               {e.signed && (
                 <>
@@ -377,6 +441,81 @@ function EmployeesSection({ clientId, campId, hidden }: { clientId: string; camp
         <button onClick={() => load(rows.length)} disabled={loading} className="w-full py-2 rounded-xl border border-slate-200 text-sm font-bold text-[#002642]">
           {loading ? "Loading…" : "Show more"}
         </button>
+      )}
+    </div>
+  );
+}
+
+/** Agency-wise progress (owner 07-12-2026): per agency how many came, finished the camp desks, are still pending. */
+function AgenciesSection({ clientId, campId, company }: { clientId: string; campId: string; company: string }) {
+  const [p, setP] = useState<Progress | null>(null);
+  useEffect(() => {
+    setP(null);
+    getHrProgress({ clientId: clientId || null, campId: campId || null }).then(setP);
+  }, [clientId, campId]);
+  const rows = p?.agencies ?? [];
+  const sum = rows.reduce((a, r) => ({ total: a.total + r.total, checkedIn: a.checkedIn + r.checkedIn, campDone: a.campDone + r.campDone, deskPending: a.deskPending + r.deskPending, notCheckedIn: a.notCheckedIn + r.notCheckedIn, signed: a.signed + r.signed }), { total: 0, checkedIn: 0, campDone: 0, deskPending: 0, notCheckedIn: 0, signed: 0 });
+  const excel = async () => {
+    const XLSX = await import("xlsx");
+    const wb = XLSX.utils.book_new();
+    const line = (r: Omit<(typeof rows)[number], "agencyId" | "agency"> & { agency: string }) => ({ Agency: r.agency, Total: r.total, "Checked in": r.checkedIn, "Camp desks done": r.campDone, "Still at desks": r.deskPending, "Not checked in": r.notCheckedIn, "Report ready": r.signed });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...rows.map(line), line({ ...sum, agency: "TOTAL" })]), "Agencies");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet((p?.desks ?? []).map((d) => ({ Desk: d.label, "People pending": d.pending }))), "Pending per desk");
+    XLSX.writeFile(wb, `agencies_${company.replace(/[^A-Za-z0-9]+/g, "_")}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+  if (!p) return <div className="p-6 text-center text-sm text-slate-400">Loading…</div>;
+  return (
+    <div className="space-y-4">
+      <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-lg shadow-slate-200/60 border border-slate-100">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <h3 className="font-black text-[#002642]">Agency-wise progress</h3>
+          <button onClick={excel} className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-[#002642] inline-flex items-center gap-1.5">
+            <FileSpreadsheet className="w-4 h-4" /> Excel
+          </button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-500 border-b border-slate-200">
+                <th className="py-2 pr-2">Agency / contractor</th>
+                <th className="py-2 px-2 text-right">Total</th>
+                <th className="py-2 px-2 text-right">Checked in</th>
+                <th className="py-2 px-2 text-right">Camp done</th>
+                <th className="py-2 px-2 text-right">Still at desks</th>
+                <th className="py-2 px-2 text-right">Not came</th>
+                <th className="py-2 pl-2 text-right">Report ready</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {[...rows, { ...sum, agency: "TOTAL", agencyId: "__total" }].map((r) => (
+                <tr key={r.agencyId} className={r.agencyId === "__total" ? "font-black text-[#002642] bg-slate-50" : ""}>
+                  <td className="py-2 pr-2 font-semibold">{r.agency}</td>
+                  <td className="py-2 px-2 text-right">{r.total}</td>
+                  <td className="py-2 px-2 text-right">{r.checkedIn}</td>
+                  <td className="py-2 px-2 text-right text-emerald-700">{r.campDone}</td>
+                  <td className="py-2 px-2 text-right text-amber-700">{r.deskPending}</td>
+                  <td className="py-2 px-2 text-right text-slate-500">{r.notCheckedIn}</td>
+                  <td className="py-2 pl-2 text-right">{r.signed}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows.length === 0 && <p className="py-4 text-center text-sm text-slate-400">No employees yet.</p>}
+      </div>
+      {(p.desks ?? []).length > 0 && (
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-lg shadow-slate-200/60 border border-slate-100">
+          <h3 className="font-black text-[#002642] mb-3">Pending per desk (checked-in people)</h3>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+            {p.desks.map((d) => (
+              <div key={d.station} className="rounded-xl border border-slate-200 p-3">
+                <div className="text-[11px] text-slate-500 font-semibold">{d.label}</div>
+                <div className="text-xl font-black text-amber-700">{d.pending}</div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-2">Lab report and Doctor sign-off are done after the camp. To see who is pending at a desk: Employees → &quot;Pending at&quot;.</p>
+        </div>
       )}
     </div>
   );
@@ -565,7 +704,7 @@ function TestRequestButton({ employeeId, name }: { employeeId: string; name: str
     const r = await requestTestChange({ employeeId, serviceId: t.id, action: t.has ? "REMOVE" : "ADD", note });
     setBusy(false);
     if (!r.success) return alert(r.error);
-    notify(`Request sent: ${t.has ? "remove" : "add"} ${t.name} for ${name}. Vyora will confirm.`, { title: "Sent", scrollTop: false });
+    notify(r.success && "applied" in r && r.applied ? `Done: ${t.has ? "removed" : "added"} ${t.name} for ${name}.` : `Request sent: ${t.has ? "remove" : "add"} ${t.name} for ${name}. Vyora will confirm.`, { title: "Sent", scrollTop: false });
     setOpen(false);
     setPick("");
     setNote("");
@@ -616,6 +755,31 @@ function MyTestRequests() {
         <div key={r.id} className="flex items-center justify-between gap-2 text-xs border-b border-slate-100 py-1.5">
           <span className="min-w-0 break-words">
             {r.action === "ADD" ? "Add" : "Remove"} <b>{r.testName}</b> – {r.employeeName} ({r.empCode})
+          </span>
+          <span className={`shrink-0 px-2 py-0.5 rounded-full font-bold ${r.status === "OPEN" ? "bg-amber-100 text-amber-700" : r.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+            {r.status === "OPEN" ? "Waiting" : r.status === "APPROVED" ? "Approved" : "Rejected"}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** HR's own requests to change employee details (07-12-2026) and what Vyora decided. */
+function MyDetailRequests() {
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof listEmployeeDetailRequests>>>([]);
+  useEffect(() => {
+    listEmployeeDetailRequests("all").then(setRows);
+  }, []);
+  if (!rows.length) return null;
+  return (
+    <div className="bg-white rounded-2xl p-4 shadow-lg shadow-slate-200/60 border border-slate-100 space-y-2">
+      <div className="text-sm font-black text-[#002642]">Your detail-change requests</div>
+      {rows.slice(0, 20).map((r) => (
+        <div key={r.id} className="flex items-start justify-between gap-2 text-xs border-b border-slate-100 py-1.5">
+          <span className="min-w-0 break-words">
+            <b>{r.employeeName}</b> ({r.empCode}): {r.lines.map((l) => `${l.field} → ${l.to}`).join(", ")}
+            {r.status === "REJECTED" && r.decisionNote ? <span className="block text-rose-700">Reason: {r.decisionNote}</span> : null}
           </span>
           <span className={`shrink-0 px-2 py-0.5 rounded-full font-bold ${r.status === "OPEN" ? "bg-amber-100 text-amber-700" : r.status === "APPROVED" ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
             {r.status === "OPEN" ? "Waiting" : r.status === "APPROVED" ? "Approved" : "Rejected"}

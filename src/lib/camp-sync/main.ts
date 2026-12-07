@@ -241,7 +241,9 @@ export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTa
   for (const [t, list] of Object.entries(tables) as [UploadTable, Row[]][]) {
     for (const r of list ?? []) {
       if (t === "persons") continue;
-      if (t === "client_employees") {
+      if (t === "agencies") {
+        if (r.client_id !== camp.clientId) throw new SyncError(403, "An agency belongs to another company.");
+      } else if (t === "client_employees") {
         if (r.client_id !== camp.clientId) throw new SyncError(403, "A person link belongs to another company.");
       } else if (r.camp_id !== link.campId) {
         throw new SyncError(403, `A ${t} row belongs to another camp.`);
@@ -268,6 +270,12 @@ export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTa
     // Offline camp safety (04-12-2026): what the Lab / Office Doctor changed ONLINE meanwhile is never overwritten.
     if (tables.employees?.length) tables.employees = await keepOnlineEdits(tx, tables.employees);
     if (tables.station_checklist?.length) tables.station_checklist = await keepOnlineDesks(tx, link.campId, tables.station_checklist);
+    // Agencies from the laptop are only ADDED (a name changed online is never overwritten by the laptop).
+    if (tables.agencies?.length) {
+      const ids = tables.agencies.map((r) => String(r.id));
+      const online = new Set((await rows<{ id: string }>(sql`select id from agencies where id in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`, tx)).map((r) => r.id));
+      tables.agencies = tables.agencies.filter((r) => !online.has(String(r.id)));
+    }
     for (const t of UPLOAD_TABLES) {
       const list = tables[t];
       if (list?.length) counts[t] = await upsertRows(tx, t, list);

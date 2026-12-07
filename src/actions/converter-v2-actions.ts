@@ -6,7 +6,7 @@
 import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
-import { camps, clientPackages, clients, converterProjects, services, systemSettings } from "@/db/schema";
+import { camps, clientPackages, clients, converterProjects, employees, services, systemSettings } from "@/db/schema";
 import { requireUserOrPermission } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { loadCms } from "@/lib/cms-store";
@@ -42,7 +42,7 @@ export async function getConverterV2Setup(clientId: string) {
     const [pkg, all, campRows, cms, prof, wordsRow] = await Promise.all([
       db.select().from(clientPackages).where(eq(clientPackages.clientId, clientId)).limit(1),
       db.select({ id: services.id, name: services.name, code: services.code, station: services.station, subCategory: services.subCategory }).from(services).where(eq(services.isActive, true)),
-      db.select({ id: camps.id, name: camps.name, location: camps.location, status: camps.status, startDate: camps.startDate, createdAt: camps.createdAt }).from(camps).where(eq(camps.clientId, clientId)).orderBy(camps.createdAt, camps.id),
+      db.select({ id: camps.id, name: camps.name, location: camps.location, status: camps.status, startDate: camps.startDate, createdAt: camps.createdAt, snapshot: camps.configSnapshot }).from(camps).where(eq(camps.clientId, clientId)).orderBy(camps.createdAt, camps.id),
       loadCms(),
       db.select({ v: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, profileKey(clientId))).limit(1),
       db.select({ v: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, "converter_test_words")).limit(1),
@@ -58,7 +58,7 @@ export async function getConverterV2Setup(clientId: string) {
         selectedOnly: Boolean(p?.optionalServiceIds?.includes(s.id)),
       })),
       // camp number within this client (for temporary codes NOCODE-C07-…); deleted camps keep their number
-      camps: campRows.map((c, i) => ({ id: c.id, name: c.name, location: c.location, status: c.status, startDate: c.startDate, no: i + 1 })).filter((c) => c.status !== "DELETED"),
+      camps: campRows.map((c, i) => ({ id: c.id, name: c.name, location: c.location, status: c.status, startDate: c.startDate, no: i + 1, serviceIds: c.snapshot?.serviceIds ?? [], optionalServiceIds: c.snapshot?.optionalServiceIds ?? [] })).filter((c) => c.status !== "DELETED"),
       words: cms.converterWords,
       employeeTypes: cms.employeeTypes,
       profile: ((prof[0]?.v as ConverterV2Profile | undefined) ?? { columns: {}, sheets: {} }) as ConverterV2Profile,
@@ -160,5 +160,31 @@ export async function deleteConverterProject(id: string) {
     return { success: true as const };
   } catch (err) {
     return { success: false as const, error: toActionError(err) };
+  }
+}
+
+/**
+ * 07-12-2026 (Silox camp: zinc went to 597 of 613 although the file marked 35): the file gives a test per person,
+ * but in this camp the test is "for everyone". Make it "selected only" for the camp (and the client contract), so the
+ * file decides who gets it. Only before anybody is checked in at that camp.
+ */
+export async function makeCampTestSelectedOnly(input: { campId: string; serviceId: string }) {
+  try {
+    const user = await requireUserOrPermission([], PERM);
+    const camp = (await db.select({ id: camps.id, clientId: camps.clientId, packageId: camps.packageId, snapshot: camps.configSnapshot, offline: camps.offlineLinkId }).from(camps).where(eq(camps.id, input.campId)).limit(1))[0];
+    if (!camp?.snapshot) throw new ValidationError("Camp not found.");
+    if (camp.offline) throw new ValidationError("This camp is on a camp laptop – change it after the camp is finished there.");
+    if (!camp.snapshot.serviceIds.includes(input.serviceId)) throw new ValidationError("This test is not in the camp.");
+    const checked = await db.select({ id: employees.id }).from(employees).where(and(eq(employees.campId, camp.id), eq(employees.checkInStatus, "CHECKED_IN"))).limit(1);
+    if (checked.length) throw new ValidationError("People are already checked in at this camp – change the test in Client Management (contract) and update the camp from there.");
+    const optional = Array.from(new Set([...(camp.snapshot.optionalServiceIds ?? []), input.serviceId]));
+    await db.update(camps).set({ configSnapshot: { ...camp.snapshot, optionalServiceIds: optional } }).where(eq(camps.id, camp.id));
+    const pkg = (await db.select({ id: clientPackages.id, optional: clientPackages.optionalServiceIds }).from(clientPackages).where(eq(clientPackages.id, camp.packageId)).limit(1))[0];
+    if (pkg) await db.update(clientPackages).set({ optionalServiceIds: Array.from(new Set([...(pkg.optional ?? []), input.serviceId])) }).where(eq(clientPackages.id, pkg.id));
+    const srv = (await db.select({ name: services.name }).from(services).where(eq(services.id, input.serviceId)).limit(1))[0];
+    await writeAudit(user, { action: "CAMP_TEST_MADE_SELECTED_ONLY", entityType: "CAMP", entityId: camp.id, newState: { test: srv?.name ?? input.serviceId, via: "converter" } });
+    return { success: true as const, optionalServiceIds: optional };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err, "Could not change the test.") };
   }
 }

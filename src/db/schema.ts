@@ -103,6 +103,10 @@ export const clients = pgTable("clients", {
   printDoj: boolean("print_doj").default(false).notNull(),
   // 0027: shift-wise monitoring – reception picks the duty shift at check-in; shift view per shift.
   shiftMonitoring: boolean("shift_monitoring").default(false).notNull(),
+  // 0031: reception check-in slip settings (src/lib/checkin-slip.ts; empty = defaults).
+  slipSettings: jsonb("slip_settings").$type<Record<string, unknown>>().default({}).notNull(),
+  // 0031: client HR may edit employee details directly (otherwise HR sends a request).
+  hrCanEditEmployees: boolean("hr_can_edit_employees").default(false).notNull(),
   // Specialist sign-off: which tests need it for this client and the default specialist per test
   // { [station]: specialistUserId }. A camp can override (camps.specialist_assignments).
   specialistDefaults: jsonb("specialist_defaults").$type<Record<string, string>>().default({}).notNull(),
@@ -952,4 +956,26 @@ export const testChangeRequests = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => ({ statusIdx: index("test_change_requests_status_idx").on(t.status, t.clientId) })
+);
+
+// 0031: client HR asks to change employee details (when the client has no direct HR editing).
+export const employeeDetailRequests = pgTable(
+  "employee_detail_requests",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").references(() => clients.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    /** { field: { from, to } } */
+    changes: jsonb("changes").$type<Record<string, { from: unknown; to: unknown }>>().notNull(),
+    note: text("note"),
+    status: text("status").default("OPEN").notNull(), // OPEN | APPROVED | REJECTED
+    requestedById: text("requested_by_id").notNull(),
+    requestedByName: text("requested_by_name").notNull(),
+    decidedByName: text("decided_by_name"),
+    decisionNote: text("decision_note"),
+    decidedAt: timestamp("decided_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => ({ statusIdx: index("employee_detail_requests_status_idx").on(t.status, t.clientId) })
 );
