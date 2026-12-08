@@ -20,6 +20,7 @@ export function ReportCoverage({ campId, refreshKey }: { campId: string; refresh
   const [onlyMissing, setOnlyMissing] = useState(true);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(true);
+  const [test, setTest] = useState(""); // click a test box → only people who still miss that test (e.g. Zinc)
   const load = async () => {
     if (!campId) return;
     setLoading(true);
@@ -35,8 +36,8 @@ export function ReportCoverage({ campId, refreshKey }: { campId: string; refresh
   const checkedIn = rows.filter((r) => r.checkedIn);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return checkedIn.filter((r) => (!onlyMissing || r.items.some((i) => i.status !== "done" && i.status !== "na")) && (!s || `${r.code} ${r.name} ${r.agency}`.toLowerCase().includes(s)));
-  }, [checkedIn, onlyMissing, q]);
+    return checkedIn.filter((r) => (!test || r.items.some((i) => i.label === test && i.status !== "done" && i.status !== "na")) && (!onlyMissing || r.items.some((i) => i.status !== "done" && i.status !== "na")) && (!s || `${r.code} ${r.name} ${r.agency}`.toLowerCase().includes(s)));
+  }, [checkedIn, onlyMissing, q, test]);
   // per test: how many need it / have it
   const totals = useMemo(() => {
     const t = new Map<string, { need: number; done: number }>();
@@ -68,15 +69,16 @@ export function ReportCoverage({ campId, refreshKey }: { campId: string; refresh
         <>
           <div className="flex flex-wrap gap-2 text-xs">
             {totals.map(([l, t]) => (
-              <span key={l} className={`px-2 py-1 rounded-lg border font-bold ${t.done === t.need ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-amber-50 border-amber-200 text-amber-800"}`}>
+              <button key={l} onClick={() => setTest((x) => (x === l ? "" : l))} title="Show only people who still miss this test" className={`px-2 py-1 rounded-lg border font-bold ${test === l ? "ring-2 ring-[#002642]" : ""} ${t.done === t.need ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-amber-50 border-amber-200 text-amber-800"}`}>
                 {l}: {t.done}/{t.need}
-              </span>
+              </button>
             ))}
           </div>
           <div className="flex flex-wrap gap-2 items-center text-xs">
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search code / name / agency" className="px-2 py-1.5 border border-slate-300 rounded-lg" />
             <label className="inline-flex items-center gap-1 font-semibold"><input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} /> Only people with something missing</label>
             <span className="text-slate-500">{shown.length} of {checkedIn.length} checked-in employees</span>
+            {test && <button onClick={() => setTest("")} className="font-bold text-rose-700 underline">Missing {test} only · show all</button>}
           </div>
           <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 text-xs">
             {shown.slice(0, 500).map((r) => (
