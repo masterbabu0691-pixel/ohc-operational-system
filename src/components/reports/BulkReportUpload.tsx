@@ -65,11 +65,12 @@ async function sha256(file: File): Promise<string> {
 }
 
 /** Status shown in the table (one word or two). */
-function statusOf(it: Item, lab: boolean): { label: string; tone: string; group: "matched" | "unmatched" | "conflict" | "duplicate" | "failed" | "uploaded" | "waiting" } {
+function statusOf(it: Item, lab: boolean, done?: (id: string) => boolean): { label: string; tone: string; group: "matched" | "unmatched" | "conflict" | "duplicate" | "failed" | "uploaded" | "waiting" | "already" } {
   if (it.state === "saved") return { label: "Uploaded", tone: "bg-emerald-600 text-white", group: "uploaded" };
   if (it.state === "duplicate") return { label: "Duplicate", tone: "bg-slate-300 text-slate-800", group: "duplicate" };
   if (it.state === "failed") return { label: "Failed", tone: "bg-rose-600 text-white", group: "failed" };
   if (it.state === "selected" || it.state === "reading") return { label: it.state === "reading" ? "Reading…" : "Not analyzed", tone: "bg-slate-100 text-slate-600", group: "waiting" };
+  if (it.state === "ready" && it.match?.employeeId && done?.(it.match.employeeId)) return { label: "Already saved", tone: "bg-slate-200 text-slate-700", group: "already" };
   const s = it.match?.status;
   if (s === "SURE") return { label: "Verified match", tone: "bg-emerald-100 text-emerald-800", group: "matched" };
   if (s === "CONFLICT") return { label: "Conflict", tone: "bg-rose-100 text-rose-800", group: "conflict" };
@@ -307,7 +308,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
         "Matched by": it.match?.rule ?? "",
         Employee: it.chosen ? personName(it.chosen) : "",
         Station: stations.find((s) => s.station === station)?.label ?? station,
-        Status: statusOf(it, lab).label,
+        Status: statusOf(it, lab, alreadyDone).label,
         Reason: it.error || it.match?.reason || "",
       }))
     );
@@ -317,7 +318,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   };
 
   const groups = items.reduce<Record<string, number>>((a, it) => {
-    const g = statusOf(it, lab).group;
+    const g = statusOf(it, lab, alreadyDone).group;
     a[g] = (a[g] ?? 0) + 1;
     return a;
   }, {});
@@ -386,11 +387,12 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
 
       {items.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-          <div className="grid grid-cols-3 sm:grid-cols-7 gap-2 text-center text-xs">
+          <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 text-center text-xs">
             {[
               ["total", "Total", items.length, "text-[#002642]"],
               ["matched", "Matched", groups.matched ?? 0, "text-emerald-700"],
               ["uploaded", "Uploaded", groups.uploaded ?? 0, "text-emerald-700"],
+              ["already", "Already saved", groups.already ?? 0, "text-slate-600"],
               ["unmatched", "Unmatched", groups.unmatched ?? 0, "text-amber-700"],
               ["conflict", "Conflict", groups.conflict ?? 0, "text-rose-700"],
               ["duplicate", "Duplicate", groups.duplicate ?? 0, "text-slate-600"],
@@ -428,8 +430,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 align-top">
-                {items.filter((it) => show === "total" || statusOf(it, lab).group === show).map((it) => {
-                  const st = statusOf(it, lab);
+                {items.filter((it) => show === "total" || statusOf(it, lab, alreadyDone).group === show).map((it) => {
+                  const st = statusOf(it, lab, alreadyDone);
                   const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
                   const opts = Array.from(new Set([...(it.match?.suggestions ?? []), ...(it.match?.employeeId ? [it.match.employeeId] : []), ...(it.chosen ? [it.chosen] : [])]));
                   const why = blocker(it, false);
