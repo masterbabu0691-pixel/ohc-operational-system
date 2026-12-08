@@ -444,17 +444,13 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                       <td className="py-2 px-2 text-slate-500">{it.match?.rule || "–"}</td>
                       <td className="py-2 px-2 min-w-[200px]">
                         {it.state === "ready" ? (
-                          <select value={it.chosen} onChange={(e) => choose(it, e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg bg-white">
-                            <option value="">— choose (manual verification) —</option>
-                            {opts.map((id) => (
-                              <option key={id} value={id}>{personName(id)}</option>
-                            ))}
-                            <optgroup label="All employees at this station">
-                              {candidates.filter((c) => !opts.includes(c.id)).map((c) => (
-                                <option key={c.id} value={c.id}>{c.code} – {c.name}</option>
-                              ))}
-                            </optgroup>
-                          </select>
+                          <PersonPicker
+                            value={it.chosen}
+                            suggestions={opts}
+                            candidates={candidates}
+                            label={personName}
+                            onPick={(id) => choose(it, id)}
+                          />
                         ) : it.chosen ? (
                           personName(it.chosen)
                         ) : (
@@ -502,6 +498,50 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Employee choice with search (owner 08-12-2026): type part of the code or name; suggestions first. */
+function PersonPicker({ value, suggestions, candidates, label, onPick }: { value: string; suggestions: string[]; candidates: MatchCandidate[]; label: (id: string) => string; onPick: (id: string) => void }) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const list = useMemo(() => {
+    const hit = (c: MatchCandidate) => {
+      const t = `${c.code ?? ""} ${c.name}`.toLowerCase();
+      return words.every((w) => t.includes(w));
+    };
+    const sug = suggestions.map((id) => candidates.find((c) => c.id === id)).filter((c): c is MatchCandidate => Boolean(c));
+    const rest = words.length ? candidates.filter((c) => !suggestions.includes(c.id) && hit(c)) : [];
+    return [...sug.filter((c) => !words.length || hit(c)), ...rest].slice(0, 40);
+  }, [words, suggestions, candidates]);
+  return (
+    <div className="relative">
+      <input
+        value={open ? q : value ? label(value) : ""}
+        onFocus={() => { setOpen(true); setQ(""); }}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onChange={(e) => setQ(e.target.value)}
+        placeholder="Type code or name…"
+        className="w-full px-2 py-1 border border-slate-300 rounded-lg bg-white"
+      />
+      {open && (
+        <div className="absolute z-20 mt-1 w-[320px] max-h-64 overflow-y-auto bg-white border border-slate-300 rounded-lg shadow-lg">
+          {list.length === 0 && <div className="px-2 py-2 text-slate-400">{words.length ? "No employee found" : "Type part of the code or name"}</div>}
+          {list.map((c) => (
+            <button key={c.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick(c.id); setOpen(false); }} className={`block w-full text-left px-2 py-1.5 hover:bg-teal-50 ${c.id === value ? "bg-teal-50 font-bold" : ""}`}>
+              {c.code} – {c.name}
+              {suggestions.includes(c.id) && <span className="ml-1 text-[10px] text-amber-700">(suggested)</span>}
+            </button>
+          ))}
+          {value && (
+            <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick(""); setOpen(false); }} className="block w-full text-left px-2 py-1.5 text-rose-700 border-t border-slate-100">
+              Clear choice
+            </button>
+          )}
         </div>
       )}
     </div>
