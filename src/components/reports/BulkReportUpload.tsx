@@ -92,6 +92,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   const [busy, setBusy] = useState(false);
   const [loadingPeople, setLoadingPeople] = useState(false);
   const [coverageKey, setCoverageKey] = useState(0);
+  // click a count box → only those rows ("total" = all)
+  const [show, setShow] = useState<string>("total");
   const lab = station === "PATHOLOGY_LAB";
 
   useEffect(() => {
@@ -386,18 +388,18 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
           <div className="grid grid-cols-3 sm:grid-cols-7 gap-2 text-center text-xs">
             {[
-              ["Total", items.length, "text-[#002642]"],
-              ["Matched", groups.matched ?? 0, "text-emerald-700"],
-              ["Uploaded", groups.uploaded ?? 0, "text-emerald-700"],
-              ["Unmatched", groups.unmatched ?? 0, "text-amber-700"],
-              ["Conflict", groups.conflict ?? 0, "text-rose-700"],
-              ["Duplicate", groups.duplicate ?? 0, "text-slate-600"],
-              ["Failed", groups.failed ?? 0, "text-rose-700"],
-            ].map(([k, n, c]) => (
-              <div key={String(k)} className="border border-slate-200 rounded-xl p-2">
+              ["total", "Total", items.length, "text-[#002642]"],
+              ["matched", "Matched", groups.matched ?? 0, "text-emerald-700"],
+              ["uploaded", "Uploaded", groups.uploaded ?? 0, "text-emerald-700"],
+              ["unmatched", "Unmatched", groups.unmatched ?? 0, "text-amber-700"],
+              ["conflict", "Conflict", groups.conflict ?? 0, "text-rose-700"],
+              ["duplicate", "Duplicate", groups.duplicate ?? 0, "text-slate-600"],
+              ["failed", "Failed", groups.failed ?? 0, "text-rose-700"],
+            ].map(([g, k, n, c]) => (
+              <button key={String(g)} type="button" onClick={() => setShow(String(g))} title={`Show only: ${k}`} className={`border rounded-xl p-2 transition ${show === g ? "border-[#002642] ring-2 ring-[#002642]/20 bg-slate-50" : "border-slate-200 hover:bg-slate-50"}`}>
                 <div className="text-slate-500">{k}</div>
                 <div className={`text-xl font-black ${c}`}>{n}</div>
-              </div>
+              </button>
             ))}
           </div>
           <div className="flex flex-wrap gap-2 justify-end">
@@ -406,6 +408,12 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} 6. Approve & Upload Verified Reports ({bulkReady.length})
             </button>
           </div>
+          {show !== "total" && (
+            <div className="text-xs font-semibold text-slate-600">
+              Showing only: <b className="capitalize">{show}</b> ·{" "}
+              <button type="button" onClick={() => setShow("total")} className="text-[#008C8C] font-bold underline">Show all</button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -420,7 +428,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 align-top">
-                {items.map((it) => {
+                {items.filter((it) => show === "total" || statusOf(it, lab).group === show).map((it) => {
                   const st = statusOf(it, lab);
                   const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
                   const opts = Array.from(new Set([...(it.match?.suggestions ?? []), ...(it.match?.employeeId ? [it.match.employeeId] : []), ...(it.chosen ? [it.chosen] : [])]));
