@@ -55,6 +55,8 @@ const BUILT_IN: { station: string; label: string }[] = [
   { station: "ECG", label: "ECG" },
 ];
 const isBg = (t: { code: string }) => t.code === "SRV_BLOOD_GROUP" || t.code === "SRV_BLOOD GROUP";
+/** Owner 08-12-2026: kit barcode AND employee code both matched exactly – a different spelling of the name does not block. */
+const strongIds = (it: { match: MatchResult | null }) => /kit barcode/.test(it.match?.rule ?? "") && /employee code/.test(it.match?.rule ?? "");
 
 const MAX = 4 * 1024 * 1024;
 async function sha256(file: File): Promise<string> {
@@ -215,8 +217,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
       if (bulk && it.missing.length) return `values printed but not read: ${it.missing.join(", ")}`;
       if (bulk && it.pendingNote) return "report says some results are still pending";
       if (bulk && it.testsMissing.length) return `test not on this report yet: ${it.testsMissing.join(", ")}`;
-      if (bulk && it.idMismatch) return "name double-check differs";
-      if ((it.testsMissing.length || it.pendingNote || it.idMismatch) && !it.confirmed) return "tick “I verified…” (see the warning)";
+      if (bulk && it.idMismatch && !strongIds(it)) return "name double-check differs";
+      if ((it.testsMissing.length || it.pendingNote || (it.idMismatch && !strongIds(it))) && !it.confirmed) return "tick “I verified…” (see the warning)";
     } else if (!it.findings.trim() && !station.startsWith("DESK_")) return "enter the findings from the report";
     return "";
   };
@@ -248,8 +250,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
           findingsSummary: "",
           isAbnormal: Object.entries(it.values).some(([k, v]) => isParamAbnormal(v, aliasMap.get(k), p.gender)),
           identityMismatch: it.idMismatch,
-          identityMismatchNote: it.idMismatch ? `Bulk upload: ${it.idNote}` : undefined,
-          identityConfirmed: it.idMismatch ? it.confirmed : undefined,
+          identityMismatchNote: it.idMismatch ? `Bulk upload: name spelled differently on the report${strongIds(it) ? "; kit barcode and employee code matched exactly" : ""}. ${it.idNote}` : undefined,
+          identityConfirmed: it.idMismatch ? it.confirmed || strongIds(it) : undefined,
           extractedViaOcr: true,
           fileIds: [up.id],
           extraServiceIds: [],
@@ -423,7 +425,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                   const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
                   const opts = Array.from(new Set([...(it.match?.suggestions ?? []), ...(it.match?.employeeId ? [it.match.employeeId] : []), ...(it.chosen ? [it.chosen] : [])]));
                   const why = blocker(it, false);
-                  const needTick = it.state === "ready" && it.chosen && (!verified || (lab && (it.testsMissing.length > 0 || Boolean(it.pendingNote) || it.idMismatch)));
+                  const needTick = it.state === "ready" && it.chosen && (!verified || (lab && (it.testsMissing.length > 0 || Boolean(it.pendingNote) || (it.idMismatch && !strongIds(it)))));
                   return (
                     <tr key={it.key}>
                       <td className="py-2 pr-2 max-w-[180px] break-all">
@@ -465,7 +467,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                             {it.notOnReport.length > 0 && <div className="text-slate-400">Not on this report: {it.notOnReport.join(", ")}</div>}
                             {it.testsMissing.length > 0 && <div className="text-rose-700 font-bold">Test not on this report yet: {it.testsMissing.join(", ")} (uploading now saves without it)</div>}
                             {it.pendingNote && <div className="text-rose-700 font-bold">{it.pendingNote}</div>}
-                            {it.idMismatch && <div className="text-rose-700 font-bold">{it.idNote}</div>}
+                            {it.idMismatch && <div className={strongIds(it) ? "text-amber-700" : "text-rose-700 font-bold"}>{strongIds(it) ? "Name spelled differently on the report – kit barcode and employee code match exactly (noted for the doctor)." : it.idNote}</div>}
                           </div>
                         )}
                         {!lab && it.state === "ready" && (
