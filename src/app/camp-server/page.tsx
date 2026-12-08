@@ -51,7 +51,8 @@ export default function CampServerPage() {
   const refresh = async () => {
     const b = await getCampServerBasics();
     setBasics(b);
-    if (b.isCampServer && !mainUrl) setMainUrl(b.mainUrl || "");
+    // 08-12-2026: never clear what was typed (this runs every 30 s; it used to reset the address to empty)
+    if (b.isCampServer && b.mainUrl) setMainUrl((typed) => typed || b.mainUrl || "");
     if (b.isCampServer && b.loaded) {
       const s = await getCampServerStatus();
       if (s.success && s.loaded) {

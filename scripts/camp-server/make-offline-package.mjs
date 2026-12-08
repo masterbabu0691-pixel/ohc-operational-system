@@ -106,7 +106,18 @@ fs.writeFileSync(
 // 6. One ZIP
 say("making the ZIP…");
 fs.rmSync(zip, { force: true });
-tar(["-a", "-c", "-f", zip, "-C", stage, "."]);
+if (process.platform === "win32") {
+  // 08-12-2026: Windows' own ZIP writer – the ZIP opens with right-click → "Extract All" (a ZIP made by tar.exe
+  // was valid but Explorer called it "invalid"). Paths are passed through the environment, never inside the command.
+  const ps = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory($env:VY_STAGE, $env:VY_ZIP, [System.IO.Compression.CompressionLevel]::Optimal, $false)"],
+    { stdio: "inherit", env: { ...process.env, VY_STAGE: stage, VY_ZIP: zip } }
+  );
+  if (ps.status !== 0) { console.error("FAILED: making the ZIP"); process.exit(1); }
+} else {
+  tar(["-a", "-c", "-f", zip, "-C", stage, "."]);
+}
 const mb = (fs.statSync(zip).size / 1048576).toFixed(0);
 const sha = crypto.createHash("sha256").update(fs.readFileSync(zip)).digest("hex");
 fs.writeFileSync(zip + ".sha256.txt", `${sha}  ${path.basename(zip)}\r\n`);

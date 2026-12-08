@@ -111,24 +111,31 @@ export async function downloadCamp(mainUrl: string, email: string, password: str
 
   // Fetch every page first; only then replace what is on this camp server (all or nothing).
   const data: Record<string, Row[]> = {};
-  for (const table of link.tables) {
-    data[table] = [];
-    for (let offset = 0; ; ) {
-      const page = await callMain<{ rows: Row[]; done: boolean }>(mainUrl, "download", { table, offset }, link.token, 60_000);
-      data[table].push(...page.rows);
-      offset += page.rows.length;
-      if (page.done) break;
+  try {
+    for (const table of link.tables) {
+      data[table] = [];
+      for (let offset = 0; ; ) {
+        const page = await callMain<{ rows: Row[]; done: boolean }>(mainUrl, "download", { table, offset }, link.token, 60_000);
+        data[table].push(...page.rows);
+        offset += page.rows.length;
+        if (page.done) break;
+      }
     }
+    const tables = await allTables();
+    await withTransaction(async (tx) => {
+      await tx.execute(sql.raw("SET LOCAL session_replication_role = replica")); // load in any order
+      await tx.execute(sql.raw(`TRUNCATE ${tables.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`));
+      for (const table of link.tables) await upsertRows(tx, table, data[table], table === "system_settings" ? "key" : "id");
+      // This camp server issues UHIDs only from its block.
+      await tx.execute(sql`insert into uhid_sequence (year, current_val, max_val) values (${link.uhidYear}, ${link.uhidFrom - 1}, ${link.uhidTo})`);
+    });
+  } catch (err) {
+    // 08-12-2026: the download did not complete → release the camp on the main system at once (nothing was
+    // issued here), so it is not left "on a camp server" that does not hold it.
+    await callMain(mainUrl, "finish", { by: "Camp server (download did not complete)" }, link.token, 30_000).catch(() => {});
+    throw err;
   }
   const clientId = String(data.camps?.[0]?.client_id ?? "");
-  const tables = await allTables();
-  await withTransaction(async (tx) => {
-    await tx.execute(sql.raw("SET LOCAL session_replication_role = replica")); // load in any order
-    await tx.execute(sql.raw(`TRUNCATE ${tables.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`));
-    for (const table of link.tables) await upsertRows(tx, table, data[table], table === "system_settings" ? "key" : "id");
-    // This camp server issues UHIDs only from its block.
-    await tx.execute(sql`insert into uhid_sequence (year, current_val, max_val) values (${link.uhidYear}, ${link.uhidFrom - 1}, ${link.uhidTo})`);
-  });
   const config: CampServerConfig = {
     mainUrl: mainUrl.replace(/\/+$/, ""),
     token: link.token,

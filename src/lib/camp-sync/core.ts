@@ -73,10 +73,20 @@ function assertKnownTable(t: string) {
  * Writes rows into a table: new ones are added, existing ones (same key) are updated with exactly the
  * columns that arrived (a column the other side does not have yet is never wiped).
  */
+/** Columns this database has for a table (08-12-2026: an older laptop must not refuse rows with newer columns). */
+async function columnsOf(tx: Tx, table: string): Promise<Set<string>> {
+  const r = await rows<{ column_name: string }>(sql`select column_name from information_schema.columns where table_schema = 'public' and table_name = ${table}`, tx);
+  return new Set(r.map((x) => x.column_name));
+}
+
 export async function upsertRows(tx: Tx, table: string, list: Row[], key = "id") {
   assertKnownTable(table);
   if (!list.length) return 0;
-  const cols = Object.keys(list[0]).filter((c) => /^[a-z_][a-z0-9_]*$/.test(c));
+  // Only the columns both sides know: a column added by a newer version is left out (it is not used here),
+  // so a camp laptop one update behind can still download / send a camp.
+  const have = await columnsOf(tx, table);
+  const cols = Object.keys(list[0]).filter((c) => /^[a-z_][a-z0-9_]*$/.test(c) && (have.size === 0 || have.has(c)));
+  if (!cols.includes(key)) throw new Error(`Sync: table ${table} has no "${key}" column here.`);
   const set = cols.filter((c) => c !== key).map((c) => `"${c}" = EXCLUDED."${c}"`).join(", ");
   const target = sql.raw(`"${table}"`);
   for (let i = 0; i < list.length; i += 500) {
