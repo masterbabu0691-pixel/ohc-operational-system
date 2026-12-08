@@ -56,6 +56,7 @@ const BUILT_IN: { station: string; label: string }[] = [
 ];
 const isBg = (t: { code: string }) => t.code === "SRV_BLOOD_GROUP" || t.code === "SRV_BLOOD GROUP";
 
+const MAX = 4 * 1024 * 1024;
 async function sha256(file: File): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -177,7 +178,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
           continue;
         }
         seen.add(sha);
-        if (it.file.size > 4 * 1024 * 1024) {
+        if (it.file.size > MAX) {
           patch(it.key, { sha, state: "failed", progress: "", error: "Larger than 4 MB – save it smaller and add it again." });
           continue;
         }
@@ -220,13 +221,16 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     return "";
   };
 
-  const uploadOne = async (it: Item): Promise<boolean> => {
+  /** Uploads one row – for X-ray / PFT / Audio / desks together with the other files of the same employee (e.g. film +
+   *  report) in ONE attachment. Returns the keys of the rows uploaded. */
+  const uploadOne = async (it: Item): Promise<string[]> => {
     const why = blocker(it, false);
     if (why) {
       patch(it.key, { error: why });
-      return false;
+      return [];
     }
-    patch(it.key, { state: "saving", error: "" });
+    const group = lab ? [it] : [it, ...items.filter((x) => x.key !== it.key && x.chosen === it.chosen && x.state === "ready" && !blocker(x, false))];
+    for (const g of group) patch(g.key, { state: "saving", error: "" });
     try {
       if (lab) {
         const p = labPerson(it.chosen)!;
@@ -254,16 +258,20 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
       } else {
         const rec = pending.find((p) => p.employeeId === it.chosen);
         if (!rec) throw new Error("This employee has no report pending at this station.");
-        const up = await uploadClinicalFile(it.file, { kind: "DIAGNOSTIC_REPORT", station, campId, employeeId: it.chosen });
-        const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
-        const res = await attachDiagnosticReport({ recordId: rec.recordId, fileIds: [up.id], findingsSummary: it.findings.trim(), ...(verified ? {} : { identityMismatch: false, identityConfirmed: true }) });
+        const fileIds: string[] = [];
+        for (const g of group) fileIds.push((await uploadClinicalFile(g.file, { kind: "DIAGNOSTIC_REPORT", station, campId, employeeId: it.chosen })).id);
+        // findings: the remarks read from the report(s); the plain note only when no file had any
+        const notes = Array.from(new Set(group.map((g) => g.findings.trim()).filter((t) => t && t !== "As per attached report")));
+        const findings = notes.length ? notes.join(" | ") : it.findings.trim() || "As per attached report";
+        const verified = group.every((g) => g.match?.status === "SURE" && g.match.employeeId === it.chosen);
+        const res = await attachDiagnosticReport({ recordId: rec.recordId, fileIds, findingsSummary: findings, ...(verified ? {} : { identityMismatch: false, identityConfirmed: true }) });
         if (!res.success) throw new Error(res.error || "Not attached.");
       }
-      patch(it.key, { state: "saved", error: "" });
-      return true;
+      for (const g of group) patch(g.key, { state: "saved", error: "" });
+      return group.map((g) => g.key);
     } catch (err) {
-      patch(it.key, { state: "ready", error: err instanceof Error ? err.message : "Not uploaded." });
-      return false;
+      for (const g of group) patch(g.key, { state: "ready", error: err instanceof Error ? err.message : "Not uploaded." });
+      return [];
     }
   };
 
@@ -273,7 +281,13 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     if (!window.confirm(`Upload ${bulkReady.length} verified report(s) to the matched employees?`)) return;
     setBusy(true);
     let ok = 0;
-    for (const it of bulkReady) if (await uploadOne(it)) ok++;
+    const done = new Set<string>();
+    for (const it of bulkReady) {
+      if (done.has(it.key)) continue; // already uploaded together with another file of the same employee
+      const keys = await uploadOne(it);
+      keys.forEach((k) => done.add(k));
+      ok += keys.length;
+    }
     setBusy(false);
     await loadPeople();
     setCoverageKey((k) => k + 1);
@@ -466,7 +480,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                           </label>
                         )}
                         {it.state === "ready" && (
-                          <button onClick={async () => { if (await uploadOne(it)) { await loadPeople(); setCoverageKey((k) => k + 1); } }} disabled={Boolean(why) || busy} title={why} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white font-bold disabled:opacity-40">Upload</button>
+                          <button onClick={async () => { if ((await uploadOne(it)).length) { await loadPeople(); setCoverageKey((k) => k + 1); } }} disabled={Boolean(why) || busy} title={why} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white font-bold disabled:opacity-40">Upload</button>
                         )}
                         {it.state === "saving" && <Loader2 className="w-4 h-4 animate-spin" />}
                         {(it.state === "failed" || it.state === "duplicate") && <XCircle className="w-4 h-4 text-rose-600" />}
