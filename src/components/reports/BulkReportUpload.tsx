@@ -125,7 +125,7 @@ export function BulkReportUpload({ mode }: { mode: Mode }) {
   /** Values for one person from the report text (only that person's lab parameters). */
   const labFor = (text: string, id: string) => {
     const p = labPerson(id);
-    const keys = (p?.labTests ?? []).flatMap((t) => t.keys);
+    const keys = (p?.labTests ?? []).filter((t) => t.code !== "SRV_BLOOD_GROUP" && t.code !== "SRV_BLOOD GROUP").flatMap((t) => t.keys);
     const parsed = parseLabTextWithAliases(text, library);
     const values: Record<string, string> = {};
     for (const k of keys) if (parsed[k]) values[k] = parsed[k];
@@ -138,7 +138,7 @@ export function BulkReportUpload({ mode }: { mode: Mode }) {
     const missing = unread.filter(printed).map(label);
     const notOnReport = unread.filter((k) => !printed(k)).map(label);
     if (needsBg && !parsed.bloodGroup) missing.push("Blood group");
-    const testsMissing = (p?.labTests ?? []).filter((t) => t.keys.length > 0 && t.keys.every((k) => !values[k] && !printed(k))).map((t) => t.name);
+    const testsMissing = (p?.labTests ?? []).filter((t) => t.code !== "SRV_BLOOD_GROUP" && t.code !== "SRV_BLOOD GROUP" && t.keys.length > 0 && t.keys.every((k) => !values[k] && !printed(k))).map((t) => t.name);
     const id2 = p ? checkPdfIdentityMatch(text, { fullName: p.fullName, uhid: p.uhid, labKitBarcode: p.labKitBarcode }) : { mismatch: false, note: "" };
     return { values, bloodGroup: parsed.bloodGroup ?? "", missing, notOnReport, pendingNote: pendingResultsNote(text), testsMissing, idMismatch: id2.mismatch, idNote: id2.note };
   };
