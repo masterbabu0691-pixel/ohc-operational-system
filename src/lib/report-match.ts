@@ -44,9 +44,9 @@ export function nameWords(s: string | null | undefined): Set<string> {
   return new Set(
     String(s ?? "")
       .toUpperCase()
-      .replace(/[^A-Z ]+/g, " ")
-      .split(/\s+/)
-      .filter((w) => w.length > 1 && !NOISE.has(w))
+      .split(/[^A-Z0-9]+/)
+      // codes / numbers (ADH0096, 397518910) are never name words
+      .filter((w) => w.length > 1 && !/\d/.test(w) && !NOISE.has(w))
   );
 }
 
@@ -100,7 +100,9 @@ export function matchReport(fileName: string, text: string, people: MatchCandida
     const p = people.find((x) => x.id === id)!;
     const fit = nameFits(printed, p.name);
     if (fit === false) return { status: "CONFLICT", employeeId: null, rule: how.join(" + "), reason: `The ${how[0]} belongs to ${p.code ?? p.name}, but the name on the report does not match.`, ...empty, suggestions: [id] };
-    if (fit === null) return { status: "CHECK", employeeId: id, rule: how.join(" + "), reason: "Name on the report could not be read to confirm.", ...empty, suggestions: [id] };
+    // Owner 08-12-2026: many machine files carry only the employee ID or kit number (no readable name). An exact,
+    // unique identifier of a person who has this test, with no contradicting name, is verified.
+    if (fit === null) return { status: "SURE", employeeId: id, rule: `${how.join(" + ")} (no name on the file)`, reason: "", ...empty };
     return { status: "SURE", employeeId: id, rule: `${how.join(" + ")} + name`, reason: "", ...empty };
   }
 
@@ -122,7 +124,9 @@ export function matchReport(fileName: string, text: string, people: MatchCandida
   const top = near[0];
   const ties = near.filter((x) => x.hit === top.hit && x.of === top.of);
   if (ties.length > 1) return { status: "SAME_NAME", employeeId: null, rule: "name only", reason: "Several people have this name – choose the right one.", ...empty, suggestions: ties.slice(0, 6).map((x) => x.p.id) };
-  return { status: "CHECK", employeeId: top.p.id, rule: "name only", reason: "Matched by name only – confirm the person.", ...empty, suggestions: near.slice(0, 5).map((x) => x.p.id) };
+  // The full name fits exactly one person: pre-selected, but staff still tick (never automatic by name).
+  const exact = top.hit === top.of && top.of >= 2;
+  return { status: "CHECK", employeeId: top.p.id, rule: "name only", reason: exact ? "Full name fits one person – tick to confirm." : "Matched by part of the name – confirm the person.", ...empty, suggestions: near.slice(0, 5).map((x) => x.p.id) };
 }
 
 /** The radiologist / machine conclusion printed on a report (empty when not found). Never invented. */

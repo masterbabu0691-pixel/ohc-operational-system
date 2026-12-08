@@ -18,6 +18,7 @@ import { isParamAbnormal, type LabParameter } from "@/lib/lab-params";
 import { matchReport, reportImpression, type MatchCandidate, type MatchResult } from "@/lib/report-match";
 import { uploadClinicalFile } from "@/lib/upload-client";
 import { notify } from "@/lib/notify";
+import { ReportCoverage } from "@/components/reports/ReportCoverage";
 
 type LabRow = Awaited<ReturnType<typeof getLabQueue>>[number];
 type PendingRow = Awaited<ReturnType<typeof getPendingReports>>[number];
@@ -87,6 +88,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [loadingPeople, setLoadingPeople] = useState(false);
+  const [coverageKey, setCoverageKey] = useState(0);
   const lab = station === "PATHOLOGY_LAB";
 
   useEffect(() => {
@@ -183,7 +185,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
         const match = matchReport(it.file.name, r.text, candidates);
         const base: Partial<Item> = { sha, text: r.text, printedName: printedPatientNames(r.text)[0] ?? "", match, chosen: match.status === "SURE" ? match.employeeId ?? "" : "", state: "ready", progress: "" };
         if (lab && base.chosen) Object.assign(base, labFor(r.text, base.chosen));
-        if (!lab) base.findings = reportImpression(r.text);
+        // Owner 08-12-2026: the remark / impression printed on the report goes into the summary; otherwise a plain note.
+        if (!lab) base.findings = reportImpression(r.text) || "As per attached report";
         patch(it.key, base);
       } catch (err) {
         patch(it.key, { state: "failed", progress: "", error: err instanceof Error ? err.message : "Could not read the file." });
@@ -273,6 +276,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     for (const it of bulkReady) if (await uploadOne(it)) ok++;
     setBusy(false);
     await loadPeople();
+    setCoverageKey((k) => k + 1);
     notify(`${ok} of ${bulkReady.length} report(s) uploaded.`, { title: "Done", scrollTop: false });
   };
 
@@ -345,6 +349,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
           </div>
         )}
       </div>
+
+      {campId && <ReportCoverage campId={campId} refreshKey={coverageKey} />}
 
       {ready && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 sm:items-center">
@@ -460,7 +466,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                           </label>
                         )}
                         {it.state === "ready" && (
-                          <button onClick={() => uploadOne(it)} disabled={Boolean(why) || busy} title={why} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white font-bold disabled:opacity-40">Upload</button>
+                          <button onClick={async () => { if (await uploadOne(it)) { await loadPeople(); setCoverageKey((k) => k + 1); } }} disabled={Boolean(why) || busy} title={why} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white font-bold disabled:opacity-40">Upload</button>
                         )}
                         {it.state === "saving" && <Loader2 className="w-4 h-4 animate-spin" />}
                         {(it.state === "failed" || it.state === "duplicate") && <XCircle className="w-4 h-4 text-rose-600" />}

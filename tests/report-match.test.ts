@@ -53,8 +53,10 @@ describe("report matching (spec rules A–E)", () => {
   it("employee code must be a whole token (ADH0083 not inside ADH00830)", () => {
     expect(matchReport("x.pdf", "ADH00830 RAMESH PATEL", people).rule).toBe("name only");
   });
-  it("identifier but no readable name → CHECK", () => {
-    expect(matchReport("scan001.pdf", "397518910", people).status).toBe("CHECK");
+  it("identifier, no name on the file (machine export) → SURE; with another name → CONFLICT", () => {
+    expect(matchReport("ADH0096.pdf", "", people).status).toBe("SURE");
+    expect(matchReport("scan001.pdf", "397518910", people).employeeId).toBe("e2");
+    expect(matchReport("ADH0096_RAMESH_PATEL.pdf", "", people).status).toBe("CONFLICT");
   });
   it("nothing usable → NOT_FOUND", () => {
     expect(matchReport("IMG_0001.jpg", "", people).status).toBe("NOT_FOUND");
