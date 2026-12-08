@@ -31,6 +31,7 @@ import {
   Users,
   Settings,
   ChevronDown,
+  Upload,
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { canAccessPath } from "@/lib/policy";
@@ -77,6 +78,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "ECG Desk", href: "/diagnostics?station=ECG", icon: Heart, color: "text-rose-400" },
     { title: "PFT Desk", href: "/diagnostics?station=SPIROMETRY_PFT", icon: Activity, color: "text-red-400" },
     { title: "Audiometry Desk", href: "/diagnostics?station=AUDIOMETRY", icon: Headphones, color: "text-indigo-400" },
+    { title: "Bulk Report Upload", href: "/admin/bulk-reports", icon: Upload, color: "text-emerald-300", adminOnly: true },
     { title: "Review & Sign-Off", href: "/doctor/office", icon: CheckSquare, color: "text-slate-300" },
     { title: "Client Reports (MRD)", href: "/mrd", icon: TrendingUp, color: "text-rose-400" },
     { title: "Camp Coordinator", href: "/coordinator", icon: ShieldAlert, color: "text-amber-400" },

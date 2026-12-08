@@ -1,42 +1,44 @@
 "use client";
-// SMART REPORT AUTOMATION – bulk report upload (owner 08-12-2026, emergency v1).
-// Drop many report files → each is read in this browser (PDF text, OCR only when needed) → matched to ONE person of the
-// chosen camp by deterministic rules (src/lib/report-match.ts) → staff approve. Only SURE matches can be approved in bulk;
-// name-only / unclear / conflicting reports need a person chosen and "I checked" ticked, or stay out.
-// Saving uses the existing, tested desk paths (same checks as one-by-one): Lab → upload + saveLabPathologyResult;
-// X-ray / PFT / Audio / desks → upload + attachDiagnosticReport on the person's "report pending" result.
-// Nothing is marked fit, signed or completed clinically here; the office doctor still reviews and signs.
+// BULK REPORT UPLOAD (owner 08-12-2026): Client → Camp → Station → choose files → "Analyze Reports" → one table →
+// "Approve & Upload Verified Reports". Files are read in this browser (PDF text, the existing OCR only when needed),
+// matched to ONE person by deterministic rules (src/lib/report-match.ts):
+//   kit barcode / UHID / employee code AND name agree = Verified (bulk approval allowed);
+//   name only, same name, conflicts, unregistered kit = never automatic (shown separately, manual check with a tick).
+// Saving uses the existing desk paths with all their server checks (authorization, client/camp isolation, one report
+// per result, nothing overwritten): Pathology → upload + saveLabPathologyResult (values read from the report, never
+// invented; missing stay empty); other stations → upload + attachDiagnosticReport on the person's "report pending" result.
+// Nothing is marked fit, signed or completed clinically; the office doctor still reviews and signs.
 import React, { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, FileSpreadsheet, Loader2, Upload, XCircle } from "lucide-react";
+import { CheckCircle2, Eye, FileSpreadsheet, Loader2, Search, Upload, XCircle } from "lucide-react";
 import { getCampsList } from "@/actions/camp-actions";
+import { listDesks } from "@/actions/desk-actions";
 import { attachDiagnosticReport, getLabParameterAliases, getLabQueue, getPendingReports, markDiagnosticArrived, saveLabPathologyResult } from "@/actions/diagnostic-actions";
-import { readLabReportText, parseLabTextWithAliases, checkPdfIdentityMatch, pendingResultsNote } from "@/lib/lab-reader";
+import { readLabReportText, parseLabTextWithAliases, checkPdfIdentityMatch, pendingResultsNote, printedPatientNames } from "@/lib/lab-reader";
 import { isParamAbnormal, type LabParameter } from "@/lib/lab-params";
 import { matchReport, reportImpression, type MatchCandidate, type MatchResult } from "@/lib/report-match";
 import { uploadClinicalFile } from "@/lib/upload-client";
 import { notify } from "@/lib/notify";
 
-type Mode = "lab" | "diag";
 type LabRow = Awaited<ReturnType<typeof getLabQueue>>[number];
 type PendingRow = Awaited<ReturnType<typeof getPendingReports>>[number];
+type Camp = { id: string; name: string; clientId: string; clientName: string };
 type Item = {
   key: string;
   file: File;
+  url: string;
   sha: string;
-  state: "reading" | "ready" | "saving" | "saved" | "failed" | "duplicate";
+  state: "selected" | "reading" | "ready" | "saving" | "saved" | "failed" | "duplicate";
   progress: string;
   text: string;
+  printedName: string;
   match: MatchResult | null;
   chosen: string;
   confirmed: boolean;
   values: Record<string, string>;
   bloodGroup: string;
   missing: string[];
-  /** Parameters the report does not mention at all (the lab did not print them) – shown, not blocking. */
   notOnReport: string[];
-  /** "Results to follow" etc. – never saved in bulk. */
   pendingNote: string;
-  /** Whole tests of the person that the report does not contain (e.g. Zinc still at the lab) – never saved in bulk. */
   testsMissing: string[];
   idMismatch: boolean;
   idNote: string;
@@ -44,166 +46,178 @@ type Item = {
   error: string;
 };
 
-const DIAG_STATIONS: { station: string; label: string; code: string }[] = [
-  { station: "CHEST_XRAY", label: "Chest X-ray", code: "SRV_XRAY" },
-  { station: "SPIROMETRY_PFT", label: "PFT (Spirometry)", code: "SRV_PFT" },
-  { station: "AUDIOMETRY", label: "Audiometry", code: "SRV_AUDIO" },
-  { station: "ECG", label: "ECG", code: "SRV_ECG" },
+const BUILT_IN: { station: string; label: string }[] = [
+  { station: "PATHOLOGY_LAB", label: "Pathology (lab reports)" },
+  { station: "CHEST_XRAY", label: "Chest X-ray" },
+  { station: "SPIROMETRY_PFT", label: "PFT (Spirometry)" },
+  { station: "AUDIOMETRY", label: "Audiometry" },
+  { station: "ECG", label: "ECG" },
 ];
-const STATUS_LABEL: Record<string, string> = {
-  SURE: "Sure",
-  CHECK: "Please check",
-  SAME_NAME: "Same name – choose",
-  CONFLICT: "Conflict – blocked",
-  UNREGISTERED_BARCODE: "Unregistered kit",
-  NOT_FOUND: "Not found",
-};
-const STATUS_TONE: Record<string, string> = {
-  SURE: "bg-emerald-100 text-emerald-800",
-  CHECK: "bg-amber-100 text-amber-800",
-  SAME_NAME: "bg-amber-100 text-amber-800",
-  CONFLICT: "bg-rose-100 text-rose-800",
-  UNREGISTERED_BARCODE: "bg-rose-100 text-rose-800",
-  NOT_FOUND: "bg-slate-200 text-slate-700",
-};
+const isBg = (t: { code: string }) => t.code === "SRV_BLOOD_GROUP" || t.code === "SRV_BLOOD GROUP";
 
 async function sha256(file: File): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function BulkReportUpload({ mode }: { mode: Mode }) {
-  const [camps, setCamps] = useState<{ id: string; name: string }[]>([]);
+/** Status shown in the table (one word or two). */
+function statusOf(it: Item, lab: boolean): { label: string; tone: string; group: "matched" | "unmatched" | "conflict" | "duplicate" | "failed" | "uploaded" | "waiting" } {
+  if (it.state === "saved") return { label: "Uploaded", tone: "bg-emerald-600 text-white", group: "uploaded" };
+  if (it.state === "duplicate") return { label: "Duplicate", tone: "bg-slate-300 text-slate-800", group: "duplicate" };
+  if (it.state === "failed") return { label: "Failed", tone: "bg-rose-600 text-white", group: "failed" };
+  if (it.state === "selected" || it.state === "reading") return { label: it.state === "reading" ? "Reading…" : "Not analyzed", tone: "bg-slate-100 text-slate-600", group: "waiting" };
+  const s = it.match?.status;
+  if (s === "SURE") return { label: "Verified match", tone: "bg-emerald-100 text-emerald-800", group: "matched" };
+  if (s === "CONFLICT") return { label: "Conflict", tone: "bg-rose-100 text-rose-800", group: "conflict" };
+  if (s === "UNREGISTERED_BARCODE") return { label: "Unregistered barcode", tone: "bg-rose-100 text-rose-800", group: "conflict" };
+  if (s === "SAME_NAME") return { label: "Same name – verify", tone: "bg-amber-100 text-amber-800", group: "unmatched" };
+  if (s === "CHECK") return { label: it.match?.rule === "name only" ? "Name only – verify" : "Verify", tone: "bg-amber-100 text-amber-800", group: "unmatched" };
+  return { label: lab ? "Unmatched" : "Unmatched", tone: "bg-slate-200 text-slate-700", group: "unmatched" };
+}
+
+export function BulkReportUpload({ initialStation = "" }: { initialStation?: string }) {
+  const [camps, setCamps] = useState<Camp[]>([]);
+  const [desks, setDesks] = useState<{ station: string; label: string }[]>([]);
+  const [clientId, setClientId] = useState("");
   const [campId, setCampId] = useState("");
-  const [station, setStation] = useState(DIAG_STATIONS[0].station);
+  const [station, setStation] = useState(initialStation);
   const [labQueue, setLabQueue] = useState<LabRow[]>([]);
   const [pending, setPending] = useState<PendingRow[]>([]);
   const [library, setLibrary] = useState<LabParameter[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [loadingPeople, setLoadingPeople] = useState(false);
+  const lab = station === "PATHOLOGY_LAB";
 
   useEffect(() => {
-    getCampsList().then((r) => setCamps(((r as { id: string; name: string }[]) ?? []).map((c) => ({ id: c.id, name: c.name }))));
-    if (mode === "lab") getLabParameterAliases().then(setLibrary).catch(() => setLibrary([]));
-  }, [mode]);
+    getCampsList().then((r) => setCamps(((r as Camp[]) ?? []).map((c) => ({ id: c.id, name: c.name, clientId: c.clientId, clientName: c.clientName }))));
+    listDesks().then((r) => setDesks((r.desks ?? []).filter((d) => d.active && d.allowReport).map((d) => ({ station: d.code, label: d.name }))));
+    getLabParameterAliases().then(setLibrary).catch(() => setLibrary([]));
+  }, []);
+  const clients = useMemo(() => Array.from(new Map(camps.map((c) => [c.clientId, c.clientName])).entries()).sort((a, b) => a[1].localeCompare(b[1])), [camps]);
+  const stations = [...BUILT_IN, ...desks];
 
   const loadPeople = async () => {
-    if (!campId) return;
+    if (!campId || !station) return;
     setLoadingPeople(true);
-    if (mode === "lab") setLabQueue(((await getLabQueue(campId)) as LabRow[]) ?? []);
+    if (lab) setLabQueue(((await getLabQueue(campId)) as LabRow[]) ?? []);
     else setPending(((await getPendingReports(campId, station as never)) as PendingRow[]) ?? []);
     setLoadingPeople(false);
   };
   useEffect(() => {
-    setItems([]);
+    setItems((prev) => prev.map((x) => (x.state === "saved" ? x : { ...x, state: "selected", match: null, chosen: "", confirmed: false, error: "" })));
     loadPeople();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [campId, station, mode]);
+  }, [campId, station]);
 
-  // Scope: only the people of this camp who have this test (lab tests / a report-pending result at this desk).
+  // Scope: only people of THIS camp who have THIS test (lab tests / a "report pending" result at this station).
   const candidates: MatchCandidate[] = useMemo(
     () =>
-      mode === "lab"
+      lab
         ? labQueue.filter((p) => (p.labTests ?? []).length > 0).map((p) => ({ id: p.employeeId, code: p.empCode, name: p.fullName ?? "", uhid: p.uhid, kit: p.labKitBarcode }))
         : pending.map((p) => ({ id: p.employeeId, code: p.empCode, name: p.fullName ?? "", uhid: p.uhid, kit: null })),
-    [mode, labQueue, pending]
+    [lab, labQueue, pending]
   );
   const personName = (id: string) => {
     const c = candidates.find((x) => x.id === id);
     return c ? `${c.code ?? ""} – ${c.name}` : id;
   };
   const labPerson = (id: string) => labQueue.find((p) => p.employeeId === id);
-  const alreadySaved = (id: string) => {
-    if (mode === "lab") {
+  const alreadyDone = (id: string) => {
+    if (lab) {
       const p = labPerson(id);
       return Boolean(p && (p.isLocked || p.checklistStatus === "COMPLETED"));
     }
     return !pending.some((p) => p.employeeId === id);
   };
 
-  /** Values for one person from the report text (only that person's lab parameters). */
+  /** Lab values of one person read from the report (only that person's tests; never invented). */
   const labFor = (text: string, id: string) => {
     const p = labPerson(id);
-    const keys = (p?.labTests ?? []).filter((t) => t.code !== "SRV_BLOOD_GROUP" && t.code !== "SRV_BLOOD GROUP").flatMap((t) => t.keys);
+    const tests = (p?.labTests ?? []).filter((t) => !isBg(t));
+    const keys = tests.flatMap((t) => t.keys);
     const parsed = parseLabTextWithAliases(text, library);
     const values: Record<string, string> = {};
     for (const k of keys) if (parsed[k]) values[k] = parsed[k];
     const label = (k: string) => library.find((x) => x.canonicalKey === k)?.displayLabel || k;
-    const needsBg = (p?.labTests ?? []).some((t) => t.code === "SRV_BLOOD_GROUP" || t.code === "SRV_BLOOD GROUP");
-    // A value the report prints but was not read blocks bulk saving; a value the report does not mention is only shown.
     const upper = text.toUpperCase();
     const printed = (k: string) => (library.find((x) => x.canonicalKey === k)?.aliases ?? []).some((a) => a && upper.includes(a.toUpperCase()));
     const unread = keys.filter((k) => !values[k]);
     const missing = unread.filter(printed).map(label);
     const notOnReport = unread.filter((k) => !printed(k)).map(label);
-    if (needsBg && !parsed.bloodGroup) missing.push("Blood group");
-    const testsMissing = (p?.labTests ?? []).filter((t) => t.code !== "SRV_BLOOD_GROUP" && t.code !== "SRV_BLOOD GROUP" && t.keys.length > 0 && t.keys.every((k) => !values[k] && !printed(k))).map((t) => t.name);
-    const id2 = p ? checkPdfIdentityMatch(text, { fullName: p.fullName, uhid: p.uhid, labKitBarcode: p.labKitBarcode }) : { mismatch: false, note: "" };
-    return { values, bloodGroup: parsed.bloodGroup ?? "", missing, notOnReport, pendingNote: pendingResultsNote(text), testsMissing, idMismatch: id2.mismatch, idNote: id2.note };
+    if ((p?.labTests ?? []).some(isBg) && !parsed.bloodGroup) missing.push("Blood group");
+    const testsMissing = tests.filter((t) => t.keys.length > 0 && t.keys.every((k) => !values[k] && !printed(k))).map((t) => t.name);
+    const idc = p ? checkPdfIdentityMatch(text, { fullName: p.fullName, uhid: p.uhid, labKitBarcode: p.labKitBarcode }) : { mismatch: false, note: "" };
+    return { values, bloodGroup: parsed.bloodGroup ?? "", missing, notOnReport, pendingNote: pendingResultsNote(text), testsMissing, idMismatch: idc.mismatch, idNote: idc.note };
   };
 
   const patch = (key: string, p: Partial<Item>) => setItems((prev) => prev.map((x) => (x.key === key ? { ...x, ...p } : x)));
 
-  const addFiles = async (list: FileList | null) => {
+  const addFiles = (list: FileList | null) => {
     const files = Array.from(list ?? []).filter((f) => /\.(pdf|jpe?g|png|webp)$/i.test(f.name));
-    if (!files.length || !campId) return;
-    const fresh: Item[] = files.map((f, i) => ({ key: `${Date.now()}-${i}-${f.name}`, file: f, sha: "", state: "reading", progress: "Waiting…", text: "", match: null, chosen: "", confirmed: false, values: {}, bloodGroup: "", missing: [], notOnReport: [], pendingNote: "", testsMissing: [], idMismatch: false, idNote: "", findings: "", error: "" }));
-    setItems((prev) => [...prev, ...fresh]);
-    const seen = new Set(items.map((x) => x.sha).filter(Boolean));
-    // One file at a time: reading / OCR is heavy on phones; a failed file never stops the batch.
-    for (const it of fresh) {
+    setItems((prev) => [
+      ...prev,
+      ...files.map((f, i) => ({ key: `${Date.now()}-${i}-${f.name}`, file: f, url: URL.createObjectURL(f), sha: "", state: "selected" as const, progress: "", text: "", printedName: "", match: null, chosen: "", confirmed: false, values: {}, bloodGroup: "", missing: [], notOnReport: [], pendingNote: "", testsMissing: [], idMismatch: false, idNote: "", findings: "", error: "" })),
+    ]);
+  };
+
+  const analyze = async () => {
+    const todo = items.filter((x) => x.state === "selected" || x.state === "failed");
+    if (!todo.length) return;
+    setBusy(true);
+    const seen = new Set(items.filter((x) => x.sha && x.state !== "selected").map((x) => x.sha));
+    for (const it of todo) {
       try {
-        const sha = await sha256(it.file);
+        patch(it.key, { state: "reading", progress: "Reading…", error: "" });
+        const sha = it.sha || (await sha256(it.file));
         if (seen.has(sha)) {
-          patch(it.key, { sha, state: "duplicate", progress: "", error: "Same file already in this list." });
+          patch(it.key, { sha, state: "duplicate", progress: "", error: "The same file is already in this list." });
           continue;
         }
         seen.add(sha);
         if (it.file.size > 4 * 1024 * 1024) {
-          patch(it.key, { sha, state: "failed", progress: "", error: "Larger than 4 MB – the online system cannot take it. Save it smaller and add it again." });
+          patch(it.key, { sha, state: "failed", progress: "", error: "Larger than 4 MB – save it smaller and add it again." });
           continue;
         }
         const r = await readLabReportText(it.file, (m) => patch(it.key, { progress: m }));
         const match = matchReport(it.file.name, r.text, candidates);
-        const base: Partial<Item> = { sha, text: r.text, match, chosen: match.employeeId ?? "", state: "ready", progress: "" };
-        if (mode === "lab" && match.employeeId) Object.assign(base, labFor(r.text, match.employeeId));
-        if (mode === "diag") base.findings = reportImpression(r.text);
+        const base: Partial<Item> = { sha, text: r.text, printedName: printedPatientNames(r.text)[0] ?? "", match, chosen: match.status === "SURE" ? match.employeeId ?? "" : "", state: "ready", progress: "" };
+        if (lab && base.chosen) Object.assign(base, labFor(r.text, base.chosen));
+        if (!lab) base.findings = reportImpression(r.text);
         patch(it.key, base);
       } catch (err) {
         patch(it.key, { state: "failed", progress: "", error: err instanceof Error ? err.message : "Could not read the file." });
       }
     }
+    setBusy(false);
   };
 
   const choose = (it: Item, id: string) => {
     const p: Partial<Item> = { chosen: id, confirmed: false };
-    if (mode === "lab" && id) Object.assign(p, labFor(it.text, id));
+    if (lab && id) Object.assign(p, labFor(it.text, id));
     patch(it.key, p);
   };
 
-  /** May this row be saved now? (and why not) */
+  /** Why this row cannot be uploaded now ("" = it can). Bulk = only verified matches with nothing to check. */
   const blocker = (it: Item, bulk: boolean): string => {
-    if (it.state !== "ready") return "not ready";
-    if (!it.chosen) return "choose the person";
-    if (alreadySaved(it.chosen)) return mode === "lab" ? "lab values already saved for this person" : "this person has no report pending at this desk";
-    const sure = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
-    if (!sure && !it.confirmed) return "tick “I checked the report belongs to this person”";
-    if (bulk && !sure) return "only sure matches in bulk";
-    if (it.match?.status === "CONFLICT" && !it.confirmed) return "conflict";
-    if (mode === "lab") {
-      if (Object.keys(it.values).length === 0 && !it.bloodGroup) return "no values read from the report";
+    if (it.state !== "ready") return "not analyzed";
+    if (!it.chosen) return "choose the employee (manual verification)";
+    if (alreadyDone(it.chosen)) return lab ? "lab result already saved for this employee – nothing is overwritten" : "this employee has no report pending at this station – nothing is overwritten";
+    const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
+    if (bulk && !verified) return "only verified matches are uploaded in bulk";
+    if (!verified && !it.confirmed) return "tick “I verified this report belongs to this employee”";
+    if (lab) {
+      if (Object.keys(it.values).length === 0 && !it.bloodGroup) return "no values read from the report – use the Lab desk";
       if (bulk && it.missing.length) return `values printed but not read: ${it.missing.join(", ")}`;
-      if (bulk && it.pendingNote) return "the report says some results are still pending";
-      if (bulk && it.testsMissing.length) return `test not on this report yet: ${it.testsMissing.join(", ")} – save one by one when ready`;
-      if ((it.testsMissing.length || it.pendingNote) && !it.confirmed) return `tick “I checked” – saving now locks the lab result without ${it.testsMissing.join(", ") || "the pending results"}`;
-      if (bulk && it.idMismatch) return "name double-check differs – confirm one by one";
-      if (it.idMismatch && !it.confirmed) return "name on the report does not match";
-    } else if (!it.findings.trim()) return "enter the findings";
+      if (bulk && it.pendingNote) return "report says some results are still pending";
+      if (bulk && it.testsMissing.length) return `test not on this report yet: ${it.testsMissing.join(", ")}`;
+      if (bulk && it.idMismatch) return "name double-check differs";
+      if ((it.testsMissing.length || it.pendingNote || it.idMismatch) && !it.confirmed) return "tick “I verified…” (see the warning)";
+    } else if (!it.findings.trim() && !station.startsWith("DESK_")) return "enter the findings from the report";
     return "";
   };
 
-  const saveOne = async (it: Item): Promise<boolean> => {
+  const uploadOne = async (it: Item): Promise<boolean> => {
     const why = blocker(it, false);
     if (why) {
       patch(it.key, { error: why });
@@ -211,12 +225,12 @@ export function BulkReportUpload({ mode }: { mode: Mode }) {
     }
     patch(it.key, { state: "saving", error: "" });
     try {
-      if (mode === "lab") {
+      if (lab) {
         const p = labPerson(it.chosen)!;
         const up = await uploadClinicalFile(it.file, { kind: "LAB_REPORT", station: "PATHOLOGY_LAB", campId, employeeId: it.chosen });
         if (p.arrivalStatus !== "ARRIVED") {
           const a = await markDiagnosticArrived(it.chosen, campId, "PATHOLOGY_LAB", "ARRIVED");
-          if (!a.success) throw new Error(a.error || "Could not mark the person at the lab.");
+          if (!a.success) throw new Error(a.error || "Could not mark the employee at the lab.");
         }
         const aliasMap = new Map(library.map((x) => [x.canonicalKey, x]));
         const res = await saveLabPathologyResult({
@@ -236,35 +250,30 @@ export function BulkReportUpload({ mode }: { mode: Mode }) {
         if (!res.success) throw new Error(res.error || "Not saved.");
       } else {
         const rec = pending.find((p) => p.employeeId === it.chosen);
-        if (!rec) throw new Error("This person has no report pending at this desk.");
+        if (!rec) throw new Error("This employee has no report pending at this station.");
         const up = await uploadClinicalFile(it.file, { kind: "DIAGNOSTIC_REPORT", station, campId, employeeId: it.chosen });
-        const sure = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
-        const res = await attachDiagnosticReport({
-          recordId: rec.recordId,
-          fileIds: [up.id],
-          findingsSummary: it.findings.trim(),
-          ...(sure ? {} : { identityMismatch: false, identityConfirmed: true }),
-        });
+        const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
+        const res = await attachDiagnosticReport({ recordId: rec.recordId, fileIds: [up.id], findingsSummary: it.findings.trim(), ...(verified ? {} : { identityMismatch: false, identityConfirmed: true }) });
         if (!res.success) throw new Error(res.error || "Not attached.");
       }
       patch(it.key, { state: "saved", error: "" });
       return true;
     } catch (err) {
-      patch(it.key, { state: "ready", error: err instanceof Error ? err.message : "Not saved." });
+      patch(it.key, { state: "ready", error: err instanceof Error ? err.message : "Not uploaded." });
       return false;
     }
   };
 
   const bulkReady = items.filter((it) => !blocker(it, true));
-  const approveAllSure = async () => {
+  const approveAll = async () => {
     if (!bulkReady.length) return;
-    if (!window.confirm(`Save ${bulkReady.length} report(s) matched for sure (barcode / code / UHID AND name agree)?`)) return;
+    if (!window.confirm(`Upload ${bulkReady.length} verified report(s) to the matched employees?`)) return;
     setBusy(true);
     let ok = 0;
-    for (const it of bulkReady) if (await saveOne(it)) ok++;
+    for (const it of bulkReady) if (await uploadOne(it)) ok++;
     setBusy(false);
     await loadPeople();
-    notify(`${ok} of ${bulkReady.length} report(s) saved.`, { title: "Done", scrollTop: false });
+    notify(`${ok} of ${bulkReady.length} report(s) uploaded.`, { title: "Done", scrollTop: false });
   };
 
   const exportExcel = async () => {
@@ -272,186 +281,199 @@ export function BulkReportUpload({ mode }: { mode: Mode }) {
     const ws = XLSX.utils.json_to_sheet(
       items.map((it) => ({
         File: it.file.name,
-        Result: it.state === "saved" ? "SAVED" : it.state === "duplicate" ? "DUPLICATE" : it.state === "failed" ? "FAILED" : STATUS_LABEL[it.match?.status ?? ""] ?? it.state,
+        "Name on report": it.printedName,
         "Matched by": it.match?.rule ?? "",
-        Person: it.chosen ? personName(it.chosen) : "",
+        Employee: it.chosen ? personName(it.chosen) : "",
+        Station: stations.find((s) => s.station === station)?.label ?? station,
+        Status: statusOf(it, lab).label,
         Reason: it.error || it.match?.reason || "",
-        ...(mode === "lab" ? { "Values read": Object.keys(it.values).length, "Printed but not read": it.missing.join(", "), "Not on report": it.notOnReport.join(", "), "Whole test missing": it.testsMissing.join(", "), Pending: it.pendingNote } : { Findings: it.findings }),
       }))
     );
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Reports");
-    XLSX.writeFile(wb, `report_upload_${mode}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `bulk_report_upload_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
-  const counts = items.reduce<Record<string, number>>((a, it) => {
-    const k = it.state === "ready" ? it.match?.status ?? "?" : it.state;
-    a[k] = (a[k] ?? 0) + 1;
+  const groups = items.reduce<Record<string, number>>((a, it) => {
+    const g = statusOf(it, lab).group;
+    a[g] = (a[g] ?? 0) + 1;
     return a;
   }, {});
-  const totalPeople = mode === "lab" ? labQueue.filter((p) => (p.labTests ?? []).length > 0).length : pending.length;
-  const savedPeople = mode === "lab" ? labQueue.filter((p) => (p.labTests ?? []).length > 0 && (p.isLocked || p.checklistStatus === "COMPLETED")).length : 0;
+  const toAnalyze = items.filter((x) => x.state === "selected" || x.state === "failed").length;
+  const ready = Boolean(clientId && campId && station);
+  const sel = "w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm";
 
   return (
-    <div className="min-h-screen bg-slate-50 p-3 sm:p-6">
-      <div className="max-w-6xl mx-auto space-y-4">
-        <div>
-          <h1 className="text-lg sm:text-2xl font-black text-[#002642]">{mode === "lab" ? "Bulk lab reports" : "Bulk X-ray / PFT / Audio reports"}</h1>
-          <p className="text-xs text-slate-500">
-            Drop many reports at once. Each is matched to one person by barcode / employee code / UHID <b>and</b> name. Only sure matches can be saved together; name-only or unclear
-            ones need you to choose the person and confirm. Nothing is signed here – the office doctor still reviews.
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-4 grid sm:grid-cols-3 gap-3 text-sm">
-          <label className="space-y-1">
-            <span className="text-xs font-bold text-slate-600">Camp</span>
-            <select value={campId} onChange={(e) => setCampId(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">
-              <option value="">Choose the camp…</option>
-              {camps.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {mode === "diag" && (
-            <label className="space-y-1">
-              <span className="text-xs font-bold text-slate-600">Desk</span>
-              <select value={station} onChange={(e) => setStation(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">
-                {DIAG_STATIONS.map((s) => (
-                  <option key={s.station} value={s.station}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="text-xs text-slate-600 self-end">
+    <div className="space-y-4">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 grid sm:grid-cols-3 gap-3">
+        <label className="space-y-1">
+          <span className="text-xs font-bold text-slate-600">1. Client</span>
+          <select value={clientId} onChange={(e) => { setClientId(e.target.value); setCampId(""); }} className={sel}>
+            <option value="">Choose…</option>
+            {clients.map(([id, name]) => (
+              <option key={id} value={id}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs font-bold text-slate-600">2. Camp</span>
+          <select value={campId} onChange={(e) => setCampId(e.target.value)} className={sel} disabled={!clientId}>
+            <option value="">Choose…</option>
+            {camps.filter((c) => c.clientId === clientId).map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs font-bold text-slate-600">3. Station</span>
+          <select value={station} onChange={(e) => setStation(e.target.value)} className={sel}>
+            <option value="">Choose…</option>
+            {stations.map((s) => (
+              <option key={s.station} value={s.station}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+        {ready && (
+          <div className="sm:col-span-3 text-xs text-slate-600">
             {loadingPeople ? (
-              <span className="inline-flex items-center gap-1">
-                <Loader2 className="w-3 h-3 animate-spin" /> Loading people…
-              </span>
-            ) : campId ? (
-              mode === "lab" ? (
-                <span>
-                  {totalPeople} people with lab tests · <b>{savedPeople} saved</b> · {totalPeople - savedPeople} waiting
-                </span>
-              ) : (
-                <span>
-                  <b>{totalPeople}</b> people waiting for a report at this desk
-                </span>
-              )
-            ) : null}
-          </div>
-        </div>
-
-        {campId && (
-          <label className="block border-2 border-dashed border-[#008C8C]/50 rounded-2xl p-6 text-center bg-white cursor-pointer hover:bg-teal-50/40">
-            <Upload className="w-6 h-6 mx-auto text-[#008C8C]" />
-            <div className="font-bold text-[#002642] mt-1">Choose or drop report files (PDF / JPG / PNG, max 4 MB each)</div>
-            <div className="text-xs text-slate-500">They are read on this device first; nothing is saved until you approve.</div>
-            <input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} disabled={loadingPeople} />
-          </label>
-        )}
-
-        {items.length > 0 && (
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {Object.entries(counts).map(([k, n]) => (
-                <span key={k} className={`px-2 py-1 rounded-full font-bold ${STATUS_TONE[k] ?? "bg-slate-100 text-slate-700"}`}>
-                  {STATUS_LABEL[k] ?? k}: {n}
-                </span>
-              ))}
-              <span className="flex-1" />
-              <button onClick={exportExcel} className="px-3 py-2 rounded-xl border border-slate-300 font-bold inline-flex items-center gap-1">
-                <FileSpreadsheet className="w-4 h-4" /> Excel
-              </button>
-              <button onClick={approveAllSure} disabled={busy || !bulkReady.length} className="px-3 py-2 rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-40 inline-flex items-center gap-1">
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Save all sure ({bulkReady.length})
-              </button>
-            </div>
-            <div className="divide-y divide-slate-100">
-              {items.map((it) => {
-                const st = it.match?.status;
-                const opts = Array.from(new Set([...(it.match?.suggestions ?? []), ...(it.chosen ? [it.chosen] : [])]));
-                const why = blocker(it, false);
-                return (
-                  <div key={it.key} className="py-3 text-xs space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-[#002642] break-all">{it.file.name}</span>
-                      {it.state === "reading" && (
-                        <span className="inline-flex items-center gap-1 text-slate-500">
-                          <Loader2 className="w-3 h-3 animate-spin" /> {it.progress}
-                        </span>
-                      )}
-                      {it.state === "ready" && st && <span className={`px-2 py-0.5 rounded-full font-bold ${STATUS_TONE[st]}`}>{STATUS_LABEL[st]}</span>}
-                      {it.state === "saved" && (
-                        <span className="px-2 py-0.5 rounded-full font-bold bg-emerald-600 text-white inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> Saved
-                        </span>
-                      )}
-                      {it.state === "saving" && <Loader2 className="w-3 h-3 animate-spin" />}
-                      {(it.state === "failed" || it.state === "duplicate") && (
-                        <span className="px-2 py-0.5 rounded-full font-bold bg-rose-100 text-rose-800 inline-flex items-center gap-1">
-                          <XCircle className="w-3 h-3" /> {it.state === "duplicate" ? "Duplicate" : "Failed"}
-                        </span>
-                      )}
-                      {it.match?.rule && <span className="text-slate-400">by {it.match.rule}</span>}
-                    </div>
-                    {it.match?.reason && it.state === "ready" && <div className="text-amber-800">{it.match.reason}</div>}
-                    {it.state === "ready" && (
-                      <div className="flex flex-col lg:flex-row gap-2 lg:items-center">
-                        <select value={it.chosen} onChange={(e) => choose(it, e.target.value)} className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white lg:w-80">
-                          <option value="">— choose the person —</option>
-                          {opts.map((id) => (
-                            <option key={id} value={id}>
-                              {personName(id)}
-                            </option>
-                          ))}
-                          <optgroup label="Everyone (search by typing)">
-                            {candidates
-                              .filter((c) => !opts.includes(c.id))
-                              .map((c) => (
-                                <option key={c.id} value={c.id}>
-                                  {c.code} – {c.name}
-                                </option>
-                              ))}
-                          </optgroup>
-                        </select>
-                        {it.chosen && (!(st === "SURE" && it.match?.employeeId === it.chosen) || (mode === "lab" && (it.testsMissing.length > 0 || Boolean(it.pendingNote) || it.idMismatch))) && (
-                          <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                            <input type="checkbox" checked={it.confirmed} onChange={(e) => patch(it.key, { confirmed: e.target.checked })} />I checked the report belongs to this person
-                          </label>
-                        )}
-                        {mode === "diag" && (
-                          <input value={it.findings} onChange={(e) => patch(it.key, { findings: e.target.value })} placeholder="Findings (from the report)" className="flex-1 px-2 py-1.5 border border-slate-300 rounded-lg" />
-                        )}
-                        <button onClick={() => saveOne(it)} disabled={Boolean(why) || busy} title={why} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white font-bold disabled:opacity-40">
-                          Save
-                        </button>
-                      </div>
-                    )}
-                    {mode === "lab" && it.state === "ready" && it.chosen && (
-                      <div className="text-slate-600">
-                        Values read: <b>{Object.keys(it.values).length}</b>
-                        {it.bloodGroup ? ` · Blood group ${it.bloodGroup}` : ""}
-                        {it.missing.length > 0 && <span className="text-amber-800"> · printed but not read (type at the Lab desk): {it.missing.join(", ")}</span>}
-                        {it.notOnReport.length > 0 && <span className="text-slate-500"> · not on this report: {it.notOnReport.join(", ")}</span>}
-                        {it.pendingNote && <span className="text-rose-700 font-bold"> · {it.pendingNote}</span>}
-                        {it.testsMissing.length > 0 && <span className="text-rose-700 font-bold"> · test not on this report: {it.testsMissing.join(", ")} (saving now locks the lab result without it)</span>}
-                        {it.idMismatch && <span className="text-rose-700 font-bold"> · {it.idNote}</span>}
-                      </div>
-                    )}
-                    {it.error && <div className="text-rose-700 font-semibold">{it.error}</div>}
-                    {it.state === "ready" && why && !it.error && <div className="text-slate-400">To save: {why}</div>}
-                  </div>
-                );
-              })}
-            </div>
+              <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Loading employees…</span>
+            ) : lab ? (
+              <span>{candidates.length} employees with lab tests · {labQueue.filter((p) => (p.labTests ?? []).length && (p.isLocked || p.checklistStatus === "COMPLETED")).length} already saved</span>
+            ) : (
+              <span><b>{pending.length}</b> employees waiting for a report at this station</span>
+            )}
           </div>
         )}
       </div>
+
+      {ready && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 sm:items-center">
+          <label className="flex-1 border-2 border-dashed border-[#008C8C]/50 rounded-xl p-4 text-center cursor-pointer hover:bg-teal-50/40">
+            <Upload className="w-5 h-5 mx-auto text-[#008C8C]" />
+            <div className="font-bold text-[#002642] text-sm">4. Select reports (PDF / JPG / PNG, max 4 MB each)</div>
+            <div className="text-[11px] text-slate-500">{items.length ? `${items.length} selected` : "Nothing is uploaded until you approve."}</div>
+            <input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+          </label>
+          <button onClick={analyze} disabled={busy || !toAnalyze || loadingPeople} className="px-5 py-3 rounded-xl bg-[#002642] text-white font-bold disabled:opacity-40 inline-flex items-center justify-center gap-2">
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />} 5. Analyze Reports{toAnalyze ? ` (${toAnalyze})` : ""}
+          </button>
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div className="grid grid-cols-3 sm:grid-cols-7 gap-2 text-center text-xs">
+            {[
+              ["Total", items.length, "text-[#002642]"],
+              ["Matched", groups.matched ?? 0, "text-emerald-700"],
+              ["Uploaded", groups.uploaded ?? 0, "text-emerald-700"],
+              ["Unmatched", groups.unmatched ?? 0, "text-amber-700"],
+              ["Conflict", groups.conflict ?? 0, "text-rose-700"],
+              ["Duplicate", groups.duplicate ?? 0, "text-slate-600"],
+              ["Failed", groups.failed ?? 0, "text-rose-700"],
+            ].map(([k, n, c]) => (
+              <div key={String(k)} className="border border-slate-200 rounded-xl p-2">
+                <div className="text-slate-500">{k}</div>
+                <div className={`text-xl font-black ${c}`}>{n}</div>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2 justify-end">
+            <button onClick={exportExcel} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold inline-flex items-center gap-1"><FileSpreadsheet className="w-4 h-4" /> Excel</button>
+            <button onClick={approveAll} disabled={busy || !bulkReady.length} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1">
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} 6. Approve & Upload Verified Reports ({bulkReady.length})
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-slate-500 border-b border-slate-200">
+                  <th className="py-2 pr-2">File</th>
+                  <th className="py-2 px-2">Name on report</th>
+                  <th className="py-2 px-2">Matched by</th>
+                  <th className="py-2 px-2">Employee</th>
+                  <th className="py-2 px-2">Status</th>
+                  <th className="py-2 px-2">Reason / details</th>
+                  <th className="py-2 pl-2">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 align-top">
+                {items.map((it) => {
+                  const st = statusOf(it, lab);
+                  const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
+                  const opts = Array.from(new Set([...(it.match?.suggestions ?? []), ...(it.match?.employeeId ? [it.match.employeeId] : []), ...(it.chosen ? [it.chosen] : [])]));
+                  const why = blocker(it, false);
+                  const needTick = it.state === "ready" && it.chosen && (!verified || (lab && (it.testsMissing.length > 0 || Boolean(it.pendingNote) || it.idMismatch)));
+                  return (
+                    <tr key={it.key}>
+                      <td className="py-2 pr-2 max-w-[180px] break-all">
+                        <div className="font-semibold text-[#002642]">{it.file.name}</div>
+                        <a href={it.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#008C8C] font-bold"><Eye className="w-3 h-3" /> Preview</a>
+                      </td>
+                      <td className="py-2 px-2">{it.printedName || "–"}</td>
+                      <td className="py-2 px-2 text-slate-500">{it.match?.rule || "–"}</td>
+                      <td className="py-2 px-2 min-w-[200px]">
+                        {it.state === "ready" ? (
+                          <select value={it.chosen} onChange={(e) => choose(it, e.target.value)} className="w-full px-2 py-1 border border-slate-300 rounded-lg bg-white">
+                            <option value="">— choose (manual verification) —</option>
+                            {opts.map((id) => (
+                              <option key={id} value={id}>{personName(id)}</option>
+                            ))}
+                            <optgroup label="All employees at this station">
+                              {candidates.filter((c) => !opts.includes(c.id)).map((c) => (
+                                <option key={c.id} value={c.id}>{c.code} – {c.name}</option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        ) : it.chosen ? (
+                          personName(it.chosen)
+                        ) : (
+                          "–"
+                        )}
+                      </td>
+                      <td className="py-2 px-2">
+                        <span className={`px-2 py-0.5 rounded-full font-bold whitespace-nowrap ${st.tone}`}>{st.label}</span>
+                        {it.state === "reading" && <div className="text-slate-400 mt-1">{it.progress}</div>}
+                      </td>
+                      <td className="py-2 px-2 max-w-[280px] space-y-1">
+                        {it.error && <div className="text-rose-700 font-semibold">{it.error}</div>}
+                        {!it.error && it.match?.reason && <div className="text-amber-800">{it.match.reason}</div>}
+                        {lab && it.state === "ready" && it.chosen && (
+                          <div className="text-slate-600">
+                            {Object.keys(it.values).length} values read{it.bloodGroup ? ` · Blood group ${it.bloodGroup}` : ""}
+                            {it.missing.length > 0 && <div className="text-amber-800">Printed but not read: {it.missing.join(", ")}</div>}
+                            {it.notOnReport.length > 0 && <div className="text-slate-400">Not on this report: {it.notOnReport.join(", ")}</div>}
+                            {it.testsMissing.length > 0 && <div className="text-rose-700 font-bold">Test not on this report yet: {it.testsMissing.join(", ")} (uploading now saves without it)</div>}
+                            {it.pendingNote && <div className="text-rose-700 font-bold">{it.pendingNote}</div>}
+                            {it.idMismatch && <div className="text-rose-700 font-bold">{it.idNote}</div>}
+                          </div>
+                        )}
+                        {!lab && it.state === "ready" && (
+                          <input value={it.findings} onChange={(e) => patch(it.key, { findings: e.target.value })} placeholder="Findings (copy from the report)" className="w-full px-2 py-1 border border-slate-300 rounded-lg" />
+                        )}
+                        {it.state === "ready" && why && !it.error && <div className="text-slate-400">To upload: {why}</div>}
+                      </td>
+                      <td className="py-2 pl-2 space-y-1 min-w-[140px]">
+                        {needTick && (
+                          <label className="flex items-start gap-1.5 font-semibold text-slate-700">
+                            <input type="checkbox" className="mt-0.5" checked={it.confirmed} onChange={(e) => patch(it.key, { confirmed: e.target.checked })} />I verified this report belongs to this employee
+                          </label>
+                        )}
+                        {it.state === "ready" && (
+                          <button onClick={() => uploadOne(it)} disabled={Boolean(why) || busy} title={why} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white font-bold disabled:opacity-40">Upload</button>
+                        )}
+                        {it.state === "saving" && <Loader2 className="w-4 h-4 animate-spin" />}
+                        {(it.state === "failed" || it.state === "duplicate") && <XCircle className="w-4 h-4 text-rose-600" />}
+                        {it.state === "saved" && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
