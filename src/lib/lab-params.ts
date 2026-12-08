@@ -63,7 +63,7 @@ export const STANDARD_LAB_PARAMETERS: LabParameter[] = [
   P("ppbs", "Post-Prandial Blood Sugar", "Blood Test", "mg/dL", { min: "70", max: "140" }, ["POST PRANDIAL BLOOD SUGAR", "GLUCOSE, POST PRANDIAL", "BLOOD SUGAR PP", "PPBS"]),
   P("hba1c", "HbA1c", "Blood Test", "%", { min: "4.0", max: "5.6" }, ["HBA1C (GLYCOSYLATED HAEMOGLOBIN)", "HBA1C (GLYCOSYLATED HEMOGLOBIN)", "GLYCOSYLATED HAEMOGLOBIN", "GLYCOSYLATED HEMOGLOBIN", "HBA1C"]),
   // --- Liver / kidney
-  P("sgpt", "SGPT (ALT)", "Blood Test", "U/L", { min: "0", max: "40" }, ["ALANINE AMINOTRANSFERASE (ALT/SGPT)", "ALANINE AMINOTRANSFERASE", "ALT (SGPT) SERUM", "ALT (SGPT)", "SGPT (ALT)", "SGPT", "ALT"]),
+  P("sgpt", "SGPT (ALT)", "Blood Test", "U/L", { min: "0", max: "40" }, ["SGPT; ALANINE AMINOTRANSFERASE (ALT)", "ALANINE AMINOTRANSFERASE (ALT/SGPT)", "ALANINE AMINOTRANSFERASE", "ALT (SGPT) SERUM", "ALT (SGPT)", "SGPT (ALT)", "SGPT", "ALT"]),
   P("sgot", "SGOT (AST)", "Blood Test", "U/L", { min: "0", max: "40" }, ["ASPARTATE AMINOTRANSFERASE (AST/SGOT)", "ASPARTATE AMINOTRANSFERASE", "AST (SGOT) SERUM", "AST (SGOT)", "SGOT (AST)", "SGOT", "AST"]),
   P("creatinine", "Serum Creatinine", "Blood Test", "mg/dL", { min: "0.7", max: "1.3", minF: "0.6", maxF: "1.1" }, ["SERUM CREATININE", "CREATININE, SERUM", "S. CREATININE", "S.CREATININE", "CREATININE"]),
   P("urea", "Blood Urea", "Blood Test", "mg/dL", { min: "15", max: "40" }, ["BLOOD UREA", "SERUM UREA", "UREA"]),
@@ -89,7 +89,7 @@ export const STANDARD_LAB_PARAMETERS: LabParameter[] = [
   P("urineBilirubin", "Urine Bilirubin", "Urine Test", "", { text: NIL }, ["BILE PIGMENTS", "BILIRUBIN"]),
   P("urineBlood", "Urine Blood", "Urine Test", "", { text: NIL }, ["OCCULT BLOOD", "BLOOD"]),
   P("urinePusCells", "Pus Cells", "Urine Test", "/hpf", { min: "0", max: "5", text: "Nil,Occasional,Absent,None" }, ["PUS CELLS", "PUS CELL", "WBC/HPF", "LEUCOCYTES"]),
-  P("urineRbc", "Urine RBCs", "Urine Test", "/hpf", { min: "0", max: "2", text: "Nil,Occasional,Absent,None" }, ["RED BLOOD CELLS", "RBCS", "RBC/HPF"]),
+  P("urineRbc", "Urine RBCs", "Urine Test", "/hpf", { min: "0", max: "2", text: "Nil,Occasional,Absent,None" }, ["RED BLOOD CELLS", "RBCS", "RBC/HPF", "R.B.C."]),
   P("urineEpithelial", "Epithelial Cells", "Urine Test", "/hpf", { min: "0", max: "5", text: "Nil,Occasional,Few,Absent,None" }, ["EPITHELIAL CELLS", "EPITHELIAL CELL", "EPI CELLS"]),
   P("urineCasts", "Casts", "Urine Test", "", { text: NIL }, ["CASTS", "CAST"]),
   P("urineCrystals", "Crystals", "Urine Test", "", { text: NIL }, ["CRYSTALS", "CRYSTAL"]),
@@ -153,7 +153,9 @@ export function mergeLibrary(dbRows: LabParameter[]): LabParameter[] {
     byKey.set(r.canonicalKey, {
       ...(base ?? { canonicalKey: r.canonicalKey, displayLabel: r.canonicalKey, aliases: [] }),
       ...set,
-      aliases: r.aliases?.length ? r.aliases : base?.aliases ?? [],
+      // 08-12-2026: the built-in spellings are kept next to the ones set in the database (a short custom list made
+      // the reader miss "Proteins", "R.B.C." … on real lab reports).
+      aliases: Array.from(new Set([...(r.aliases ?? []), ...(base?.aliases ?? [])])),
     } as LabParameter);
   }
   return Array.from(byKey.values()).sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999) || a.displayLabel.localeCompare(b.displayLabel));

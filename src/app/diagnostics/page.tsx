@@ -498,6 +498,7 @@ function DiagnosticsContent() {
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 w-full md:w-auto">
+            <a href="/diagnostics/bulk" className="px-3 py-2 rounded-xl bg-[#008C8C] text-white text-xs font-bold text-center" title="Many X-ray / PFT / Audio reports at once – matched to each person automatically">Bulk upload reports</a>
             <div className="relative w-full sm:w-auto">
               <Barcode className="w-4 h-4 absolute left-3 top-3 text-slate-400" />
               <input

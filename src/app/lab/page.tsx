@@ -317,6 +317,7 @@ export default function LaboratoryQueuePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <a href="/lab/bulk" className="px-3 py-2 rounded-xl bg-[#008C8C] text-white text-xs font-bold" title="Many lab report PDFs at once – matched to each person automatically">Bulk upload reports</a>
             <StationAttendanceBar campId={selectedCampId} stationName="PATHOLOGY_LAB" />
             <select
               value={selectedCampId}
