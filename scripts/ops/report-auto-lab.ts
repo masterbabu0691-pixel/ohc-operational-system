@@ -109,7 +109,8 @@ async function main() {
   const candidates: MatchCandidate[] = people.map((p) => ({ id: p.employeeId, code: p.empCode, name: p.fullName ?? "", uhid: p.uhid, kit: p.labKitBarcode }));
   console.log(`camp found · ${people.length} people with lab tests · ${people.filter((p) => p.isLocked || p.checklistStatus === "COMPLETED").length} already saved`);
 
-  const ledgerFile = path.join(folder, ".report-automation-ledger.json");
+  // one memory file per system (demo and live never mix)
+  const ledgerFile = path.join(folder, `.report-automation-ledger-${new URL(base).host.replace(/[^a-z0-9]/gi, "_")}.json`);
   const ledger: Record<string, { employeeId: string; at: string }> = fs.existsSync(ledgerFile) ? JSON.parse(fs.readFileSync(ledgerFile, "utf8")) : {};
   const files = fs.readdirSync(folder, { recursive: true }).map(String).filter((f) => /\.pdf$/i.test(f)).sort();
   const out: Record<string, string | number>[] = [];
