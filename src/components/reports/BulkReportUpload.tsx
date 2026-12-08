@@ -196,6 +196,7 @@ export function BulkReportUpload({ mode }: { mode: Mode }) {
       if (bulk && it.missing.length) return `values printed but not read: ${it.missing.join(", ")}`;
       if (bulk && it.pendingNote) return "the report says some results are still pending";
       if (bulk && it.testsMissing.length) return `test not on this report yet: ${it.testsMissing.join(", ")} – save one by one when ready`;
+      if ((it.testsMissing.length || it.pendingNote) && !it.confirmed) return `tick “I checked” – saving now locks the lab result without ${it.testsMissing.join(", ") || "the pending results"}`;
       if (bulk && it.idMismatch) return "name double-check differs – confirm one by one";
       if (it.idMismatch && !it.confirmed) return "name on the report does not match";
     } else if (!it.findings.trim()) return "enter the findings";
@@ -418,7 +419,7 @@ export function BulkReportUpload({ mode }: { mode: Mode }) {
                               ))}
                           </optgroup>
                         </select>
-                        {it.chosen && !(st === "SURE" && it.match?.employeeId === it.chosen) && (
+                        {it.chosen && (!(st === "SURE" && it.match?.employeeId === it.chosen) || (mode === "lab" && (it.testsMissing.length > 0 || Boolean(it.pendingNote) || it.idMismatch))) && (
                           <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
                             <input type="checkbox" checked={it.confirmed} onChange={(e) => patch(it.key, { confirmed: e.target.checked })} />I checked the report belongs to this person
                           </label>
