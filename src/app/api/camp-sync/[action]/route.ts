@@ -66,6 +66,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
           (body.tables ?? {}) as Parameters<typeof applyUpload>[1],
           (Array.isArray(body.audit) ? body.audit : []) as Parameters<typeof applyUpload>[2]
         );
+        // owner 09-12-2026: tests moved to their own desk on the laptop (pre-approved splits only)
+        if (Array.isArray(body.campSplits) && body.campSplits.length) {
+          const { applyUploadedSplits } = await import("@/lib/camp-powers-apply");
+          const splits = (body.campSplits as { from?: unknown; to?: unknown }[]).map((x) => ({ from: String(x?.from ?? ""), to: String(x?.to ?? "") })).filter((x) => x.from && x.to);
+          counts.camp_splits = await applyUploadedSplits(link.campId, splits, "Camp coordinator");
+        }
         return ok({ ok: true, counts });
       }
       case "finish": {

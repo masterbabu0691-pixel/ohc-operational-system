@@ -155,5 +155,34 @@ await q(`update clients set print_doj=false where id='cli_testA'`);
 check("DOJ hidden on summary + card when the client option is off", !offS.includes("01-04-2015") && !offC.includes("01-04-2015") && offS.length > 2000, `${offS.length}`);
 check("DOJ printed on summary + card when the client option is on", onS.includes("Date of Joining") && onS.includes("01-04-2015") && onC.includes("01-04-2015"));
 
+// ---- camp-day powers (owner 09-12-2026): Super Admin pre-approves; coordinator moves a test to its own desk
+{
+  const split = { campId: "cmp_tpe", from: "srv_vision", to: "srv_field_exam" };
+  r = await call("camp-powers-actions.splitCampTest", [split], coord, "/coordinator");
+  check("Split: refused for the coordinator when not pre-approved", r.value?.success === false && /pre-approved/i.test(r.value?.error || ""), JSON.stringify(r.value));
+  r = await call("camp-powers-actions.setCampPowers", [{ campId: "cmp_tpe", extraTests: ["srv_nursing"], splits: [{ from: split.from, to: split.to }] }], coord, "/coordinator");
+  check("Only Super Admin sets the pre-approved list", r.value?.success !== true);
+  r = await call("camp-powers-actions.setCampPowers", [{ campId: "cmp_tpe", extraTests: ["srv_nursing"], splits: [{ from: split.from, to: split.to }] }], sa, "/coordinator");
+  check("Super Admin pre-approves a desk move + an extra test", r.value?.success === true, JSON.stringify(r.value));
+  // TPE1 already finished Vision -> keeps it; TPE2 is still waiting -> moves to the new desk
+  await q(`update station_checklist set arrival_status='COMPLETED' where employee_id=$1 and station='VISION_SCREENING'`, [e1.id]);
+  r = await call("camp-powers-actions.splitCampTest", [split], coord, "/coordinator");
+  const v2 = await q(`select station, arrival_status from station_checklist where employee_id=$1`, [e2.id]);
+  const t1 = (await emp("TPE1")).assigned_service_ids ?? [], t2 = (await emp("TPE2")).assigned_service_ids ?? [];
+  const snap = (await q(`select config_snapshot s from camps where id='cmp_tpe'`))[0].s;
+  check("Coordinator moves the test: people waiting go to the new desk", r.value?.success === true && t2.includes("srv_field_exam") && !t2.includes("srv_vision") && v2.some((x) => x.station === "FIELD_DOCTOR_EXAM" && x.arrival_status === "PENDING"), JSON.stringify([r.value, t2, v2]));
+  check("…their old desk is closed (NA), not left pending", v2.some((x) => x.station === "VISION_SCREENING" && x.arrival_status === "NA"), JSON.stringify(v2));
+  check("…a person already done keeps the done test", t1.includes("srv_vision") && !t1.includes("srv_field_exam") && r.value?.alreadyDone >= 1, JSON.stringify([t1, r.value]));
+  check("…the camp list now uses the new desk (reception gives it from now on)", snap.serviceIds.includes("srv_field_exam") && !snap.serviceIds.includes("srv_vision") && snap.campPowers.active.length === 1, JSON.stringify(snap.serviceIds));
+  const logs = await q(`select action, is_extra from visit_test_changes where employee_id=$1 and reason like 'Moved to its own desk%'`, [e2.id]);
+  check("…logged per person (not billed as an extra)", logs.length === 2 && logs.every((l) => !l.is_extra), JSON.stringify(logs));
+  r = await call("camp-powers-actions.splitCampTest", [split], coord, "/coordinator");
+  check("…pressing it again changes nothing", r.value?.success === true && r.value?.already === true, JSON.stringify(r.value));
+  r = await call("visit-test-actions.changeVisitTest", [{ employeeId: e2.id, campId: "cmp_tpe", serviceId: "srv_nursing", action: "ADD", reason: "camp day" }], coord, "/coordinator");
+  check("Coordinator may add a pre-approved extra test", r.value?.success === true, JSON.stringify(r.value));
+  r = await call("camp-powers-actions.splitCampTest", [split], rec, "/coordinator");
+  check("Reception cannot move tests", r.value?.success !== true);
+}
+
 await q(`update client_packages set optional_service_ids='[]'::jsonb where id='pkg_testA'`);
 console.log(`\n${pass} passed, ${fail} failed`);

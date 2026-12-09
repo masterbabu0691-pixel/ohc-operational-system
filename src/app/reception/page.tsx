@@ -53,6 +53,7 @@ export default function ReceptionPage() {
   // 0026: package tests only for selected employees, and the full contracted list
   const [optionalIds, setOptionalIds] = useState<string[]>([]);
   const [contractedIds, setContractedIds] = useState<string[]>([]);
+  const [extraTestIds, setExtraTestIds] = useState<string[]>([]);
   const [allServices, setAllServices] = useState<any[]>([]);
   const [myRole, setMyRole] = useState("RECEPTIONIST");
   useEffect(() => {
@@ -146,6 +147,7 @@ export default function ReceptionPage() {
     setPackageServiceIds(meta.packageServiceIds || []);
     setOptionalIds((meta as { optionalServiceIds?: string[] }).optionalServiceIds || []);
     setContractedIds((meta as { contractedServiceIds?: string[] }).contractedServiceIds || []);
+    setExtraTestIds((meta as { extraTestIds?: string[] }).extraTestIds || []);
     setAllServices(meta.allServices || []);
     setShiftMonitoring(Boolean((meta as { shiftMonitoring?: boolean }).shiftMonitoring));
     setDutyShifts((meta as { dutyShifts?: string[] }).dutyShifts || []);
@@ -662,6 +664,7 @@ export default function ReceptionPage() {
                 allServices={allServices}
                 contractedIds={contractedIds}
                 optionalIds={optionalIds}
+                extraIds={extraTestIds}
                 plan={selectedEmp && Array.isArray(selectedEmp.plannedServiceIds) && selectedEmp.plannedServiceIds.length ? selectedEmp.plannedServiceIds : packageServiceIds}
                 selected={assignedServiceIds}
                 role={myRole}

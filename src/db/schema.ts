@@ -206,6 +206,15 @@ export interface CampConfigSnapshot {
   source: string;
   /** 0026: tests only for selected employees (missing in older snapshots = none). */
   optionalServiceIds?: string[];
+  /** Owner 09-12-2026: what the Camp Coordinator may do on camp day (also on the camp laptop), set by Super Admin. */
+  campPowers?: {
+    /** tests the coordinator may add to a person although the camp does not have them */
+    extraTests?: string[];
+    /** a test that may move to its own desk (e.g. PFR out of PFT) */
+    splits?: { from: string; to: string }[];
+    /** splits already done (the camp now uses `to` instead of `from`) */
+    active?: { from: string; to: string; at: string; by: string }[];
+  };
 }
 
 export const uhidSequence = pgTable("uhid_sequence", {

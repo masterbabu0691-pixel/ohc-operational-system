@@ -24,6 +24,7 @@ import { DetailRequestsInbox } from "@/components/shared/DetailRequestsInbox";
 import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { CampStaffPanel } from "@/components/coordinator/CampStaffPanel";
 import { CampPackagePanel } from "@/components/shared/CampPackagePanel";
+import { CampPowersPanel } from "@/components/coordinator/CampPowersPanel";
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -165,6 +166,7 @@ export default function CampCoordinatorPage() {
         {selectedCampId ? (
           <>
             <CampPackagePanel campId={selectedCampId} />
+            <CampPowersPanel campId={selectedCampId} />
             <TestRequestsInbox />
             <DetailRequestsInbox />
             <LiveStationBoard campId={selectedCampId} />

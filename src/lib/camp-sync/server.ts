@@ -276,6 +276,11 @@ async function doSync(): Promise<SyncResult> {
         if (n) sent[t] = (sent[t] ?? 0) + n;
       }
     }
+    // 1b. Tests moved to their own desk on this laptop (owner 09-12-2026): the main system's camp list follows.
+    const snapRow = (await rows<{ s: { campPowers?: { active?: { from: string; to: string }[] } } }>(sql`select config_snapshot as s from camps where id = ${c.campId}`))[0];
+    const active = (snapRow?.s?.campPowers?.active ?? []).map((a) => ({ from: a.from, to: a.to }));
+    if (active.length) await callMain(c.mainUrl, "upload", { tables: {}, campSplits: active }, c.token, 60_000);
+
     // 2. Activity log of this camp server (who did what).
     const audit = await newAuditRows();
     for (let i = 0; i < audit.length; i += BATCH_ROWS) {

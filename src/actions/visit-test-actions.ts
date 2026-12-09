@@ -12,6 +12,7 @@ import { assertCampAccess, assertCampWritable, assertEmployeeInCamp, requireUser
 import { writeAudit } from "@/lib/audit";
 import { ValidationError, cleanText, requireText, toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig } from "@/lib/camp-config";
+import { allowedAddIds } from "@/lib/camp-powers";
 import { checkInEditDecision, isClientScoped } from "@/lib/policy";
 import { applyVisitTestChange, campTestCounts, type TestChangeSource } from "@/lib/visit-test-change";
 import { extraTests, plannedTests, visitTests } from "@/lib/visit-tests";
@@ -70,7 +71,9 @@ export async function changeVisitTest(input: { employeeId: string; campId: strin
     if (user.role === "RECEPTIONIST") throw new ValidationError("Reception cannot change tests – use 'Request change' (goes to the Camp Coordinator).");
     if (input.action === "ADD" && user.role !== "SUPER_ADMIN") {
       const cfg = await getCampServiceConfig(input.campId);
-      if (!cfg.serviceIds.includes(input.serviceId)) throw new ValidationError("This test is not in this camp's list – only Super Admin can add it.");
+      const snap = (await db.select({ snap: camps.configSnapshot }).from(camps).where(eq(camps.id, input.campId)).limit(1))[0]?.snap ?? null;
+      if (!allowedAddIds(snap, cfg.serviceIds).includes(input.serviceId))
+        throw new ValidationError("This test is not in this camp's list (nor pre-approved for camp day) – only Super Admin can add it.");
     }
     if (user.role === "CAMP_COORDINATOR") {
       const v = (await db.select({ checkedInAt: employees.checkedInAt, completedAt: camps.completedAt }).from(employees).innerJoin(camps, eq(camps.id, employees.campId)).where(eq(employees.id, input.employeeId)).limit(1))[0];

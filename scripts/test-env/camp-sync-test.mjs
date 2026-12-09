@@ -28,6 +28,11 @@ async function call(base, name, args, cookie, path) {
 const login = async (base, email) => (await call(base, "auth-actions.loginUser", [email, creds[email].password], null, "/login")).cookie?.match(/ohc_session=[^;]+/)?.[0];
 const one = async (db, q, p = []) => (await db.query(q, p))[0];
 
+// ------------------------------------------------------------------ 0. owner 09-12-2026: Super Admin pre-approves a desk move
+const SA0 = await login(mainUrl, "superadmin@test.vyora.local");
+const pre0 = await call(mainUrl, "camp-powers-actions.setCampPowers", [{ campId: "cmp_testA", extraTests: [], splits: [{ from: "srv_vision", to: "srv_field_exam" }] }], SA0, "/coordinator");
+check("Super Admin pre-approves a desk move before the camp goes to the laptop", pre0.value?.success === true, JSON.stringify(pre0.value));
+
 // ------------------------------------------------------------------ 1. download the camp
 const coordEmail = "coordinator@test.vyora.local";
 const basics = await call(campUrl, "camp-server-actions.getCampServerBasics", [], null, "/camp-server");
@@ -185,6 +190,15 @@ check("A later change on the camp server is sent too", m2?.nurse_bp_systolic ===
   const yMain = await one(mainDb, "select lab_kit_barcode k from employees where id=$1", [y.id]);
   const st2 = await call(campUrl, "camp-server-actions.getCampServerStatus", [], CO, "/camp-server");
   check("…after the fix the held row is sent and the list is empty", yMain?.k === "HELD-KIT-1" && (st2.value?.held ?? []).length === 0, JSON.stringify([yMain, st2.value?.held]));
+}
+
+// ------------------------------------------------------------------ 4d. owner 09-12-2026: desk move on the laptop reaches the main system
+{
+  const mv = await call(campUrl, "camp-powers-actions.splitCampTest", [{ campId: "cmp_testA", from: "srv_vision", to: "srv_field_exam" }], CO, "/coordinator");
+  check("Laptop: coordinator moves the pre-approved test to its own desk", mv.value?.success === true, JSON.stringify(mv.value));
+  await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+  const ms = (await one(mainDb, "select config_snapshot s from camps where id='cmp_testA'")).s;
+  check("…after sending, the main system's camp list uses the new desk too", ms.serviceIds.includes("srv_field_exam") && !ms.serviceIds.includes("srv_vision"), JSON.stringify(ms.serviceIds));
 }
 
 // ------------------------------------------------------------------ 4c. owner 09-12-2026: pen-drive copy

@@ -6,6 +6,7 @@ import { matchShift } from "@/lib/cms";
 import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
 import { phleboComplete } from "@/lib/samples";
 import { checkKitBarcode, kitMain } from "@/lib/kit-barcode";
+import { allowedAddIds } from "@/lib/camp-powers";
 import { assertKnownStation } from "@/lib/desk-store";
 import { db, withTransaction } from "@/db";
 import { employees, camps, clients, agencies, persons, services, stationChecklist, fieldDoctorExams, doctorReviews, phlebotomyHandovers, correctionRequests, stationTypeEnum, systemSettings, users, visitTestChanges } from "@/db/schema";
@@ -233,7 +234,8 @@ export async function receptionCheckIn(params: {
     // ticks changed at reception replace them and are logged (tests outside the client's plan = extras).
     const beforeTests = visitTests(current.assignedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
     // Owner 09-12-2026: receptionist cannot change tests; coordinator only within this camp; Super Admin any.
-    const activeServiceIds = allowedTestChange(actor.role, beforeTests, customServiceIds, campConfig.serviceIds).tests;
+    const campSnapRow = (await db.select({ snap: camps.configSnapshot }).from(camps).where(eq(camps.id, params.campId)).limit(1))[0];
+    const activeServiceIds = allowedTestChange(actor.role, beforeTests, customServiceIds, allowedAddIds(campSnapRow?.snap ?? null, campConfig.serviceIds)).tests;
     const planForPerson = plannedTests(current.plannedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
     const testDiff = testChanges(beforeTests, activeServiceIds);
     // Desks that actually perform each contracted service (owner decision 25-11-2026).

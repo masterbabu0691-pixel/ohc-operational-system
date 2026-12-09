@@ -24,6 +24,7 @@ export function ReceptionTestPicker({
   allServices,
   contractedIds,
   optionalIds,
+  extraIds = [],
   plan,
   selected,
   role,
@@ -33,6 +34,8 @@ export function ReceptionTestPicker({
   allServices: Svc[];
   contractedIds: string[];
   optionalIds: string[];
+  /** extra tests Super Admin pre-approved for camp day (Coordinator may add them) */
+  extraIds?: string[];
   plan: string[];
   selected: string[];
   role: string;
@@ -50,6 +53,7 @@ export function ReceptionTestPicker({
     return allServices.filter((s) => ids.has(s.id)).sort((a, b) => rank(a.station) - rank(b.station) || a.name.localeCompare(b.name));
   }, [allServices, contractedIds, selected]);
   const others = useMemo(() => allServices.filter((s) => !inCamp.some((x) => x.id === s.id)).sort((a, b) => a.name.localeCompare(b.name)), [allServices, inCamp]);
+  const preApproved = others.filter((s) => extraIds.includes(s.id));
   const lab = inCamp.filter((s) => s.station === "PATHOLOGY_LAB");
   const desks = inCamp.filter((s) => s.station !== "PATHOLOGY_LAB");
   const labOn = lab.filter((s) => selected.includes(s.id));
@@ -97,6 +101,12 @@ export function ReceptionTestPicker({
         </div>
       )}
       <div className="grid grid-cols-2 gap-1 max-h-56 overflow-y-auto p-2 bg-slate-50 rounded-xl border border-slate-200">{items}</div>
+      {canEdit && !isSuper && preApproved.length > 0 && (
+        <div className="text-[11px] space-y-1">
+          <div className="font-bold text-slate-600">Extra tests allowed for this camp (pre-approved by Super Admin):</div>
+          <div className="grid grid-cols-2 gap-1 p-2 bg-amber-50/50 rounded-xl border border-amber-200">{preApproved.map(row)}</div>
+        </div>
+      )}
       {isSuper && others.length > 0 && (
         <div className="text-[11px]">
           <button type="button" onClick={() => setShowAll((x) => !x)} className="font-bold text-[#008C8C] underline">

@@ -122,7 +122,7 @@ export async function getCampPackageAndAgencies(campId: string) {
     const user = await requireUser([...RECEPTION_ROLES, ...COORDINATOR_ROLES]);
     await assertCampAccess(user, campId);
     const campRows = await db
-      .select({ id: camps.id, clientId: camps.clientId })
+      .select({ id: camps.id, clientId: camps.clientId, snap: camps.configSnapshot })
       .from(camps)
       .where(eq(camps.id, campId))
       .limit(1);
@@ -151,6 +151,8 @@ export async function getCampPackageAndAgencies(campId: string) {
       packageServiceIds,
       contractedServiceIds: campConfig.serviceIds,
       optionalServiceIds: campConfig.optionalServiceIds,
+      // owner 09-12-2026: extra tests Super Admin pre-approved for camp day (Coordinator may tick them)
+      extraTestIds: campRows[0].snap?.campPowers?.extraTests ?? [],
       allServices: allActiveServices,
       // 0027: shift-wise monitoring for this client → reception must pick the duty shift.
       shiftMonitoring: Boolean(clientRow[0]?.shiftMonitoring),
