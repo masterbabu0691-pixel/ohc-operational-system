@@ -4,6 +4,7 @@
 //  Camp loaded: what is waiting to be sent, "Send now" (also automatic every minute when internet is there),
 //  and "Camp finished" (last send, camp unlocked online, unused UHIDs returned, camp server wiped).
 import React, { useEffect, useState } from "react";
+import { UsbBackupPanel } from "@/components/camp-server/UsbBackupPanel";
 import { CloudUpload, Download, Server, CheckCircle2, AlertTriangle, Loader2, Wifi } from "lucide-react";
 import {
   downloadCampToServer,
@@ -192,6 +193,7 @@ export default function CampServerPage() {
 
         {status && (
           <>
+            <UsbBackupPanel />
             <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
               <div className="font-black text-[#002642] text-base">{status.campName}</div>
               <div className="text-xs text-slate-600">
@@ -202,6 +204,14 @@ export default function CampServerPage() {
                 {status.lastSyncAt ? `Last sent ${new Date(status.lastSyncAt).toLocaleString("en-IN")}` : "Nothing sent yet"}
                 {!status.lastSyncOk && status.lastError ? ` – ${status.lastError}` : ""}
               </div>
+              {status.held.length > 0 && (
+                <div className="p-3 rounded-xl bg-rose-50 border-2 border-rose-300 text-xs text-rose-900 space-y-1">
+                  <div className="font-black">{status.held.length} item(s) HELD – the main system refused them. Everything else was sent. Nothing is lost: fix these (e.g. a kit used twice → correct the kit at Phlebotomy / Coordinator), then press Send now.</div>
+                  {status.held.slice(0, 50).map((h) => (
+                    <div key={`${h.table}-${h.id}`} className="font-semibold">• {h.label} – {h.error}</div>
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {Object.entries(status.pending).map(([k, v]) => (
                   <div key={k} className={`p-2 rounded-xl border text-xs ${v ? "bg-amber-50 border-amber-200" : "bg-slate-50 border-slate-200"}`}>

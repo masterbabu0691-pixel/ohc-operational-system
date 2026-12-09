@@ -266,6 +266,8 @@ export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTa
     }
   }
 
+  let current = "";
+  try {
   await withTransaction(async (tx) => {
     // Offline camp safety (04-12-2026): what the Lab / Office Doctor changed ONLINE meanwhile is never overwritten.
     if (tables.employees?.length) tables.employees = await keepOnlineEdits(tx, tables.employees);
@@ -278,6 +280,7 @@ export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTa
     }
     for (const t of UPLOAD_TABLES) {
       const list = tables[t];
+      current = t;
       if (list?.length) counts[t] = await upsertRows(tx, t, list);
     }
     if (auditRows.length) {
@@ -299,7 +302,27 @@ export async function applyUpload(link: LinkRow, tables: Partial<Record<UploadTa
       .set({ lastSyncAt: new Date(), lastSyncSummary: counts })
       .where(eq(campOfflineLinks.id, link.id));
   });
+  } catch (err) {
+    // Owner 09-12-2026: a DATA conflict (e.g. a kit barcode already used by someone else online) is a clear refusal
+    // of THIS batch (409), so the camp server can hold that one row for a human and send everything else.
+    const conflict = dataConflict(err, current);
+    if (conflict) throw new SyncError(409, conflict);
+    throw err;
+  }
   return counts;
+}
+
+/** A database "data conflict" (code 23xxx) as a plain sentence, else null. */
+export function dataConflict(err: unknown, table: string): string | null {
+  const e = err as { code?: unknown; constraint?: unknown; cause?: { code?: unknown; constraint?: unknown } } | null;
+  const code = String(e?.code ?? e?.cause?.code ?? "");
+  if (!code.startsWith("23")) return null;
+  const constraint = String(e?.constraint ?? e?.cause?.constraint ?? "");
+  if (code === "23505" && /kit|barcode/i.test(constraint)) return "Kit barcode already used by another person in the main system.";
+  if (code === "23505" && /uhid/i.test(constraint)) return "UHID already used by another person in the main system.";
+  if (code === "23505") return `Already exists in the main system (${table || "record"}).`;
+  if (code === "23503") return `Linked record missing in the main system (${table || "record"}).`;
+  return `Data not accepted by the main system (${table || "record"}).`;
 }
 
 // ---------------------------------------------------------------- files (parts of up to 3 MB)

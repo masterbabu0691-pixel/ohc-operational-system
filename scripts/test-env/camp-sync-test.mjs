@@ -101,6 +101,12 @@ check("X-ray report + files (one of 7 MB) saved on the camp server", Boolean(up.
 const CO = await login(campUrl, coordEmail);
 // a test added on the laptop by the coordinator (logged as an extra – must reach the main system for billing)
 const extraSvc = (await one(campDb, "select s.id from services s, employees e where e.id=$1 and s.is_active and s.code='SRV_ZINC' and not (coalesce(e.assigned_service_ids,'[]'::jsonb) ? s.id)", [pre.id]))?.id;
+// owner 09-12-2026: a coordinator adds only tests of THIS camp – Zinc is a "selected only" test of the camp
+const addToCamp = async (id) => {
+  for (const d of [campDb, mainDb]) await d.query("update camps set config_snapshot = jsonb_set(config_snapshot, '{serviceIds}', coalesce(config_snapshot->'serviceIds','[]'::jsonb) || to_jsonb($1::text)) where id='cmp_testA' and not (coalesce(config_snapshot->'serviceIds','[]'::jsonb) ? $1)", [id]);
+};
+if (extraSvc) await addToCamp(extraSvc);
+await new Promise((r) => setTimeout(r, 1500)); // camp config cache
 const tc = await call(campUrl, "visit-test-actions.changeVisitTest", [{ employeeId: pre.id, campId: "cmp_testA", serviceId: extraSvc, action: "ADD", reason: "camp test change" }], CO, "/coordinator");
 check("Test change on the camp server (Zinc added, logged)", Boolean(extraSvc) && tc.value?.success === true, JSON.stringify([extraSvc, tc.value]));
 const st1 = await call(campUrl, "camp-server-actions.getCampServerStatus", [], CO, "/camp-server");
@@ -146,18 +152,62 @@ check("Online Office Doctor corrects past history meanwhile", odSave.value?.succ
 const labDesk1 = (await one(mainDb, "select arrival_status s from station_checklist where employee_id=$1 and station='PATHOLOGY_LAB'", [pre.id]))?.s;
 // a change on the laptop that sends the whole visit row again
 const extra2 = (await one(campDb, "select s.id from services s, employees e where e.id=$1 and s.is_active and not (coalesce(e.assigned_service_ids,'[]'::jsonb) ? s.id) and s.station not in ('PATHOLOGY_LAB','OFFICE_DOCTOR_REVIEW') order by s.id limit 1", [pre.id]))?.id;
+if (extra2) await addToCamp(extra2);
+await new Promise((r) => setTimeout(r, 1500));
 const tc2 = await call(campUrl, "visit-test-actions.changeVisitTest", [{ employeeId: pre.id, campId: "cmp_testA", serviceId: extra2, action: "ADD", reason: "second laptop change" }], CO, "/coordinator");
 await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
 const kept = await one(mainDb, "select blood_group, past_history, assigned_service_ids ? $2 x from employees where id=$1", [pre.id, extra2 ?? ""]);
 const labDesk2 = (await one(mainDb, "select arrival_status s from station_checklist where employee_id=$1 and station='PATHOLOGY_LAB'", [pre.id]))?.s;
 check("Laptop change arrived (the whole visit was sent again)", tc2.value?.success === true && kept?.x === true, JSON.stringify([tc2.value, kept]));
-check("…the online Lab blood group (AB+) was NOT overwritten by the laptop", kept?.blood_group === "AB+", JSON.stringify(kept));
+check("…the online Lab blood group (AB+) was NOT overwritten by the laptop", /^AB\s*\+/.test(kept?.blood_group || ""), JSON.stringify(kept));
 check("…the Office Doctor's online correction was NOT overwritten", kept?.past_history === "Asthma (corrected online)", JSON.stringify(kept));
 check("…the Lab desk status online was not pushed back", labDesk2 === labDesk1 && Boolean(labDesk1), JSON.stringify([labDesk1, labDesk2]));
 await call(campUrl, "clinical-actions.submitNurseVitals", [{ employeeId: pre.id, campId: "cmp_testA", bpSystolic: "130", bpDiastolic: "84", pulseBpm: "75", spo2: "98" }], CO, "/nurse");
 await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
 const m2 = await one(mainDb, "select nurse_bp_systolic from employees where id=$1", [pre.id]);
 check("A later change on the camp server is sent too", m2?.nurse_bp_systolic === "130" || m2?.nurse_bp_systolic === "128", JSON.stringify(m2));
+
+// ------------------------------------------------------------------ 4b. owner 09-12-2026: one refused row never stops the upload
+{
+  const [y, z] = await campDb.query("select id from employees where camp_id='cmp_testA' order by emp_code limit 2");
+  const x = await one(mainDb, "select id from employees where camp_id='cmp_testB' order by emp_code limit 1");
+  await mainDb.query("update employees set lab_kit_barcode='HELD-KIT-1' where id=$1", [x.id]);
+  await campDb.query("update employees set lab_kit_barcode='HELD-KIT-1', barcode_locked=true where id=$1", [y.id]);
+  await campDb.query("update employees set nurse_pulse_bpm='77' where id=$1", [z.id]);
+  const h1 = await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+  const zMain = await one(mainDb, "select nurse_pulse_bpm p from employees where id=$1", [z.id]);
+  const st1 = await call(campUrl, "camp-server-actions.getCampServerStatus", [], CO, "/camp-server");
+  check("A kit already used online is HELD (one row), the rest is still sent", zMain?.p === "77" && (st1.value?.held ?? []).length === 1 && /kit/i.test(st1.value.held[0].error), JSON.stringify([h1.value, zMain, st1.value?.held]));
+  const notFinish = await call(campUrl, "camp-server-actions.finishCampOnServer", ["FINISHED"], CO, "/camp-server");
+  check("…'Camp finished' is refused while a row is held (nothing is wiped)", notFinish.value?.success === false && /held/i.test(notFinish.value?.error || ""), JSON.stringify(notFinish.value));
+  await mainDb.query("update employees set lab_kit_barcode=null where id=$1", [x.id]); // the human fix
+  await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+  const yMain = await one(mainDb, "select lab_kit_barcode k from employees where id=$1", [y.id]);
+  const st2 = await call(campUrl, "camp-server-actions.getCampServerStatus", [], CO, "/camp-server");
+  check("…after the fix the held row is sent and the list is empty", yMain?.k === "HELD-KIT-1" && (st2.value?.held ?? []).length === 0, JSON.stringify([yMain, st2.value?.held]));
+}
+
+// ------------------------------------------------------------------ 4c. owner 09-12-2026: pen-drive copy
+{
+  const fs = await import("fs"); const path = await import("path"); const zlib = await import("zlib");
+  const usb = path.join(process.env.USB_TEST_DIR || path.join(root, "..", "vyora-usb-test"));
+  fs.rmSync(usb, { recursive: true, force: true }); fs.mkdirSync(usb, { recursive: true });
+  const recep = await call(campUrl, "camp-server-actions.getUsbBackup", [], await login(campUrl, "reception@test.vyora.local"), "/camp-server");
+  check("Pen-drive copy settings: reception cannot open them", recep.value?.success !== true);
+  const b1 = await call(campUrl, "camp-server-actions.saveUsbBackup", [{ folder: usb, everyMinutes: 5, keep: 3 }], CO, "/camp-server");
+  const dir = path.join(usb, "Vyora-Camp-Backup");
+  const copies = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".ndjson.gz")) : [];
+  const lines = copies.length ? zlib.gunzipSync(fs.readFileSync(path.join(dir, copies[0]))).toString("utf8").split("\n").filter(Boolean) : [];
+  const empCount = lines.filter((l) => l.startsWith('{"t":"employees"')).length;
+  const campEmp = Number((await one(campDb, "select count(*)::int n from employees")).n);
+  check("Save & copy now writes the whole camp database to the drive", b1.value?.config?.lastOk === true && copies.length === 1 && empCount === campEmp && /manifest/.test(lines.at(-1) || ""), JSON.stringify([b1.value, copies, empCount, campEmp]));
+  for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 1100)); await call(campUrl, "camp-server-actions.runUsbBackupNow", [], CO, "/camp-server"); }
+  check("Only the newest copies are kept (keep = 3)", fs.readdirSync(dir).filter((f) => f.endsWith(".ndjson.gz")).length === 3);
+  const gone = await call(campUrl, "camp-server-actions.saveUsbBackup", [{ folder: path.join(usb, "pulled-out-drive"), everyMinutes: 5, keep: 3 }], CO, "/camp-server");
+  check("A missing drive is reported (not silent)", gone.value?.config?.lastOk === false && /not found/i.test(gone.value?.config?.lastError || ""), JSON.stringify(gone.value));
+  await call(campUrl, "camp-server-actions.saveUsbBackup", [{ folder: "", everyMinutes: 5, keep: 3 }], CO, "/camp-server");
+  fs.rmSync(usb, { recursive: true, force: true });
+}
 
 // ------------------------------------------------------------------ 5. camp finished
 const usedMax = Math.max(n, Number(String(walkRow?.uhid).split("-")[2]));

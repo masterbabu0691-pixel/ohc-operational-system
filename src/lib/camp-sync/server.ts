@@ -29,7 +29,10 @@ export type CampServerConfig = {
   lastSyncAt?: string | null;
   lastSyncOk?: boolean;
   lastError?: string | null;
+  /** Rows the main system refused (data conflict) – held here for a human, everything else is sent (owner 09-12-2026). */
+  held?: HeldRow[];
 };
+export type HeldRow = { table: string; id: string; label: string; error: string; at: string };
 
 export async function getConfig(): Promise<CampServerConfig | null> {
   const r = await rows<{ value: CampServerConfig }>(sql`select value from system_settings where key = ${CONFIG_KEY}`);
@@ -68,7 +71,7 @@ async function callMain<T>(mainUrl: string, action: string, body: unknown, token
   if ((res.status === 401 && /not signed in|session/i.test(data.error || "")) || res.status === 404) {
     throw new Error(`The main system at ${mainUrl} does not support camp servers yet – it needs the latest update.`);
   }
-  if (!res.ok) throw new Error(data.error || `The main system answered ${res.status}.`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `The main system answered ${res.status}.`), { status: res.status });
   return data;
 }
 
@@ -205,7 +208,7 @@ export async function pendingCounts() {
 }
 
 // ---------------------------------------------------------------- sending
-export type SyncResult = { ok: boolean; sent: Record<string, number>; error?: string; at: string };
+export type SyncResult = { ok: boolean; sent: Record<string, number>; error?: string; at: string; held?: HeldRow[] };
 // Shared by the automatic sender (start-up hook) and the "Send now" button, which are bundled separately.
 const g = globalThis as typeof globalThis & {
   __ohcCampSync?: Promise<SyncResult> | null;
@@ -231,20 +234,46 @@ export function syncNow(): Promise<SyncResult> {
   return g.__ohcCampSyncNext;
 }
 
+/** The main system refused the DATA (not a network / server problem): hold the row, keep sending the rest. */
+const isRefusal = (e: unknown) => [400, 403, 409, 422].includes(Number((e as { status?: number })?.status));
+const rowLabel = (t: string, r: Row) => {
+  const who = r.emp_code ?? r.full_name ?? r.employee_id ?? r.name ?? r.id;
+  const what = r.station ? ` · ${r.station}` : r.lab_kit_barcode ? ` · kit ${r.lab_kit_barcode}` : "";
+  return `${t}: ${String(who)}${what}`;
+};
+
+/** Sends one batch; if the main system refuses it, splits it to find the refused row(s), holds them, sends the rest. */
+async function sendBatch(c: CampServerConfig, t: string, batch: Change[], held: HeldRow[]): Promise<number> {
+  try {
+    await callMain(c.mainUrl, "upload", { tables: { [t]: batch.map((b) => b.row) } }, c.token, 60_000);
+    await rememberSent(t, batch);
+    return batch.length;
+  } catch (e) {
+    if (!isRefusal(e) || batch.length === 1) {
+      if (isRefusal(e)) held.push({ table: t, id: batch[0].id, label: rowLabel(t, batch[0].row), error: (e as Error).message, at: new Date().toISOString() });
+      else throw e;
+      return 0;
+    }
+  }
+  // split in halves until the refused row(s) are found (a few calls, not one per row)
+  const mid = Math.ceil(batch.length / 2);
+  return (await sendBatch(c, t, batch.slice(0, mid), held)) + (await sendBatch(c, t, batch.slice(mid), held));
+}
+
 async function doSync(): Promise<SyncResult> {
   const at = new Date().toISOString();
   const c = await getConfig();
   if (!c) return { ok: false, sent: {}, error: "No camp on this camp server.", at };
   const sent: Record<string, number> = {};
+  const held: HeldRow[] = [];
   try {
     // 1. Records, in order (people before their visits, visits before desk records), in small batches.
+    //    A row the main system refuses is held (listed for a human); all other rows are still sent.
     for (const t of UPLOAD_TABLES) {
       const changes = await changesFor(t, c);
       for (let i = 0; i < changes.length; i += BATCH_ROWS) {
-        const batch = changes.slice(i, i + BATCH_ROWS);
-        await callMain(c.mainUrl, "upload", { tables: { [t]: batch.map((b) => b.row) } }, c.token, 60_000);
-        await rememberSent(t, batch);
-        sent[t] = (sent[t] ?? 0) + batch.length;
+        const n = await sendBatch(c, t, changes.slice(i, i + BATCH_ROWS), held);
+        if (n) sent[t] = (sent[t] ?? 0) + n;
       }
     }
     // 2. Activity log of this camp server (who did what).
@@ -281,12 +310,13 @@ async function doSync(): Promise<SyncResult> {
       await rememberSent("files", [f]);
       sent.files = (sent.files ?? 0) + 1;
     }
-    await saveConfig({ ...c, lastSyncAt: at, lastSyncOk: true, lastError: null });
-    return { ok: true, sent, at };
+    const heldMsg = held.length ? `${held.length} item(s) held – the main system refused them. Fix them on this camp server (see the list); everything else was sent.` : null;
+    await saveConfig({ ...c, lastSyncAt: at, lastSyncOk: !held.length, lastError: heldMsg, held });
+    return { ok: true, sent, at, held, ...(heldMsg ? { error: heldMsg } : {}) };
   } catch (e) {
     const error = friendly(e);
-    await saveConfig({ ...c, lastSyncOk: false, lastError: error });
-    return { ok: false, sent, error, at };
+    await saveConfig({ ...c, lastSyncOk: false, lastError: error, held: held.length ? held : c.held ?? [] });
+    return { ok: false, sent, error, at, held };
   }
 }
 
@@ -299,6 +329,7 @@ export async function finishCamp(byName: string) {
   if (!r.ok) throw new Error(`Could not send the last camp data: ${r.error}`);
   const left = await pendingCounts();
   const waiting = Object.values(left ?? {}).reduce((a, b) => a + b, 0);
+  if (r.held?.length) throw new Error(`${r.held.length} item(s) are held because the main system refused them (${r.held.slice(0, 3).map((h) => `${h.label}: ${h.error}`).join("; ")}). Fix them first – nothing is deleted until everything is sent.`);
   if (waiting > 0) throw new Error(`${waiting} item(s) are still waiting to be sent. Try again.`);
   const done = await callMain<{ returned: { from: number; to: number } | null; usedMax: number }>(c.mainUrl, "finish", { by: byName }, c.token, 60_000);
   const tables = await allTables();

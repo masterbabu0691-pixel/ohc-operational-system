@@ -77,6 +77,7 @@ export async function getCampServerStatus() {
       lastSyncAt: c.lastSyncAt ?? null,
       lastSyncOk: c.lastSyncOk ?? true,
       lastError: c.lastError ?? null,
+      held: c.held ?? [],
       pending,
       waiting: Object.values(pending).reduce((a, b) => a + b, 0),
     };
@@ -106,5 +107,43 @@ export async function finishCampOnServer(confirmText: string) {
     return { success: true as const, ...r };
   } catch (err) {
     return { success: false as const, error: say(err, "Could not finish the camp.") };
+  }
+}
+
+// ---------------------------------------------------------------- USB auto-copy (owner 09-12-2026)
+/** Pen-drive copy settings and the last result. */
+export async function getUsbBackup() {
+  try {
+    onlyCampServer();
+    await requireUser(COORD);
+    const { getBackupConfig } = await import("@/lib/camp-sync/usb-backup");
+    return { success: true as const, config: await getBackupConfig() };
+  } catch (err) {
+    return { success: false as const, error: say(err, "Could not read the pen-drive copy settings.") };
+  }
+}
+
+/** Save folder / minutes / copies to keep, then copy at once (so staff see at once whether the drive works). */
+export async function saveUsbBackup(input: { folder: string; everyMinutes: number; keep: number }) {
+  try {
+    onlyCampServer();
+    const user = await requireUser(COORD);
+    const { setBackupSettings, runBackup } = await import("@/lib/camp-sync/usb-backup");
+    const saved = await setBackupSettings(input);
+    await writeAudit(user, { action: "CAMP_USB_BACKUP_SET", entityType: "SYSTEM_SETTING", entityId: "camp.backup.v1", newState: saved });
+    return { success: true as const, config: saved.folder ? await runBackup() : saved };
+  } catch (err) {
+    return { success: false as const, error: say(err, "Could not save the pen-drive copy settings.") };
+  }
+}
+
+export async function runUsbBackupNow() {
+  try {
+    onlyCampServer();
+    await requireUser(COORD);
+    const { runBackup } = await import("@/lib/camp-sync/usb-backup");
+    return { success: true as const, config: await runBackup() };
+  } catch (err) {
+    return { success: false as const, error: say(err, "Could not copy to the pen drive.") };
   }
 }
