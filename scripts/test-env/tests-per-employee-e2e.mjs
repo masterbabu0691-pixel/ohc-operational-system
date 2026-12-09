@@ -199,5 +199,14 @@ check("DOJ printed on summary + card when the client option is on", onS.includes
   check("…only Super Admin / Admin change desks", r.value?.success !== true);
 }
 
+// ---- owner 09-12-2026: staff work report (who did how much)
+{
+  r = await call("staff-work-actions.getStaffWork", ["cmp_tpe", null], coord, "/coordinator");
+  const recRow = (r.value?.rows ?? []).find((x) => x.desk === "Reception (check-in)");
+  check("Staff work report: check-ins counted per receptionist", r.value?.success === true && recRow?.count >= 3 && r.value.days.length >= 1, JSON.stringify(r.value?.rows?.slice(0, 3)));
+  const r2 = await call("staff-work-actions.getStaffWork", ["cmp_tpe", null], rec, "/coordinator");
+  check("…reception cannot open the staff work report", r2.value?.success !== true);
+}
+
 await q(`update client_packages set optional_service_ids='[]'::jsonb where id='pkg_testA'`);
 console.log(`\n${pass} passed, ${fail} failed`);

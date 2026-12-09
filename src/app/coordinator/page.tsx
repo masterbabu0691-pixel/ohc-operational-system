@@ -26,6 +26,7 @@ import { CampStaffPanel } from "@/components/coordinator/CampStaffPanel";
 import { CampPackagePanel } from "@/components/shared/CampPackagePanel";
 import { CampPowersPanel } from "@/components/coordinator/CampPowersPanel";
 import { CampSlipToggle } from "@/components/coordinator/CampSlipToggle";
+import { StaffWorkPanel } from "@/components/coordinator/StaffWorkPanel";
 export default function CampCoordinatorPage() {
   const [camps, setCamps] = useState<any[]>([]);
   const [selectedCampId, setSelectedCampId] = useState("");
@@ -169,6 +170,7 @@ export default function CampCoordinatorPage() {
             <CampPackagePanel campId={selectedCampId} />
             <CampPowersPanel campId={selectedCampId} />
             <CampSlipToggle campId={selectedCampId} />
+            <StaffWorkPanel campId={selectedCampId} />
             <TestRequestsInbox />
             <DetailRequestsInbox />
             <LiveStationBoard campId={selectedCampId} />
