@@ -7,6 +7,9 @@
 export interface SlipSettings {
   /** Paper width of the thermal printer. */
   paper: "80" | "58";
+  /** Owner 09-12-2026: thermal slip printing in use for this client (off = no automatic printing; the Print button
+   *  still works on any printer). A camp coordinator may switch it per camp (camp setting wins). */
+  enabled: boolean;
   /** Print dialog opens by itself right after check-in (a Reprint button is always there). */
   autoPrint: boolean;
   showCompany: boolean;
@@ -20,6 +23,7 @@ export interface SlipSettings {
 
 export const DEFAULT_SLIP_SETTINGS: SlipSettings = {
   paper: "80",
+  enabled: true,
   autoPrint: true,
   showCompany: true,
   showBodyMeasures: true,
@@ -31,6 +35,7 @@ export const DEFAULT_SLIP_SETTINGS: SlipSettings = {
 };
 
 export const SLIP_SETTING_LABELS: Record<Exclude<keyof SlipSettings, "paper">, string> = {
+  enabled: "Thermal printer in use for this client (off = no automatic slip printing)",
   autoPrint: "Print automatically after check-in",
   showCompany: "Company name (only if not hidden on reports)",
   showBodyMeasures: "Height / weight / BMI",
@@ -50,6 +55,13 @@ export function normalizeSlipSettings(stored: unknown): SlipSettings {
     if (typeof s[k] === "boolean") out[k] = s[k] as boolean;
   }
   return out;
+}
+
+/** Per-camp switch set by the Camp Coordinator (camp snapshot): "client" = follow the client setting. */
+export type CampSlipMode = "client" | "on" | "off";
+export function effectiveSlipSettings(client: SlipSettings, campMode: CampSlipMode | null | undefined): SlipSettings {
+  const enabled = campMode === "on" ? true : campMode === "off" ? false : client.enabled;
+  return { ...client, enabled, autoPrint: enabled && client.autoPrint };
 }
 
 // ---------------------------------------------------------------- desks to visit

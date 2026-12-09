@@ -89,3 +89,37 @@ export async function splitCampTest(input: { campId: string; from: string; to: s
     return { success: false as const, error: toActionError(err, "Could not move the test to its own desk.") };
   }
 }
+
+// ---------------------------------------------------------------- thermal slip printing per camp (owner 09-12-2026)
+/** The camp's slip printing switch and what the client has set. */
+export async function getCampSlipMode(campId: string) {
+  try {
+    const user = await requireUser(COORDINATOR_ROLES);
+    await assertCampAccess(user, campId);
+    const c = (await db.select({ snap: camps.configSnapshot, clientId: camps.clientId }).from(camps).where(eq(camps.id, campId)).limit(1))[0];
+    if (!c) throw new ValidationError("Camp not found.");
+    const { clients } = await import("@/db/schema");
+    const { normalizeSlipSettings } = await import("@/lib/checkin-slip");
+    const cl = (await db.select({ s: clients.slipSettings }).from(clients).where(eq(clients.id, c.clientId)).limit(1))[0];
+    return { success: true as const, mode: (c.snap as CampConfigSnapshot | null)?.slipMode ?? "client", clientEnabled: normalizeSlipSettings(cl?.s).enabled };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err) };
+  }
+}
+
+/** Camp Coordinator: thermal printer at this camp on / off / follow the client (also on the camp laptop). */
+export async function setCampSlipMode(input: { campId: string; mode: "client" | "on" | "off" }) {
+  try {
+    const user = await requireUser(COORDINATOR_ROLES);
+    await assertCampAccess(user, input.campId);
+    if (!["client", "on", "off"].includes(input.mode)) throw new ValidationError("Choose on, off or client setting.");
+    const c = await campSnap(input.campId);
+    const snap = c.snap as CampConfigSnapshot | null;
+    if (!snap) throw new ValidationError("This camp has no frozen test list.");
+    await db.update(camps).set({ configSnapshot: { ...snap, slipMode: input.mode } }).where(eq(camps.id, input.campId));
+    await writeAudit(user, { action: "CAMP_SLIP_PRINT_SET", entityType: "CAMP", entityId: input.campId, previousState: { slipMode: snap.slipMode ?? "client" }, newState: { slipMode: input.mode } });
+    return { success: true as const };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err, "Could not save the printer setting.") };
+  }
+}

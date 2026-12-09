@@ -206,6 +206,8 @@ export interface CampConfigSnapshot {
   source: string;
   /** 0026: tests only for selected employees (missing in older snapshots = none). */
   optionalServiceIds?: string[];
+  /** Owner 09-12-2026: thermal slip printing at this camp, set by the Camp Coordinator ("client" = client setting). */
+  slipMode?: "client" | "on" | "off";
   /** Owner 09-12-2026: what the Camp Coordinator may do on camp day (also on the camp laptop), set by Super Admin. */
   campPowers?: {
     /** tests the coordinator may add to a person although the camp does not have them */

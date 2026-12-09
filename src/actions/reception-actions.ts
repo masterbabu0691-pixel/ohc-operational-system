@@ -19,7 +19,7 @@ import { parseValidityMonths } from "@/lib/validity";
 import { everyoneTests } from "@/lib/visit-tests";
 import { loadDesksConfig } from "@/lib/desk-store";
 import { findDesk } from "@/lib/desks";
-import { normalizeSlipSettings, slipDesks, slipTests } from "@/lib/checkin-slip";
+import { effectiveSlipSettings, normalizeSlipSettings, slipDesks, slipTests } from "@/lib/checkin-slip";
 import { similarAgencies } from "@/lib/agency-match";
 import {
   CLINICAL_RANGES,
@@ -536,6 +536,7 @@ export async function getCheckInSlip(employeeId: string, campId: string) {
           hideClientName: clients.hideClientNameOnReports,
           hideAgencyName: clients.hideAgencyNameOnReports,
           slipSettings: clients.slipSettings,
+          campSnap: camps.configSnapshot,
           campName: camps.name,
         })
         .from(employees)
@@ -558,7 +559,7 @@ export async function getCheckInSlip(employeeId: string, campId: string) {
     ]);
     return {
       success: true as const,
-      settings: normalizeSlipSettings(e.slipSettings),
+      settings: effectiveSlipSettings(normalizeSlipSettings(e.slipSettings), e.campSnap?.slipMode),
       slip: {
         uhid: e.uhid,
         empCode: e.empCode,

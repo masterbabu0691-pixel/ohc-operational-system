@@ -132,3 +132,16 @@ describe("printed slip", () => {
     expect(slipTime("2026-12-07T05:12:00.000Z")).toBe("07-12-2026 10:42");
   });
 });
+
+import { effectiveSlipSettings as eff, normalizeSlipSettings as norm } from "@/lib/checkin-slip";
+describe("thermal printer on/off (owner 09-12-2026)", () => {
+  it("client setting by default; camp coordinator switch wins; off never prints automatically", () => {
+    const client = norm({ enabled: true, autoPrint: true });
+    expect(eff(client, "client").autoPrint).toBe(true);
+    expect(eff(client, "off")).toMatchObject({ enabled: false, autoPrint: false });
+    const clientOff = norm({ enabled: false, autoPrint: true });
+    expect(eff(clientOff, null)).toMatchObject({ enabled: false, autoPrint: false });
+    expect(eff(clientOff, "on")).toMatchObject({ enabled: true, autoPrint: true });
+    expect(norm({}).enabled).toBe(true);
+  });
+});
