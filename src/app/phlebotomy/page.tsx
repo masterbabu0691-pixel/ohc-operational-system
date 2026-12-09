@@ -3,7 +3,7 @@
 
 import { PersonStrip } from "@/components/shared/PersonStrip";
 import { CampServerNotice } from "@/components/shared/CampServerNotice";
-import { runOrQueue, onQueueChange, queueItems, dismissItem, type QueueItem } from "@/lib/save-queue";
+import { runOrQueue, onQueueChange, queueItems, dismissItem, flushQueue, type QueueItem } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -260,6 +260,8 @@ export default function PhlebotomyStationPage() {
     lastScanRef.current = { code: "", at: 0 };
   }, [mode, selectedCampId]);
 
+  const loadListRef = useRef<(() => void) | null>(null);
+  loadListRef.current = () => loadList();
   const handleSelectEmp = (emp: any) => {
     setSelectedEmp(emp);
     setBarcodeInput(emp.labKitBarcode || "");
@@ -533,9 +535,13 @@ export default function PhlebotomyStationPage() {
   };
 
   useEffect(() => {
+    let lastWaiting = -1;
     const read = () => {
       const items = queueItems().filter((q) => q.action === "submitPhlebotomyCollection");
       setPhleboQueue(items);
+      const w = items.filter((q) => q.state === "waiting").length;
+      if (lastWaiting > w) loadListRef.current?.(); // something was sent: show it as locked
+      lastWaiting = w;
       for (const q of items) {
         if (q.state === "failed" && !alarmedRef.current.has(q.id)) {
           alarmedRef.current.add(q.id);
@@ -575,6 +581,12 @@ export default function PhlebotomyStationPage() {
       playErrorBuzz();
       speak("Wrong barcode. Scan the kit again.");
       return setErrorBanner(local.error);
+    }
+    // This person is already saved on this phone (waiting to send): no second entry (owner 09-12-2026).
+    const mine = phleboQueue.find((q) => (q.args?.[0] as { employeeId?: string })?.employeeId === selectedEmp.id && q.state === "waiting");
+    if (mine) {
+      playErrorBuzz();
+      return setErrorBanner(`${selectedEmp.fullName} is already saved on this phone (kit ${String((mine.args?.[0] as { scannedBarcode?: string })?.scannedBarcode ?? "")}) – waiting for the network. It is sent by itself; do not collect again.`);
     }
     // Kits saved on this phone but not sent yet are already "locked" here: the same kit for another person is refused.
     const main = kitMain(barcodeInput);
@@ -1018,7 +1030,10 @@ export default function PhlebotomyStationPage() {
         )}
         {phleboQueue.some((q) => q.state === "waiting") && (
           <div className="p-3 bg-amber-100 border-2 border-amber-400 text-amber-900 rounded-xl text-xs font-bold space-y-1">
-            <div>⏳ {phleboQueue.filter((q) => q.state === "waiting").length} sample(s) NOT LOCKED YET – kept on this phone, sent when the network returns. Keep these kits aside with their slips:</div>
+            <div className="flex items-start justify-between gap-2">
+              <span>⏳ {phleboQueue.filter((q) => q.state === "waiting").length} sample(s) NOT LOCKED YET – kept on this phone, sent by itself when the network returns. Keep these kits aside with their slips:</span>
+              <button type="button" onClick={() => flushQueue()} className="px-2 py-1 rounded-md bg-amber-600 text-white shrink-0">Send now</button>
+            </div>
             <div className="font-semibold">{phleboQueue.filter((q) => q.state === "waiting").map((q) => `${q.label.replace(/^Sample collection – /, "")} (kit ${String((q.args?.[0] as { scannedBarcode?: string })?.scannedBarcode ?? "")})`).join(" · ")}</div>
           </div>
         )}

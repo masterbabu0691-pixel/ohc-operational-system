@@ -6,6 +6,7 @@
 
 import { PersonStrip } from "@/components/shared/PersonStrip";
 import { runOrQueue } from "@/lib/save-queue";
+import { recheckArrival, DONE_LOCKED_MSG } from "@/lib/desk-recheck";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, CheckCircle2, Lock, Paperclip, Search, Upload } from "lucide-react";
 import {
@@ -180,7 +181,11 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
 
   const save = async (attachLater = false) => {
     if (!selected) return;
-    if (!isArrived) return setBanner({ ok: false, text: "Click “Mark As Arrived” first." });
+    if (!isArrived) {
+      const fresh = selected.arrivalStatus === "COMPLETED" ? await recheckArrival("diagnostic", selected.employeeId, campId, desk.code) : null;
+      if (fresh !== "ARRIVED") return setBanner({ ok: false, text: fresh === "COMPLETED" ? DONE_LOCKED_MSG : "Click “Mark As Arrived” first." });
+      selected.arrivalStatus = "ARRIVED";
+    }
     if (live.problems.length) return setBanner({ ok: false, text: live.problems.join(" ") });
     setSaving(true);
     const res = await runOrQueue<any>("saveDiagnosticResult", [{

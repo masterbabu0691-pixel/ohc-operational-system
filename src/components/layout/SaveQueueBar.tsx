@@ -26,8 +26,12 @@ export function SaveQueueBar() {
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
     window.addEventListener("storage", refresh);
-    const t = window.setInterval(() => flushQueue(), 15000);
+    // every 10 s while something waits, and as soon as the screen is looked at again (owner 09-12-2026)
+    const t = window.setInterval(() => queueItems().some((i) => i.state === "waiting") && flushQueue(), 10000);
+    const onShow = () => document.visibilityState === "visible" && flushQueue();
+    document.addEventListener("visibilitychange", onShow);
     return () => {
+      document.removeEventListener("visibilitychange", onShow);
       off();
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);

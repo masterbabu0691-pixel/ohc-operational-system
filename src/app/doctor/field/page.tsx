@@ -5,6 +5,7 @@ import { PersonStrip } from "@/components/shared/PersonStrip";
 import { CampServerNotice } from "@/components/shared/CampServerNotice";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
+import { recheckArrival, DONE_LOCKED_MSG } from "@/lib/desk-recheck";
 import React, { useState, useEffect } from "react";
 import { getCampsList } from "@/actions/camp-actions";
 import {
@@ -186,8 +187,13 @@ export default function FieldDoctorPortal() {
     if (!selectedEmp) return;
 
     if (selectedEmp.arrivalStatus !== "ARRIVED") {
-      alert("Mandatory Rule: Please click 'Mark As Arrived' first before saving Physical Exam.");
-      return;
+      // re-entry after a coordinator unlock: the screen may still show the old "done" status
+      const fresh = selectedEmp.arrivalStatus === "COMPLETED" ? await recheckArrival("clinical", selectedEmp.id, selectedCampId, "FIELD_DOCTOR_EXAM") : null;
+      if (fresh === "ARRIVED") selectedEmp.arrivalStatus = "ARRIVED";
+      else {
+        alert(fresh === "COMPLETED" ? DONE_LOCKED_MSG : "Mandatory Rule: Please click 'Mark As Arrived' first before saving Physical Exam.");
+        return;
+      }
     }
 
     const missingHistory = historyMissing(history);

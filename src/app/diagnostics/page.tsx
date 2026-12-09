@@ -7,6 +7,7 @@ import { IdentityCheckBanner } from "@/components/shared/IdentityCheckBanner";
 import { checkPdfIdentityMatch, readLabReportText } from "@/lib/lab-reader";
 import { runOrQueue } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
+import { recheckArrival, DONE_LOCKED_MSG } from "@/lib/desk-recheck";
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { getCampsList } from "@/actions/camp-actions";
@@ -400,8 +401,12 @@ function DiagnosticsContent() {
   const handleSaveAndNext = async (attachLater = false) => {
     if (!selectedEmp) return;
     if (!isArrived) {
-      alert("Please click 'Mark As Arrived' before saving test results.");
-      return;
+      const fresh = selectedEmp.arrivalStatus === "COMPLETED" || selectedEmp.checklistStatus === "COMPLETED" ? await recheckArrival("diagnostic", selectedEmp.id || selectedEmp.employeeId, selectedCampId, activeStation) : null;
+      if (fresh === "ARRIVED") setIsArrived(true);
+      else {
+        alert(fresh === "COMPLETED" ? DONE_LOCKED_MSG : "Please click 'Mark As Arrived' before saving test results.");
+        return;
+      }
     }
     const needsPfr = Boolean(selectedEmp.needsPfr);
     // PEFR only (no spirometry for this person): the PEFR value is enough.

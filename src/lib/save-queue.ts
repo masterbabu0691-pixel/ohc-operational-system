@@ -69,12 +69,20 @@ export function isNetworkError(err: unknown): boolean {
   return /failed to fetch|networkerror|load failed|network request failed|fetch failed|ERR_INTERNET|ERR_NETWORK|connection/i.test(m);
 }
 
+/** A call that hangs on a flaky network must never block the queue for ever (owner 09-12-2026). */
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("Network request failed (timeout)")), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
 let me: { email: string; name: string } | null = null;
 const ME_KEY = "ohc.saveQueue.me";
 /** Who is signed in on this device (remembered while online, so it is known when offline). */
 async function currentUser(opts: { mustAsk?: boolean } = {}) {
   if (!me || opts.mustAsk) {
-    const u = await getCurrentUserSummary().catch(() => undefined);
+    const u = await withTimeout(getCurrentUserSummary(), 15_000).catch(() => undefined);
     if (u) {
       me = { email: u.email, name: u.name };
       window.localStorage.setItem(ME_KEY, JSON.stringify(me));
@@ -136,11 +144,12 @@ export async function flushQueue(): Promise<void> {
   try {
     const u = await currentUser({ mustAsk: true }); // the person signed in right now
     for (const item of read().filter((i) => i.state === "waiting")) {
-      if (!u || item.by !== u.email) continue; // only the person who made it
+      // only the person who made it (an entry saved before the device knew who was signed in goes with the current person)
+      if (!u || (item.by && item.by !== u.email)) continue;
       const fn = REGISTRY[item.action];
       if (!fn) continue;
       try {
-        const res = (await fn(...item.args)) as Result;
+        const res = (await withTimeout(fn(...item.args) as Promise<unknown>, 30_000)) as Result;
         const items = read();
         if (res && res.success === false && !looksAlreadySaved(String(res.error ?? ""))) {
           write(items.map((x) => (x.id === item.id ? { ...x, state: "failed", error: String(res.error ?? "Refused"), tries: x.tries + 1 } : x)));
