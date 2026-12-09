@@ -85,6 +85,9 @@ export async function saveDesk(input: unknown) {
     };
     await storeConfig(next);
     await upsertDeskService(desk);
+    // owner 09-12-2026: "takes over" applies to running camps at once (PFT stops asking PFR, reception gives the desk)
+    const { sweepAllCampsTakeovers } = await import("@/lib/desk-takeover");
+    await sweepAllCampsTakeovers({ id: actor.id, name: actor.name, role: actor.role });
     await writeAudit(actor, {
       action: current ? "DESK_UPDATED" : "DESK_CREATED",
       entityType: "SYSTEM_SETTING",
@@ -110,6 +113,10 @@ export async function setDeskActive(params: { code: string; active: boolean }) {
     const updated = { ...desk, active: Boolean(params.active) };
     await storeConfig({ desks: config.desks.map((d) => (d === desk ? updated : d)) });
     await upsertDeskService(updated);
+    if (updated.active) {
+      const { sweepAllCampsTakeovers } = await import("@/lib/desk-takeover");
+      await sweepAllCampsTakeovers({ id: actor.id, name: actor.name, role: actor.role });
+    }
     await writeAudit(actor, {
       action: updated.active ? "DESK_SWITCHED_ON" : "DESK_SWITCHED_OFF",
       entityType: "SYSTEM_SETTING",

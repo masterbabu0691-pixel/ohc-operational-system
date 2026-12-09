@@ -184,5 +184,20 @@ check("DOJ printed on summary + card when the client option is on", onS.includes
   check("Reception cannot move tests", r.value?.success !== true);
 }
 
+// ---- owner 09-12-2026: a desk "takes over" a test (like the PFR desk taking Peak Flow from PFT)
+{
+  const ecgDone = await q(`select arrival_status s from station_checklist where employee_id=$1 and station='ECG'`, [e3.id]);
+  r = await call("desk-actions.saveDesk", [{ name: "Heart Desk", timing: "DURING", reportMode: "none", staffMode: "EXISTING", operatorRoles: ["DIAGNOSTIC_TECHNICIAN"], fields: [{ label: "Result", type: "text" }], takesOver: ["SRV_ECG"] }], sa, "/admin/desks");
+  check("Super Admin saves a desk that takes over ECG", r.value?.success === true && (r.value.desk?.takesOver ?? []).includes("SRV_ECG"), JSON.stringify(r.value));
+  const deskSrv = (await q(`select id from services where code='SRV_DESK_HEART_DESK'`))[0]?.id;
+  const snapT = (await q(`select config_snapshot s from camps where id='cmp_tpe'`))[0].s;
+  const t3 = (await emp("TPE3")).assigned_service_ids ?? [];
+  const d3 = await desks(e3.id);
+  check("…running camp: ECG replaced by the desk's test in the camp list", Boolean(deskSrv) && snapT.serviceIds.includes(deskSrv) && !snapT.serviceIds.includes("srv_ecg"), JSON.stringify(snapT.serviceIds));
+  check("…a person waiting for ECG moves to the new desk", ecgDone[0]?.s === "COMPLETED" || (t3.includes(deskSrv) && !t3.includes("srv_ecg") && d3.includes("DESK_HEART_DESK")), JSON.stringify([t3, d3, ecgDone]));
+  r = await call("desk-actions.saveDesk", [{ name: "Bad Desk", timing: "DURING", reportMode: "none", staffMode: "EXISTING", operatorRoles: ["NURSE"], fields: [{ label: "x", type: "text" }], takesOver: ["SRV_ECG"] }], coord, "/admin/desks");
+  check("…only Super Admin / Admin change desks", r.value?.success !== true);
+}
+
 await q(`update client_packages set optional_service_ids='[]'::jsonb where id='pkg_testA'`);
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -20,7 +20,9 @@ export async function buildCampSnapshot(packageId: string, source: string): Prom
   if (!pkg) throw new Error("Package not found.");
   const ids = Array.isArray(pkg.activeServiceIds) ? pkg.activeServiceIds : [];
   const rows = ids.length ? await db.select().from(services).where(inArray(services.id, ids)) : [];
-  return {
+  // owner 09-12-2026: a desk that "takes over" a test (e.g. PFR desk ← Peak Flow) replaces it in new snapshots
+  const { snapshotWithTakeovers } = await import("@/lib/desk-takeover");
+  return snapshotWithTakeovers({
     packageId: pkg.id,
     packageName: pkg.name,
     serviceIds: ids,
@@ -38,7 +40,7 @@ export async function buildCampSnapshot(packageId: string, source: string): Prom
     })),
     snapshotAt: new Date().toISOString(),
     source,
-  };
+  });
 }
 
 /**

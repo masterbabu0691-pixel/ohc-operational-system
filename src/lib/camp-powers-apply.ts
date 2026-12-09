@@ -12,7 +12,7 @@ import { snapshotAfterSplit, swapTest, type Split } from "@/lib/camp-powers";
 import { stationsForServiceStations } from "@/lib/station-routing";
 import { visitTests } from "@/lib/visit-tests";
 
-export async function applyCampSplit(actor: { id: string; name: string; role: string }, campId: string, split: Split) {
+export async function applyCampSplit(actor: { id: string; name: string; role: string }, campId: string, split: Split, opts: { sweep?: boolean } = {}) {
   const camp = (await db.select({ snap: camps.configSnapshot }).from(camps).where(eq(camps.id, campId)).limit(1))[0];
   const snap = camp?.snap as CampConfigSnapshot | null;
   if (!snap || !Array.isArray(snap.serviceIds)) throw new ValidationError("This camp has no frozen test list.");
@@ -20,8 +20,11 @@ export async function applyCampSplit(actor: { id: string; name: string; role: st
   const from = defs.find((s) => s.id === split.from), to = defs.find((s) => s.id === split.to);
   if (!from || !to) throw new ValidationError("Test not found.");
   if (!snap.serviceIds.includes(split.from)) {
-    if (snap.serviceIds.includes(split.to)) return { moved: 0, alreadyDone: 0, already: true, fromName: from.name, toName: to.name };
-    throw new ValidationError(`${from.name} is not a test of this camp.`);
+    // a desk "takes over" sweep (opts.sweep) still moves people imported later with the old test
+    if (!opts.sweep) {
+      if (snap.serviceIds.includes(split.to)) return { moved: 0, alreadyDone: 0, already: true, fromName: from.name, toName: to.name };
+      throw new ValidationError(`${from.name} is not a test of this camp.`);
+    }
   }
   const fromDesks = stationsForServiceStations([String(from.station)]);
   const toDesks = stationsForServiceStations([String(to.station)]);
@@ -77,7 +80,7 @@ export async function applyCampSplit(actor: { id: string; name: string; role: st
     }
     await tx.update(camps).set({ configSnapshot: newSnap }).where(eq(camps.id, campId));
   });
-  await writeAudit(actor, {
+  if (moved || JSON.stringify(newSnap.serviceIds) !== JSON.stringify(snap.serviceIds)) await writeAudit(actor, {
     action: "CAMP_TEST_SPLIT",
     entityType: "CAMP",
     entityId: campId,

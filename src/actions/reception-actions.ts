@@ -204,7 +204,8 @@ export async function registerWalkInEmployeeAndCheckIn(input: {
     const weightKg = optionalNumber(input.weightKg, "Weight (kg)", CLINICAL_RANGES.weightKg);
     const bmi = calculateBmi(heightCm, weightKg);
 
-    const serviceIds = Array.isArray(input.assignedServiceIds) ? input.assignedServiceIds : [];
+    const { loadTakeovers, mapTakeovers } = await import("@/lib/desk-takeover");
+    const serviceIds = mapTakeovers(Array.isArray(input.assignedServiceIds) ? input.assignedServiceIds : [], await loadTakeovers());
     const specialName = cleanText(input.specialContainerName);
     if (input.specialContainerRequired && !specialName) {
       throw new ValidationError("Enter the special container / tube name.");

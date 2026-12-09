@@ -5,6 +5,7 @@
 import React, { useEffect, useState } from "react";
 import { completePendingDeskUploads, countPendingDeskUploads, listDesks, saveDesk, setDeskActive } from "@/actions/desk-actions";
 import { SamplesPanel } from "@/components/admin/SamplesPanel";
+import { getAdminServices } from "@/actions/admin-actions";
 import {
   DESK_FIELD_TYPES,
   DESK_FIELD_TYPE_LABELS,
@@ -46,6 +47,8 @@ type Draft = {
   operatorRoles: string[];
   roleLabel: string;
   fields: FieldDraft[];
+  /** owner 09-12-2026: tests this desk takes over (e.g. Peak Flow from PFT) */
+  takesOver: string[];
 };
 
 const EMPTY: Draft = {
@@ -59,6 +62,7 @@ const EMPTY: Draft = {
   operatorRoles: [],
   roleLabel: "",
   fields: [],
+  takesOver: [],
 };
 
 const newField = (): FieldDraft => ({
@@ -85,6 +89,7 @@ function toDraft(d: CustomDesk): Draft {
     staffMode: d.staffMode,
     operatorRoles: [...d.operatorRoles],
     roleLabel: d.roleLabel,
+    takesOver: [...(d.takesOver ?? [])],
     fields: d.fields.map((f) => ({
       key: f.key,
       label: f.label,
@@ -118,6 +123,7 @@ function fromDraft(d: Draft) {
     staffMode: d.staffMode,
     operatorRoles: d.operatorRoles,
     roleLabel: d.roleLabel,
+    takesOver: d.takesOver,
     fields: d.fields.map(
       (f): Partial<DeskField> => ({
         key: f.key,
@@ -144,6 +150,17 @@ export default function DesksSettingsPage() {
   const [canEdit, setCanEdit] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [tests, setTests] = useState<{ code: string; name: string; station: string }[]>([]);
+  useEffect(() => {
+    getAdminServices().then((svc) =>
+      setTests(
+        (Array.isArray(svc) ? svc : [])
+          .filter((x: { isActive: boolean; station: string }) => x.isActive && !String(x.station).startsWith("DESK_") && x.station !== "PATHOLOGY_LAB")
+          .map((x: { code: string; name: string; station: string }) => ({ code: x.code, name: x.name, station: String(x.station) }))
+          .sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name))
+      )
+    );
+  }, []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -340,6 +357,30 @@ export default function DesksSettingsPage() {
                 </label>
               ))}
               <div className="text-[11px] text-slate-500">Pre and post camp desks never count as ESCAPED at the exit desk.</div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-slate-600">This desk takes over a test from another desk (optional)</div>
+            <div className="text-[11px] text-slate-500">
+              E.g. a PFR desk takes over “Peak Flow (PFR)” from the PFT desk: in every running and new camp the PFT desk stops asking it, reception gives this desk
+              instead, people still waiting move here (results already done stay).
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {tests.map((t) => {
+                const on = draft.takesOver.includes(t.code);
+                return (
+                  <button
+                    type="button"
+                    key={t.code}
+                    onClick={() => setDraft((d) => (d ? { ...d, takesOver: on ? d.takesOver.filter((c) => c !== t.code) : [...d.takesOver, t.code] } : d))}
+                    className={`px-2.5 py-1.5 sm:py-1 rounded-full border text-[11px] font-semibold ${on ? "bg-[#002642] text-white border-[#002642]" : "bg-white text-slate-700 border-slate-300"}`}
+                  >
+                    {on ? "✓ " : ""}
+                    {t.name}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

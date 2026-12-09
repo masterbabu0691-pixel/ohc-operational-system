@@ -235,7 +235,8 @@ export async function receptionCheckIn(params: {
     const beforeTests = visitTests(current.assignedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
     // Owner 09-12-2026: receptionist cannot change tests; coordinator only within this camp; Super Admin any.
     const campSnapRow = (await db.select({ snap: camps.configSnapshot }).from(camps).where(eq(camps.id, params.campId)).limit(1))[0];
-    const activeServiceIds = allowedTestChange(actor.role, beforeTests, customServiceIds, allowedAddIds(campSnapRow?.snap ?? null, campConfig.serviceIds)).tests;
+    const { loadTakeovers, mapTakeovers } = await import("@/lib/desk-takeover");
+    const activeServiceIds = mapTakeovers(allowedTestChange(actor.role, beforeTests, customServiceIds, allowedAddIds(campSnapRow?.snap ?? null, campConfig.serviceIds)).tests, await loadTakeovers());
     const planForPerson = plannedTests(current.plannedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
     const testDiff = testChanges(beforeTests, activeServiceIds);
     // Desks that actually perform each contracted service (owner decision 25-11-2026).

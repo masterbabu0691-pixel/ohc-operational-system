@@ -530,6 +530,11 @@ export async function bulkUploadEmployees(
         ...(opts?.fromConverter ? { source: "EXCEL_CONVERTER" } : {}),
       },
     });
+    // owner 09-12-2026: imported tests a desk "takes over" (e.g. Peak Flow → PFR desk) go to that desk
+    if (newVisits.length) {
+      const { sweepCampTakeovers } = await import("@/lib/desk-takeover");
+      await sweepCampTakeovers(campId, { id: actor.id, name: actor.name, role: actor.role });
+    }
 
     revalidatePath("/camps");
     revalidatePath("/reception");

@@ -101,6 +101,8 @@ export interface CustomDesk {
   active: boolean;
   /** The matching test (service) code, e.g. SRV_DESK_DENTAL. */
   serviceCode: string;
+  /** Owner 09-12-2026: tests this desk takes over from another desk (service codes, e.g. SRV_PFR from PFT). */
+  takesOver?: string[];
 }
 
 export interface DesksConfig {
@@ -220,6 +222,7 @@ export function cleanDesk(raw: unknown, existingCodes: readonly string[]): Custo
     roleLabel: staffMode === "NEW_ROLE" ? clean(r.roleLabel, 60) : "",
     active: r.active === undefined ? true : Boolean(r.active),
     serviceCode: `SRV_${code}`,
+    takesOver: Array.from(new Set((Array.isArray(r.takesOver) ? r.takesOver : []).map((x) => String(x).toUpperCase().trim()).filter((x) => /^SRV_[A-Z0-9_]{1,60}$/.test(x) && x !== `SRV_${code}`))).slice(0, 5),
   };
 }
 
