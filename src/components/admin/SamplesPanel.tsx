@@ -5,6 +5,7 @@
 import React, { useEffect, useState } from "react";
 import { listSamples, saveSamples } from "@/actions/sample-actions";
 import { getAdminServices } from "@/actions/admin-actions";
+import { KIT_FORMATS, KIT_FORMAT_LABELS, type KitFormat } from "@/lib/kit-barcode";
 import { SAMPLE_MODES, SAMPLE_MODE_LABELS, type SampleDef, type SampleMode } from "@/lib/samples";
 
 type Row = { key?: string; name: string; mode: SampleMode; serviceCodes: string[]; active: boolean };
@@ -12,6 +13,7 @@ const inputCls = "w-full px-3 py-2.5 sm:py-2 border border-slate-300 rounded-lg 
 
 export function SamplesPanel() {
   const [rows, setRows] = useState<Row[]>([]);
+  const [kitFormat, setKitFormat] = useState<KitFormat>("NINE_DIGITS");
   const [labTests, setLabTests] = useState<{ code: string; name: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -19,6 +21,7 @@ export function SamplesPanel() {
   const load = async () => {
     const [r, svc] = await Promise.all([listSamples(), getAdminServices()]);
     setRows(r.config.samples.map((s: SampleDef) => ({ ...s })));
+    setKitFormat(r.config.kitFormat ?? "NINE_DIGITS");
     setLabTests(
       (Array.isArray(svc) ? svc : [])
         .filter((s: { station: string; isActive: boolean }) => s.station === "PATHOLOGY_LAB" && s.isActive)
@@ -35,7 +38,7 @@ export function SamplesPanel() {
   const save = async () => {
     setSaving(true);
     setMsg(null);
-    const res = await saveSamples({ samples: rows });
+    const res = await saveSamples({ samples: rows, kitFormat });
     setSaving(false);
     if (!res.success) return setMsg({ ok: false, text: res.error });
     setRows(res.config.samples.map((s) => ({ ...s })));
@@ -51,6 +54,14 @@ export function SamplesPanel() {
           patients whose package includes those tests.
         </p>
       </div>
+      <label className="block text-xs font-semibold text-slate-700 space-y-1">
+        <span>Lab kit barcode format (a wrong scan – UHID, employee code, other numbers – is stopped before blood is drawn)</span>
+        <select value={kitFormat} onChange={(e) => setKitFormat(e.target.value as KitFormat)} className={inputCls}>
+          {KIT_FORMATS.map((f) => (
+            <option key={f} value={f}>{KIT_FORMAT_LABELS[f]}</option>
+          ))}
+        </select>
+      </label>
       {rows.length === 0 && <div className="text-xs text-slate-500">No extra samples yet.</div>}
       {rows.map((r, i) => (
         <div key={r.key ?? `new-${i}`} className={`border rounded-xl p-3 space-y-2 ${r.active ? "border-slate-200" : "border-slate-200 bg-slate-50 opacity-75"}`}>

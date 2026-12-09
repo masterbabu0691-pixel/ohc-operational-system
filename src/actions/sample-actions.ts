@@ -14,10 +14,10 @@ import { SAMPLES_CONFIG_KEY, normalizeSamplesConfig, type SamplesConfig } from "
 export async function listSamples(): Promise<{ config: SamplesConfig; canEdit: boolean }> {
   try {
     const user = await getCurrentUser();
-    if (!user) return { config: { samples: [] }, canEdit: false };
+    if (!user) return { config: { samples: [], kitFormat: "NINE_DIGITS" as const }, canEdit: false };
     return { config: await loadSamplesConfig(), canEdit: user.role === "SUPER_ADMIN" || user.role === "ADMIN" };
   } catch {
-    return { config: { samples: [] }, canEdit: false };
+    return { config: { samples: [], kitFormat: "NINE_DIGITS" as const }, canEdit: false };
   }
 }
 

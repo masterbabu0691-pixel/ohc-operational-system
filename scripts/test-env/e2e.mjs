@@ -290,12 +290,32 @@ let uhidA1;
 // ---------------------------------------------------------------- PHLEBOTOMY barcode
 {
   await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA1", campId: "cmp_testA", station: "PHLEBOTOMY" }], { cookie: S.phlebo });
-  const c1 = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testA1", campId: "cmp_testA", scannedBarcode: "TESTKIT-0001", bloodCollected: true, urineCollected: false }], { cookie: S.phlebo });
+  const c1 = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testA1", campId: "cmp_testA", scannedBarcode: "900000001", bloodCollected: true, urineCollected: false }], { cookie: S.phlebo });
   check("Phlebotomist links a barcode (partial collection allowed)", c1.value?.success === true, c1.value?.error);
   await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testB1", campId: "cmp_testB", station: "PHLEBOTOMY" }], { cookie: S.phlebo });
-  const dup = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testB1", campId: "cmp_testB", scannedBarcode: "TESTKIT-0001", bloodCollected: true, urineCollected: true }], { cookie: S.phlebo });
+  const dup = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testB1", campId: "cmp_testB", scannedBarcode: "900000001", bloodCollected: true, urineCollected: true }], { cookie: S.phlebo });
   check("Duplicate barcode across camps is blocked", dup.value?.success === false && dup.value?.isDuplicate === true);
   check("…without revealing the other client's employee name/UHID", !/Test Employee A1|UHID-/.test(dup.value?.error || ""), dup.value?.error);
+  // Owner 09-12-2026: lock the kit first; wrong scans (UHID / employee code / wrong length) and the same kit main
+  // number for another person in the camp are stopped before blood is drawn.
+  await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA3", campId: "cmp_testA", station: "PHLEBOTOMY", want: "ARRIVED" }], { cookie: S.phlebo });
+  const a3 = (await dbq("select uhid, emp_code from employees where id='emp_testA3'"))[0] ?? {};
+  const badU = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: a3.uhid || "VYOHC-2026-000001" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Kit lock: the UHID scanned by mistake is refused", badU.value?.success === false && badU.value?.badFormat === true, badU.value?.error);
+  const badLen = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "397518941506" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Kit lock: a 12-digit number is refused", badLen.value?.success === false && badLen.value?.badFormat === true, badLen.value?.error);
+  const sameMain = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000001F" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Kit lock: tube sticker of another person's kit (same 9 digits) is refused", sameMain.value?.success === false && sameMain.value?.isDuplicate === true, sameMain.value?.error);
+  const lock = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000009" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Kit lock: a real kit is locked and confirmed by the server", lock.value?.success === true && lock.value?.kit === "900000009", lock.value?.error);
+  const lock2 = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000009" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Kit lock: pressing Lock again is safe", lock2.value?.success === true && lock2.value?.already === true, lock2.value?.error);
+  const other = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000008" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  check("Kit lock: a locked person cannot get a second kit without unlock", other.value?.success === false, other.value?.error);
+  const nurseLock = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000007" }], { cookie: S.nurse, path: "/phlebotomy" });
+  check("Kit lock: a nurse cannot lock kits", nurseLock.value?.success !== true);
+  await dbq("update employees set lab_kit_barcode = null, barcode_locked = false where id = 'emp_testA3'");
+  await dbq("delete from station_checklist where employee_id = 'emp_testA3' and station = 'PHLEBOTOMY'");
 }
 
 // ---------------------------------------------------------------- FIELD DOCTOR (no default normal)
@@ -1191,14 +1211,14 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
   check("Phlebotomy asks for Stool only for patients whose package needs it", JSON.stringify(row?.neededSamples) === JSON.stringify(["stool"]) && JSON.stringify((list.value ?? []).find((x) => x.id === "emp_testA2")?.neededSamples ?? []) === "[]", JSON.stringify(row?.neededSamples));
 
   await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: E, campId: "cmp_testA", station: "PHLEBOTOMY" }], { cookie: S.phlebo, path: "/phlebotomy" });
-  const col = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: E, campId: "cmp_testA", scannedBarcode: "TESTKIT-STOOL1", bloodCollected: true, urineCollected: true, extraSamples: { stool: false, unknownSample: true } }], { cookie: S.phlebo, path: "/phlebotomy" });
+  const col = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: E, campId: "cmp_testA", scannedBarcode: "900000002", bloodCollected: true, urineCollected: true, extraSamples: { stool: false, unknownSample: true } }], { cookie: S.phlebo, path: "/phlebotomy" });
   check("Blood + urine without the needed Stool is not complete yet", col.value?.success === true && col.value?.fullySecured === false, JSON.stringify(col.value));
-  const notNeeded = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "TESTKIT-0001", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  const notNeeded = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "900000001", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
   check("Scanning Stool for someone who does not need it is refused", refused(notNeeded) && /does not need/.test(notNeeded.value.error), notNeeded.value?.error);
-  const drop = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "TESTKIT-STOOL1", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  const drop = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "900000002", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
   const chk = (await dbq("select arrival_status s from station_checklist where employee_id=$1 and station='PHLEBOTOMY'", [E]))[0]?.s;
   check("Scan-to-verify the dropped Stool completes Phlebotomy", drop.value?.sampleUpdated === true && chk === "COMPLETED", `${JSON.stringify(drop.value?.error ?? drop.value?.sampleUpdated)} ${chk}`);
-  const again = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "TESTKIT-STOOL1", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
+  const again = await call("clinical-actions.lookupAndVerifySampleByBarcode", [{ campId: "cmp_testA", scannedBarcode: "900000002", markSample: "stool" }], { cookie: S.phlebo, path: "/phlebotomy" });
   check("Scanning the same Stool again is reported, not counted twice", again.value?.success === true && again.value?.sampleUpdated === false);
   const stored = (await dbq("select extra_samples x from employees where id=$1", [E]))[0]?.x ?? {};
   check("Only known samples are stored (unknown keys dropped)", Boolean(stored.stool) && !("unknownSample" in stored), JSON.stringify(stored));

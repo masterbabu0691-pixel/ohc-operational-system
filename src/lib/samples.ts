@@ -3,6 +3,8 @@
 // Blood and Urine stay built in (their own columns). Pure (DB-free).
 // Storage: system_settings["samples.config.v1"]; per person: employees.extra_samples {key: ISO time}.
 
+import { KIT_FORMATS, type KitFormat } from "@/lib/kit-barcode";
+
 export const SAMPLES_CONFIG_KEY = "samples.config.v1";
 
 export const SAMPLE_MODES = ["AT_DESK", "DROP_SCAN"] as const;
@@ -22,6 +24,8 @@ export interface SampleDef {
 }
 export interface SamplesConfig {
   samples: SampleDef[];
+  /** Lab kit barcode format accepted at phlebotomy (owner 09-12-2026). Default: 9 digits. */
+  kitFormat: KitFormat;
 }
 
 const RESERVED = new Set(["blood", "urine", "special"]);
@@ -58,7 +62,8 @@ export function normalizeSamplesConfig(stored: unknown): SamplesConfig {
       active: r.active === undefined ? true : Boolean(r.active),
     });
   }
-  return { samples: samples.slice(0, 20) };
+  const kf = stored && typeof stored === "object" ? (stored as { kitFormat?: unknown }).kitFormat : undefined;
+  return { samples: samples.slice(0, 20), kitFormat: (KIT_FORMATS as readonly unknown[]).includes(kf) ? (kf as KitFormat) : "NINE_DIGITS" };
 }
 
 /** Keys of the added samples this patient needs (from the lab tests in their package). */
