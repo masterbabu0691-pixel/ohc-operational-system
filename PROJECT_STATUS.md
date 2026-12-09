@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 07-12-2026 21:35 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · **v1.1 live since 05-12-2026 ~00:40 IST** · live code = GitHub `main` @ `7eb5fbf` · database at migration **0031**
-**Tests (02-12-2026):** 336 unit tests · 386/386 end-to-end checks · heavy-load storm test 0 errors (12,494 requests) · live smoke test passed.
+**Last updated:** 09-12-2026 23:45 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `600933e` (pushed 09-12 ~23:25 IST) · database at migration **0031** (no new migrations 08–09 Dec) · camp laptop package **v1.1.0-38-g600933e** on Admin → Camp laptop package
+**Tests (09-12-2026):** 505 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 58/58.
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
 ## Done before 01-12
@@ -92,3 +92,22 @@ Push only to `main` and in batches (each push = a Vercel build) · never protect
 * Demo `D:/ohc-manual-test` (on branch commit `c52edde`, demo DB at 0028): http://localhost:3000 · phones https://10.28.115.113:3443 (running)
 * Camp server (own copy `D:/ohc-camp-server`, older version): http://localhost:3200 – holds **LOAD TEST Site A** (not running now)
 * PC address changes with the hotspot – check with `ipconfig`.
+
+
+## Done on 08-12-2026 – client report delivery (Silox Atladra)
+| Area | What was done |
+|---|---|
+| Bulk Report Upload | Super Admin page + Lab/Diagnostics buttons: client → camp → station → select PDFs → Analyze → matched / conflict / unmatched / duplicate → Approve & Upload; matching by kit / UHID / employee code (+ name check); count boxes filter; person search; "Already saved" box |
+| Report status per employee | Every employee × client-recommended tests ✓/✗ (Zinc separately), Excel; click a test box → only people missing it |
+| Live data | Zinc corrected to the client's 36; 243 lab results attached; 12 people (blood collected, client list had only X-ray+PFT) got the standard lab tests (owner OK, backup `vyora-backup-neondb-2026-12-08T12-12-56`) |
+| Open | Lab still owes Zinc for 23 people (2 had no Zinc sample); ~14 conflict rows to tick by hand; X-ray/PFT/Audio reports not uploaded yet |
+
+## Done on 09-12-2026 (all LIVE, `main` @ `600933e`)
+| Area | What was done |
+|---|---|
+| Phlebotomy | Old flow scan → tick → Confirm; big **LOCKED ✓ / NOT LOCKED – no internet** screen + spoken name and kit; any kit format (UHID / employee code refused; 9-digit rule optional in Samples); tube sticker of another person's kit blocked; offline: kit locked on the phone, no second entry, orange list + Send now, red alarm + voice if refused later |
+| Reception | Only the client's tests, grouped by desk (lab = one group); receptionist read-only + Request change; Coordinator only within camp tests (+ pre-approved extras); Super Admin any test – enforced on the server |
+| Desks | Re-entry after coordinator unlock saves without the hidden Mark As Arrived (server re-check); desk "takes over a test" (PFR desk ← Peak Flow): running + new camps, imports, check-ins |
+| Offline camp | Pen-drive auto-copy (camp server screen); one refused row is held, rest sent, Camp finished blocked until fixed; camp-day powers (Super Admin pre-approves extra tests + desk moves, coordinator uses them on the laptop, sent to main); save queue timeouts + faster resend; package downloadable from Admin → Camp laptop package |
+| Coordinator | Thermal slip printer On / Off / Client setting per camp (client switch in Client Manager); **Staff work report** (who did how many people per desk/day, per hour, Excel) |
+| Demo | `D:/ohc-manual-test` on `600933e`; "DEMO Annual Health Camp" has 50 pre-registered fake people (OFFDEMO001-050, Zinc for 010/020/030/040/050), demo logins `…@test.vyora.local` / `Demo@1234`; list `D:\Vyora-Exports\DEMO_Offline_Camp_PreRegistered.xlsx` |
