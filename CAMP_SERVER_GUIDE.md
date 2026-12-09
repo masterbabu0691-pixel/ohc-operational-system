@@ -102,6 +102,11 @@ A camp marked **"already on a camp server"** cannot be chosen – finish it on t
    * **Reception** – Check In & Measure, On-Site Walk-In → UHID comes from the reserved block.
    * **Nurse, Phlebotomy, Field doctor, Diagnostics** – as usual.
 4. The camera (barcode / photo) works because the address is **https**.
+5. **Pen drive copy (do this first, every camp – added 09-12-2026):** plug a pen drive into the laptop, open
+   **`/camp-server`** as the Coordinator → **Pen drive copy** → type the drive letter (e.g. **`E:\`**) →
+   **Save & copy now**. The box turns **green** with the time of the last copy. From then on the laptop copies the
+   whole camp to the drive **every 5 minutes**, with zero internet. **Red** = the drive is missing or full – plug it
+   back in; it tries again every minute. Keep the pen drive with the Coordinator (it holds patient data).
 
 ---
 
@@ -115,6 +120,10 @@ A camp marked **"already on a camp server"** cannot be chosen – finish it on t
   * "No internet / main system not reachable" = just no internet – the work stays safely on the laptop.
 * After sending, the people, vitals, samples and diagnostics appear on the main system, so the lab and
   office doctor can work online during the camp.
+* **HELD items (red list, added 09-12-2026):** if the main system refuses one record (for example a kit barcode
+  that is already used by another person online), only that record is held – everything else is still sent.
+  The list says who and why. Fix it (e.g. correct the kit at Phlebotomy / Coordinator), then press **Send now**.
+  **Camp finished** is not allowed while anything is held, so nothing is ever wiped before it is sent.
 
 ---
 
