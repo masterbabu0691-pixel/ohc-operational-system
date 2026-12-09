@@ -24,7 +24,7 @@ export interface SampleDef {
 }
 export interface SamplesConfig {
   samples: SampleDef[];
-  /** Lab kit barcode format accepted at phlebotomy (owner 09-12-2026). Default: 9 digits. */
+  /** Lab kit barcode format accepted at phlebotomy (owner 09-12-2026). Default: any format (labs differ). */
   kitFormat: KitFormat;
 }
 
@@ -63,7 +63,7 @@ export function normalizeSamplesConfig(stored: unknown): SamplesConfig {
     });
   }
   const kf = stored && typeof stored === "object" ? (stored as { kitFormat?: unknown }).kitFormat : undefined;
-  return { samples: samples.slice(0, 20), kitFormat: (KIT_FORMATS as readonly unknown[]).includes(kf) ? (kf as KitFormat) : "NINE_DIGITS" };
+  return { samples: samples.slice(0, 20), kitFormat: (KIT_FORMATS as readonly unknown[]).includes(kf) ? (kf as KitFormat) : "ANY" };
 }
 
 /** Keys of the added samples this patient needs (from the lab tests in their package). */

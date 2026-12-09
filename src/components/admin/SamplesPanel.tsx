@@ -13,7 +13,7 @@ const inputCls = "w-full px-3 py-2.5 sm:py-2 border border-slate-300 rounded-lg 
 
 export function SamplesPanel() {
   const [rows, setRows] = useState<Row[]>([]);
-  const [kitFormat, setKitFormat] = useState<KitFormat>("NINE_DIGITS");
+  const [kitFormat, setKitFormat] = useState<KitFormat>("ANY");
   const [labTests, setLabTests] = useState<{ code: string; name: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -21,7 +21,7 @@ export function SamplesPanel() {
   const load = async () => {
     const [r, svc] = await Promise.all([listSamples(), getAdminServices()]);
     setRows(r.config.samples.map((s: SampleDef) => ({ ...s })));
-    setKitFormat(r.config.kitFormat ?? "NINE_DIGITS");
+    setKitFormat(r.config.kitFormat ?? "ANY");
     setLabTests(
       (Array.isArray(svc) ? svc : [])
         .filter((s: { station: string; isActive: boolean }) => s.station === "PATHOLOGY_LAB" && s.isActive)

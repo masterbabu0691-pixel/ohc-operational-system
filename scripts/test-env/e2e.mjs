@@ -296,24 +296,21 @@ let uhidA1;
   const dup = await call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testB1", campId: "cmp_testB", scannedBarcode: "900000001", bloodCollected: true, urineCollected: true }], { cookie: S.phlebo });
   check("Duplicate barcode across camps is blocked", dup.value?.success === false && dup.value?.isDuplicate === true);
   check("…without revealing the other client's employee name/UHID", !/Test Employee A1|UHID-/.test(dup.value?.error || ""), dup.value?.error);
-  // Owner 09-12-2026: lock the kit first; wrong scans (UHID / employee code / wrong length) and the same kit main
-  // number for another person in the camp are stopped before blood is drawn.
+  // Owner 09-12-2026: wrong scans (UHID / employee code) and the same 9-digit kit number of another person in the
+  // camp (tube sticker) are refused on Confirm; the server answers with the kit it locked (shown big on screen).
   await call("clinical-actions.toggleEmployeeArrivalAtStation", [{ employeeId: "emp_testA3", campId: "cmp_testA", station: "PHLEBOTOMY", want: "ARRIVED" }], { cookie: S.phlebo });
   const a3 = (await dbq("select uhid, emp_code from employees where id='emp_testA3'"))[0] ?? {};
-  const badU = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: a3.uhid || "VYOHC-2026-000001" }], { cookie: S.phlebo, path: "/phlebotomy" });
-  check("Kit lock: the UHID scanned by mistake is refused", badU.value?.success === false && badU.value?.badFormat === true, badU.value?.error);
-  const badLen = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "397518941506" }], { cookie: S.phlebo, path: "/phlebotomy" });
-  check("Kit lock: a 12-digit number is refused", badLen.value?.success === false && badLen.value?.badFormat === true, badLen.value?.error);
-  const sameMain = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000001F" }], { cookie: S.phlebo, path: "/phlebotomy" });
-  check("Kit lock: tube sticker of another person's kit (same 9 digits) is refused", sameMain.value?.success === false && sameMain.value?.isDuplicate === true, sameMain.value?.error);
-  const lock = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000009" }], { cookie: S.phlebo, path: "/phlebotomy" });
-  check("Kit lock: a real kit is locked and confirmed by the server", lock.value?.success === true && lock.value?.kit === "900000009", lock.value?.error);
-  const lock2 = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000009" }], { cookie: S.phlebo, path: "/phlebotomy" });
-  check("Kit lock: pressing Lock again is safe", lock2.value?.success === true && lock2.value?.already === true, lock2.value?.error);
-  const other = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000008" }], { cookie: S.phlebo, path: "/phlebotomy" });
-  check("Kit lock: a locked person cannot get a second kit without unlock", other.value?.success === false, other.value?.error);
-  const nurseLock = await call("clinical-actions.lockPhlebotomyKit", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: "900000007" }], { cookie: S.nurse, path: "/phlebotomy" });
-  check("Kit lock: a nurse cannot lock kits", nurseLock.value?.success !== true);
+  const save = (kit, cookie = S.phlebo) => call("clinical-actions.submitPhlebotomyCollection", [{ employeeId: "emp_testA3", campId: "cmp_testA", scannedBarcode: kit, bloodCollected: true, urineCollected: true }], { cookie, path: "/phlebotomy" });
+  const badU = await save(a3.uhid || "VYOHC-2026-000001");
+  check("Kit: the UHID scanned by mistake is refused", badU.value?.success === false && badU.value?.badFormat === true, badU.value?.error);
+  const badE = await save(a3.emp_code || "EMPA3");
+  check("Kit: the employee code scanned by mistake is refused", badE.value?.success === false && badE.value?.badFormat === true, badE.value?.error);
+  const sameMain = await save("900000001F");
+  check("Kit: tube sticker of another person's kit (same 9 digits) is refused", sameMain.value?.success === false && sameMain.value?.isDuplicate === true, sameMain.value?.error);
+  const ok = await save("lab-a3-0009");
+  check("Kit: letters / dashes accepted (any lab format); server returns the locked kit", ok.value?.success === true && ok.value?.labKitBarcode === "LAB-A3-0009", ok.value?.error);
+  const other = await save("LAB-A3-0008");
+  check("Kit: a locked person cannot get a second kit without unlock", other.value?.success === false, other.value?.error);
   await dbq("update employees set lab_kit_barcode = null, barcode_locked = false where id = 'emp_testA3'");
   await dbq("delete from station_checklist where employee_id = 'emp_testA3' and station = 'PHLEBOTOMY'");
 }

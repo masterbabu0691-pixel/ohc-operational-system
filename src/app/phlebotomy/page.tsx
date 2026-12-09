@@ -3,7 +3,7 @@
 
 import { PersonStrip } from "@/components/shared/PersonStrip";
 import { CampServerNotice } from "@/components/shared/CampServerNotice";
-import { runOrQueue, onQueueChange, queueItems, dismissItem, isNetworkError, type QueueItem } from "@/lib/save-queue";
+import { runOrQueue, onQueueChange, queueItems, dismissItem, type QueueItem } from "@/lib/save-queue";
 import { AddedDeskTabs } from "@/components/desk/AddedDeskTabs";
 import React, { useState, useEffect, useRef } from "react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -12,7 +12,6 @@ import {
   getStationCounts,
   toggleEmployeeArrivalAtStation,
   checkBarcodeAvailability,
-  lockPhlebotomyKit,
   submitPhlebotomyCollection,
   lookupAndVerifySampleByBarcode,
   submitPhlebotomyHandover,
@@ -60,9 +59,14 @@ export default function PhlebotomyStationPage() {
   const [counts, setCounts] = useState({ waiting: 0, done: 0 });
 
   const [barcodeInput, setBarcodeInput] = useState("");
-  // STEP 1 lock the kit (server-confirmed) → STEP 2 draw blood and save (owner 09-12-2026).
-  const [lockState, setLockState] = useState<"idle" | "locking" | "locked" | "offline">("idle");
-  const [lockedKit, setLockedKit] = useState("");
+  // Owner 09-12-2026: after Confirm, a big screen + sound says what really happened – LOCKED (server confirmed)
+  // or NOT LOCKED (kept on this phone, no internet) – so the phlebotomist never guesses.
+  const [confirmShow, setConfirmShow] = useState<{ kind: "locked" | "offline"; name: string; kit: string } | null>(null);
+  useEffect(() => {
+    if (!confirmShow) return;
+    const t = setTimeout(() => setConfirmShow(null), confirmShow.kind === "locked" ? 3500 : 8000);
+    return () => clearTimeout(t);
+  }, [confirmShow]);
   // Phlebotomy saves still on this device (no network) or refused later by the server.
   const [phleboQueue, setPhleboQueue] = useState<QueueItem[]>([]);
   const alarmedRef = useRef<Set<string>>(new Set());
@@ -239,8 +243,6 @@ export default function PhlebotomyStationPage() {
   const handleSelectEmp = (emp: any) => {
     setSelectedEmp(emp);
     setBarcodeInput(emp.labKitBarcode || "");
-    setLockState(emp.barcodeLocked && emp.labKitBarcode ? "locked" : "idle");
-    setLockedKit(emp.barcodeLocked ? emp.labKitBarcode || "" : "");
     setBloodCollected(emp.bloodCollected || false);
     setUrineCollected(emp.urineCollected || false);
     setSpecialCollected(emp.specialContainerCollected || false);
@@ -510,38 +512,6 @@ export default function PhlebotomyStationPage() {
     }
   };
 
-  const handleLockKit = async () => {
-    if (!selectedEmp || lockState === "locking") return;
-    if (selectedEmp.arrivalStatus === "PENDING") return setErrorBanner("Click 'Mark As Arrived' first.");
-    if (!barcodeInput.trim()) return setErrorBanner("Scan the kit barcode first.");
-    setLockState("locking");
-    setErrorBanner("");
-    try {
-      const r = await lockPhlebotomyKit({ employeeId: selectedEmp.id, campId: selectedCampId, scannedBarcode: barcodeInput });
-      if (r.success) {
-        setLockState("locked");
-        setLockedKit(r.kit);
-        setBarcodeInput(r.kit);
-        setSelectedEmp((x: typeof selectedEmp) => (x && x.id === selectedEmp.id ? { ...x, labKitBarcode: r.kit, barcodeLocked: true } : x));
-        playScannerBeep();
-        if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
-        return;
-      }
-      setLockState("idle");
-      playErrorBuzz();
-      if (navigator.vibrate) navigator.vibrate([300]);
-      setErrorBanner(r.error || "Could not lock the kit.");
-    } catch (err) {
-      if (isNetworkError(err) || (typeof navigator !== "undefined" && !navigator.onLine)) {
-        setLockState("offline");
-        playErrorBuzz();
-      } else {
-        setLockState("idle");
-        setErrorBanner("Could not lock the kit. Press Lock again.");
-      }
-    }
-  };
-
   useEffect(() => {
     const read = () => {
       const items = queueItems().filter((q) => q.action === "submitPhlebotomyCollection");
@@ -575,10 +545,6 @@ export default function PhlebotomyStationPage() {
       setErrorBanner("Please scan or enter the pre-applied lab kit barcode.");
       return;
     }
-    if (lockState !== "locked" && lockState !== "offline") {
-      setErrorBanner("Step 1: press 'Lock kit' and wait for the green LOCKED screen before drawing blood.");
-      return;
-    }
 
     setIsSubmitting(true);
     setErrorBanner("");
@@ -595,12 +561,22 @@ export default function PhlebotomyStationPage() {
     setIsSubmitting(false);
 
     if (res.success) {
-      setSuccessBanner(res.queued ? `${selectedEmp.fullName}: NOT LOCKED YET – kept on this phone (no network). Keep kit ${barcodeInput} aside with the slip until it turns green.` : `Saved: kit ${barcodeInput} – ${selectedEmp.fullName}.`);
+      const kit = String(res.queued ? barcodeInput : res.labKitBarcode || barcodeInput).trim().toUpperCase();
+      setConfirmShow({ kind: res.queued ? "offline" : "locked", name: selectedEmp.fullName, kit });
+      if (res.queued) {
+        playErrorBuzz();
+        if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+      } else {
+        playScannerBeep();
+        setTimeout(playScannerBeep, 180);
+        if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+      }
       setSelectedEmp(null);
       setBarcodeInput("");
-      setLockState("idle");
       loadList();
     } else {
+      playErrorBuzz();
+      if (navigator.vibrate) navigator.vibrate([300]);
       setErrorBanner(res.error || "Collection failed.");
     }
   };
@@ -962,6 +938,28 @@ export default function PhlebotomyStationPage() {
           </div>
         )}
 
+        {confirmShow && (
+          <div onClick={() => setConfirmShow(null)} className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/40">
+            <div className={`w-full max-w-md rounded-2xl p-6 text-center shadow-2xl ${confirmShow.kind === "locked" ? "bg-emerald-600 text-white" : "bg-amber-100 border-4 border-amber-500 text-amber-900"}`}>
+              {confirmShow.kind === "locked" ? (
+                <>
+                  <div className="text-4xl font-black">LOCKED ✓</div>
+                  <div className="mt-2 text-lg font-black">{confirmShow.name}</div>
+                  <div className="mt-1 text-2xl font-mono font-black tracking-wider">{confirmShow.kit}</div>
+                  <div className="mt-2 text-sm font-semibold">Saved in the system.</div>
+                </>
+              ) : (
+                <>
+                  <div className="text-3xl font-black">NOT LOCKED – no internet</div>
+                  <div className="mt-2 text-lg font-black">{confirmShow.name}</div>
+                  <div className="mt-1 text-2xl font-mono font-black tracking-wider">{confirmShow.kit}</div>
+                  <div className="mt-2 text-sm font-bold">Kept on this phone – it locks by itself when the internet returns. Keep this kit aside with the person&apos;s slip.</div>
+                </>
+              )}
+              <div className="mt-4 text-xs opacity-80">Tap to close</div>
+            </div>
+          </div>
+        )}
         {phleboQueue.some((q) => q.state === "failed") && (
           <div className="p-3.5 bg-rose-600 text-white rounded-xl text-sm space-y-2 font-bold animate-pulse">
             <div className="flex items-center gap-2"><AlertTriangle className="w-5 h-5 shrink-0" /> SAMPLE NOT SAVED – the system refused it. Check the kit and the person NOW (before the batch goes to the lab).</div>
@@ -1078,44 +1076,23 @@ export default function PhlebotomyStationPage() {
                       ref={barcodeRef}
                       type="text"
                       required
-                      readOnly={lockState === "locked" || selectedEmp.barcodeLocked}
+                      readOnly={selectedEmp.barcodeLocked}
                       placeholder="Scan or type barcode..."
                       value={barcodeInput}
                       onKeyDown={(e) => {
-                        // handheld scanner sends Enter: lock at once (do not submit the collection)
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          if (lockState !== "locked") handleLockKit();
-                        }
+                        // a handheld scanner sends Enter after the code: never submit before the samples are ticked
+                        if (e.key === "Enter") e.preventDefault();
                       }}
                       onChange={(e) => {
                         const val = e.target.value.toUpperCase();
                         setBarcodeInput(val);
-                        if (lockState === "offline") setLockState("idle");
                         if (val.length >= 4) validateBarcodeInstant(val);
                       }}
                       className="w-full px-4 py-2.5 border-2 border-rose-500 rounded-xl text-sm font-mono font-black text-[#002642] uppercase read-only:bg-slate-100 read-only:border-slate-300"
                     />
-                    {lockState === "locked" ? (
-                      <div className="p-4 bg-emerald-600 text-white rounded-xl text-center">
-                        <div className="text-2xl font-black">LOCKED ✓</div>
-                        <div className="text-sm font-bold font-mono">Kit {lockedKit || selectedEmp.labKitBarcode} → {selectedEmp.fullName}</div>
-                        <div className="text-xs mt-1">Step 2: now draw the sample, tick below and save.</div>
-                      </div>
-                    ) : lockState === "offline" ? (
-                      <div className="p-4 bg-amber-100 border-2 border-amber-500 text-amber-900 rounded-xl text-xs font-bold space-y-2">
-                        <div className="text-base font-black">NOT LOCKED – no network</div>
-                        <div>Best: wait a moment and press <b>Lock kit</b> again. If the network stays off: paste the kit sticker on this person&apos;s check-in slip, then continue – the save is kept on this phone and locked when the network returns.</div>
-                        <button type="button" onClick={handleLockKit} className="w-full py-2.5 bg-amber-600 text-white rounded-lg font-black">Try Lock kit again</button>
-                      </div>
-                    ) : (
-                      <button type="button" onClick={handleLockKit} disabled={lockState === "locking" || !barcodeInput.trim() || !isArrived} className="w-full py-3 bg-[#002642] disabled:opacity-50 text-white rounded-xl text-sm font-black">
-                        {lockState === "locking" ? "Locking…" : "Step 1: Lock kit to this person"}
-                      </button>
-                    )}
                   </div>
 
-                  <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${lockState === "locked" || lockState === "offline" ? "" : "opacity-40 pointer-events-none"}`}>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <label onClick={() => setBloodCollected(!bloodCollected)} className={`cursor-pointer border-2 rounded-xl p-4 flex items-center space-x-3 ${bloodCollected ? "border-rose-600 bg-rose-50/70" : "border-slate-200"}`}>
                       <input type="checkbox" checked={bloodCollected} onChange={() => {}} className="w-5 h-5" />
                       <div>
@@ -1157,8 +1134,8 @@ export default function PhlebotomyStationPage() {
 
                   {/* Phone: fixed thumb bar; laptop: normal button row */}
                   <div className="fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 p-3 lg:static lg:z-auto lg:bg-transparent lg:border-0 lg:p-0 flex justify-end">
-                    <button type="submit" disabled={isSubmitting || (lockState !== "locked" && lockState !== "offline")} className="disabled:opacity-50 w-full lg:w-auto px-6 py-3.5 lg:py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-base lg:text-xs font-bold shadow-md">
-                      {isSubmitting ? "Saving..." : "Step 2: Save sample collection"}
+                    <button type="submit" disabled={isSubmitting} className="disabled:opacity-50 w-full lg:w-auto px-6 py-3.5 lg:py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-base lg:text-xs font-bold shadow-md">
+                      {isSubmitting ? "Securing..." : "Confirm Collection & Lock Barcode"}
                     </button>
                   </div>
                 </form>

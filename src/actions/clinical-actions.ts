@@ -779,55 +779,6 @@ async function kitTakenBy(code: string, employeeId: string, campId: string): Pro
     : `DUPLICATE KIT BLOCKED: "${code}" is already used in another camp. Use a new kit.`;
 }
 
-/**
- * STEP 1 at phlebotomy (owner 09-12-2026): lock the kit to the person BEFORE blood is drawn. Needs the network on
- * purpose – the phlebotomist sees a confirmed "LOCKED" screen from the server, never a hope. Safe to press again.
- */
-export async function lockPhlebotomyKit(params: { employeeId: string; campId: string; scannedBarcode: string }) {
-  try {
-    const { user } = await requireStationWrite("PHLEBOTOMY", params.campId);
-    await assertEmployeeInCamp(user, params.employeeId, params.campId);
-    const chk = await db
-      .select({ arrivalStatus: stationChecklist.arrivalStatus })
-      .from(stationChecklist)
-      .where(and(eq(stationChecklist.employeeId, params.employeeId), eq(stationChecklist.campId, params.campId), eq(stationChecklist.station, "PHLEBOTOMY")))
-      .limit(1);
-    if (chk[0]?.arrivalStatus === "PENDING") return { success: false as const, error: "Please click 'Mark As Arrived' first." };
-    const emp = (
-      await db
-        .select({ id: employees.id, fullName: employees.fullName, uhid: employees.uhid, empCode: employees.empCode, labKitBarcode: employees.labKitBarcode, barcodeLocked: employees.barcodeLocked })
-        .from(employees)
-        .where(eq(employees.id, params.employeeId))
-        .limit(1)
-    )[0];
-    if (!emp) return { success: false as const, error: "Employee not found." };
-    const cfg = await loadSamplesConfig();
-    const check = checkKitBarcode(params.scannedBarcode, emp, cfg.kitFormat);
-    if (!check.ok) return { success: false as const, badFormat: true, error: check.error };
-    if (emp.barcodeLocked && emp.labKitBarcode === check.code) return { success: true as const, kit: check.code, fullName: emp.fullName, already: true };
-    if (emp.barcodeLocked && emp.labKitBarcode)
-      return { success: false as const, error: `BARCODE LOCKED: ${emp.fullName} is already locked to "${emp.labKitBarcode}". Use that kit, or request Camp Coordinator unlock.` };
-    const taken = await kitTakenBy(check.code, emp.id, params.campId);
-    if (taken) return { success: false as const, isDuplicate: true, error: taken };
-    try {
-      await db.update(employees).set({ labKitBarcode: check.code, barcodeLocked: true }).where(eq(employees.id, emp.id));
-    } catch (err) {
-      if (isUniqueViolation(err)) return { success: false as const, isDuplicate: true, error: `DUPLICATE KIT BLOCKED: "${check.code}" was just locked at another desk. Use a new kit.` };
-      throw err;
-    }
-    await writeAudit(user, {
-      action: "PHLEBOTOMY_KIT_LOCKED",
-      entityType: "EMPLOYEE",
-      entityId: emp.id,
-      previousState: { labKitBarcode: emp.labKitBarcode },
-      newState: { labKitBarcode: check.code },
-    });
-    return { success: true as const, kit: check.code, fullName: emp.fullName, already: false };
-  } catch (err) {
-    return { success: false as const, error: toActionError(err, "Could not lock the kit. Check the network and press Lock again.") };
-  }
-}
-
 export async function submitPhlebotomyCollection(params: {
   employeeId: string;
   campId: string;
@@ -987,7 +938,7 @@ export async function submitPhlebotomyCollection(params: {
     });
 
     revalidatePath("/phlebotomy");
-    return { success: true, fullySecured: isAllRequiredDone };
+    return { success: true, fullySecured: isAllRequiredDone, labKitBarcode: cleanBarcode };
   } catch (err: unknown) {
     return { success: false, error: toActionError(err) };
   }
