@@ -44,3 +44,20 @@ export function testChanges(before: string[], after: string[]): { added: string[
 function unique(ids: string[]): string[] {
   return Array.from(new Set(ids.filter(Boolean)));
 }
+
+/**
+ * Who may change a person's tests at check-in (owner 09-12-2026):
+ *  - Super Admin: any test (adds tests the client did not order).
+ *  - Admin / Camp Coordinator: only within this camp's tests (or tests the person already has).
+ *  - Receptionist: no change – the client's tests stay; problems go as a request to the coordinator.
+ */
+export function allowedTestChange(role: string, before: string[], wanted: string[] | null | undefined, campServiceIds: string[]): { tests: string[]; refused: string[] } {
+  if (!wanted || !wanted.length) return { tests: unique(before), refused: [] };
+  if (role === "SUPER_ADMIN") return { tests: unique(wanted), refused: [] };
+  if (role === "ADMIN" || role === "CAMP_COORDINATOR") {
+    const ok = new Set([...campServiceIds, ...before]);
+    return { tests: unique(wanted).filter((id) => ok.has(id)), refused: unique(wanted).filter((id) => !ok.has(id)) };
+  }
+  const b = new Set(before);
+  return { tests: unique(before), refused: unique(wanted).filter((id) => !b.has(id)) };
+}

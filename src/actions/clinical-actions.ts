@@ -42,7 +42,7 @@ import {
   type PastHistoryEntry,
 } from "@/lib/clinical-lists";
 import { checkedInAtOtherSite, markAttendedOtherSite, overlappingSiteCampIds } from "@/lib/visits";
-import { plannedTests, testChanges, visitTests } from "@/lib/visit-tests";
+import { allowedTestChange, plannedTests, testChanges, visitTests } from "@/lib/visit-tests";
 import { applyVisitTestChange } from "@/lib/visit-test-change";
 import {
   SIGNED_REPORT_LOCKED_MESSAGE,
@@ -232,7 +232,8 @@ export async function receptionCheckIn(params: {
     // 0026: default = this person's tests (planned at import, else the package's "for everyone" tests);
     // ticks changed at reception replace them and are logged (tests outside the client's plan = extras).
     const beforeTests = visitTests(current.assignedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
-    const activeServiceIds = customServiceIds && customServiceIds.length > 0 ? customServiceIds : beforeTests;
+    // Owner 09-12-2026: receptionist cannot change tests; coordinator only within this camp; Super Admin any.
+    const activeServiceIds = allowedTestChange(actor.role, beforeTests, customServiceIds, campConfig.serviceIds).tests;
     const planForPerson = plannedTests(current.plannedServiceIds, campConfig.serviceIds, campConfig.optionalServiceIds);
     const testDiff = testChanges(beforeTests, activeServiceIds);
     // Desks that actually perform each contracted service (owner decision 25-11-2026).

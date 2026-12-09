@@ -67,3 +67,21 @@ describe("client Excel values", () => {
     for (const v of ["", "N", "no", "-", "NA", "0"]) expect(isYesMark(v)).toBe(false);
   });
 });
+
+import { allowedTestChange } from "@/lib/visit-tests";
+describe("who may change tests at check-in (owner 09-12-2026)", () => {
+  const before = ["vit", "cbc"], camp = ["vit", "cbc", "zinc", "xray"];
+  it("receptionist: tests stay as the client planned", () => {
+    expect(allowedTestChange("RECEPTIONIST", before, ["vit", "cbc", "zinc"], camp)).toEqual({ tests: ["vit", "cbc"], refused: ["zinc"] });
+    expect(allowedTestChange("RECEPTIONIST", before, ["vit"], camp).tests).toEqual(["vit", "cbc"]);
+  });
+  it("coordinator: only within the camp's tests", () => {
+    expect(allowedTestChange("CAMP_COORDINATOR", before, ["vit", "zinc", "ecg"], camp)).toEqual({ tests: ["vit", "zinc"], refused: ["ecg"] });
+  });
+  it("super admin: any test", () => {
+    expect(allowedTestChange("SUPER_ADMIN", before, ["vit", "ecg"], camp).tests).toEqual(["vit", "ecg"]);
+  });
+  it("nothing sent: keep the tests", () => {
+    expect(allowedTestChange("CAMP_COORDINATOR", before, [], camp).tests).toEqual(before);
+  });
+});

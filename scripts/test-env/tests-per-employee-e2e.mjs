@@ -69,12 +69,18 @@ const d1 = await desks(e1.id), d2 = await desks(e2.id);
 check("Selected person gets the X-ray desk, not ECG", d1.includes("CHEST_XRAY") && !d1.includes("ECG"), d1.join(","));
 check("Other person gets neither X-ray nor ECG desk", !d2.includes("CHEST_XRAY") && !d2.includes("ECG"), d2.join(","));
 
-// ---- 3. reception ticks ECG for TPE3 at check-in -> EXTRA logged
+// ---- 3. owner 09-12-2026: reception cannot change tests – a ticked ECG is ignored; the coordinator adds it (EXTRA)
 const everyone = ["srv_vitals", "srv_vision", "srv_cbc", "srv_doctor_exam"];
 r = await call("clinical-actions.receptionCheckIn", [{ employeeId: e3.id, campId: "cmp_tpe", heightCm: "165", weightKg: "60", customServiceIds: [...everyone, "srv_ecg"] }], rec, "/reception");
+check("Reception check-in works, but the ECG ticked by reception is ignored (no ECG desk)", r.value?.success && !(await desks(e3.id)).includes("ECG"), JSON.stringify(r.value));
+r = await call("visit-test-actions.changeVisitTest", [{ employeeId: e3.id, campId: "cmp_tpe", serviceId: "srv_ecg", action: "ADD", reason: "Doctor advised" }], rec, "/reception");
+check("Reception cannot add a test from the test panel either", r.value?.success !== true && !(await desks(e3.id)).includes("ECG"), JSON.stringify(r.value));
+r = await call("visit-test-actions.changeVisitTest", [{ employeeId: e3.id, campId: "cmp_tpe", serviceId: "srv_ecg", action: "ADD", reason: "Age above 40" }], coord, "/coordinator");
 const log3 = await q(`select * from visit_test_changes where employee_id=$1`, [e3.id]);
-check("Reception added ECG at check-in -> logged as EXTRA by reception", r.value?.success && log3.some((l) => l.service_id === "srv_ecg" && l.action === "ADD" && l.is_extra && l.source === "RECEPTION"), JSON.stringify({ r: r.value, log3 }));
+check("Coordinator adds ECG (a test of this camp) -> logged as EXTRA", r.value?.success && log3.some((l) => l.service_id === "srv_ecg" && l.action === "ADD" && l.is_extra), JSON.stringify({ r: r.value, log3 }));
 check("…and the ECG desk exists for that person", (await desks(e3.id)).includes("ECG"));
+r = await call("visit-test-actions.changeVisitTest", [{ employeeId: e3.id, campId: "cmp_tpe", serviceId: "srv_field_exam", action: "ADD", reason: "x" }], coord, "/coordinator");
+check("Coordinator cannot add a test that is not in this camp", r.value?.success === false && /Super Admin/.test(r.value?.error || ""), JSON.stringify(r.value));
 
 // ---- 4. coordinator add / remove with reason
 r = await call("visit-test-actions.changeVisitTest", [{ employeeId: e2.id, campId: "cmp_tpe", serviceId: "srv_xray", action: "ADD", reason: "" }], coord, "/coordinator");

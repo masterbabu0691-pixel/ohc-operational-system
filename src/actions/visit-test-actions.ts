@@ -65,7 +65,14 @@ export async function changeVisitTest(input: { employeeId: string; campId: strin
     await assertCampWritable(camp);
     if (input.action !== "ADD" && input.action !== "REMOVE") throw new ValidationError("Choose add or remove.");
     const reason = requireText(input.reason, "Reason");
-    if (user.role === "RECEPTIONIST" || user.role === "CAMP_COORDINATOR") {
+    // Owner 09-12-2026: receptionist does not change tests (sends a request); coordinator / admin only within this
+    // camp's tests; only Super Admin adds a test the camp does not have.
+    if (user.role === "RECEPTIONIST") throw new ValidationError("Reception cannot change tests – use 'Request change' (goes to the Camp Coordinator).");
+    if (input.action === "ADD" && user.role !== "SUPER_ADMIN") {
+      const cfg = await getCampServiceConfig(input.campId);
+      if (!cfg.serviceIds.includes(input.serviceId)) throw new ValidationError("This test is not in this camp's list – only Super Admin can add it.");
+    }
+    if (user.role === "CAMP_COORDINATOR") {
       const v = (await db.select({ checkedInAt: employees.checkedInAt, completedAt: camps.completedAt }).from(employees).innerJoin(camps, eq(camps.id, employees.campId)).where(eq(employees.id, input.employeeId)).limit(1))[0];
       const rule = checkInEditDecision(user.role, v?.checkedInAt ?? new Date(), v?.completedAt ?? null);
       if (!rule.ok) throw new ValidationError(rule.reason);

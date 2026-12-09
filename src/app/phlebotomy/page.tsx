@@ -24,6 +24,7 @@ import { downloadHandoverSheet } from "@/lib/handover-excel";
 import { BrowserMultiFormatReader, IScannerControls } from "@zxing/browser";
 import { listSamples } from "@/actions/sample-actions";
 import { phleboComplete, type SampleDef } from "@/lib/samples";
+import { checkKitBarcode, kitMain, type KitFormat } from "@/lib/kit-barcode";
 import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import {
   Barcode,
@@ -77,8 +78,12 @@ export default function PhlebotomyStationPage() {
   const [sampleDefs, setSampleDefs] = useState<SampleDef[]>([]);
   const [extraChecked, setExtraChecked] = useState<Record<string, boolean>>({});
   const [verifySample, setVerifySample] = useState("urine");
+  const [kitFormat, setKitFormat] = useState<KitFormat>("ANY");
   useEffect(() => {
-    listSamples().then((r) => setSampleDefs(r.config.samples));
+    listSamples().then((r) => {
+      setSampleDefs(r.config.samples);
+      setKitFormat(r.config.kitFormat ?? "ANY");
+    });
   }, []);
   const sampleName = (k: string) => sampleDefs.find((d) => d.key === k)?.name ?? k;
   const dropSamples = sampleDefs.filter((d) => d.active && d.mode === "DROP_SCAN");
@@ -177,6 +182,21 @@ export default function PhlebotomyStationPage() {
       osc.stop(ctx.currentTime + 0.35);
     } catch {}
   };
+
+  // Owner 09-12-2026: the phone SAYS the name and kit number after Confirm (eyes stay on the patient).
+  const speak = (text: string) => {
+    try {
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-IN";
+      u.rate = 0.95;
+      synth.speak(u);
+    } catch {}
+  };
+  // "397518453" → "3 9 7 5 1 8 4 5 3" so every digit / letter is read out on its own.
+  const spellKit = (kit: string) => kit.replace(/[^A-Z0-9]/gi, "").split("").join(" ");
 
   // Batches list: loaded when the Handover tab opens or the camp changes.
   useEffect(() => {
@@ -521,6 +541,7 @@ export default function PhlebotomyStationPage() {
           alarmedRef.current.add(q.id);
           playErrorBuzz();
           setTimeout(playErrorBuzz, 450);
+          setTimeout(() => speak(`Alert. Sample not saved. ${q.label.replace(/^Sample collection – /, "")}. Check the kit now.`), 900);
           if (navigator.vibrate) navigator.vibrate([400, 150, 400]);
         }
       }
@@ -546,6 +567,27 @@ export default function PhlebotomyStationPage() {
       return;
     }
 
+    // Same checks on the phone, so a wrong scan is stopped even with no internet (owner 09-12-2026).
+    const local = selectedEmp.barcodeLocked && selectedEmp.labKitBarcode === barcodeInput.trim().toUpperCase()
+      ? null
+      : checkKitBarcode(barcodeInput, { uhid: selectedEmp.uhid, empCode: selectedEmp.empCode }, kitFormat);
+    if (local && !local.ok) {
+      playErrorBuzz();
+      speak("Wrong barcode. Scan the kit again.");
+      return setErrorBanner(local.error);
+    }
+    // Kits saved on this phone but not sent yet are already "locked" here: the same kit for another person is refused.
+    const main = kitMain(barcodeInput);
+    const usedHere = phleboQueue.find((q) => {
+      const a = (q.args?.[0] ?? {}) as { employeeId?: string; scannedBarcode?: string };
+      return a.employeeId !== selectedEmp.id && kitMain(a.scannedBarcode) === main;
+    });
+    if (usedHere) {
+      playErrorBuzz();
+      speak("Duplicate kit. Use a new kit.");
+      return setErrorBanner(`DUPLICATE KIT: ${barcodeInput} is already saved on this phone for ${usedHere.label.replace(/^Sample collection – /, "")} (not sent yet). Use a new kit.`);
+    }
+
     setIsSubmitting(true);
     setErrorBanner("");
 
@@ -566,10 +608,12 @@ export default function PhlebotomyStationPage() {
       if (res.queued) {
         playErrorBuzz();
         if (navigator.vibrate) navigator.vibrate([300, 100, 300]);
+        setTimeout(() => speak(`No internet. Saved on phone. ${selectedEmp.fullName}. Kit ${spellKit(kit)}. Keep the kit aside.`), 400);
       } else {
         playScannerBeep();
         setTimeout(playScannerBeep, 180);
         if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+        setTimeout(() => speak(`${selectedEmp.fullName}. Kit ${spellKit(kit)}. Locked.`), 400);
       }
       setSelectedEmp(null);
       setBarcodeInput("");
@@ -577,6 +621,7 @@ export default function PhlebotomyStationPage() {
     } else {
       playErrorBuzz();
       if (navigator.vibrate) navigator.vibrate([300]);
+      speak(res.isDuplicate ? "Duplicate kit. Use a new kit." : "Not saved. Check the message.");
       setErrorBanner(res.error || "Collection failed.");
     }
   };
@@ -1003,7 +1048,9 @@ export default function PhlebotomyStationPage() {
                   <div key={emp.id} onClick={() => handleSelectEmp(emp)} className={`p-3.5 lg:p-3 rounded-xl border text-sm lg:text-xs cursor-pointer transition space-y-1 ${selectedEmp?.id === emp.id ? "border-rose-500 bg-rose-50/50" : "border-slate-200 bg-white"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <div className="font-bold text-[#002642] truncate">{emp.fullName}</div>
-                      {emp.arrivalStatus === "ARRIVED" && <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-bold">Arrived</span>}
+                      {phleboQueue.some((q) => (q.args?.[0] as { employeeId?: string })?.employeeId === emp.id) ? (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-bold">On phone – not locked</span>
+                      ) : emp.arrivalStatus === "ARRIVED" && <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white text-[9px] font-bold">Arrived</span>}
                     </div>
                     <div className="text-[11px] font-mono text-teal-700">{emp.uhid}</div>
                     <div className="text-[10px] font-bold text-indigo-700 flex items-center space-x-1">
