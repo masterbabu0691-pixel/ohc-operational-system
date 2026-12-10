@@ -12,6 +12,9 @@ export interface SlipSettings {
   enabled: boolean;
   /** Print dialog opens by itself right after check-in (a Reprint button is always there). */
   autoPrint: boolean;
+  /** Owner 10-12-2026: print straight to the printer, no print dialog (Android: RawBT app; laptop/PC: the
+   *  "Vyora Reception (direct print)" shortcut, which starts Chrome with direct printing). */
+  directPrint: boolean;
   showCompany: boolean;
   showBodyMeasures: boolean;
   showBarcode: boolean;
@@ -25,6 +28,7 @@ export const DEFAULT_SLIP_SETTINGS: SlipSettings = {
   paper: "80",
   enabled: true,
   autoPrint: true,
+  directPrint: false,
   showCompany: true,
   showBodyMeasures: true,
   showBarcode: true,
@@ -37,6 +41,7 @@ export const DEFAULT_SLIP_SETTINGS: SlipSettings = {
 export const SLIP_SETTING_LABELS: Record<Exclude<keyof SlipSettings, "paper">, string> = {
   enabled: "Thermal printer in use for this client (off = no automatic slip printing)",
   autoPrint: "Print automatically after check-in",
+  directPrint: "Print directly – no print dialog (Android: RawBT app · laptop/PC: “Vyora Reception (direct print)” shortcut)",
   showCompany: "Company name (only if not hidden on reports)",
   showBodyMeasures: "Height / weight / BMI",
   showBarcode: "UHID barcode",
@@ -61,7 +66,7 @@ export function normalizeSlipSettings(stored: unknown): SlipSettings {
 export type CampSlipMode = "client" | "on" | "off";
 export function effectiveSlipSettings(client: SlipSettings, campMode: CampSlipMode | null | undefined): SlipSettings {
   const enabled = campMode === "on" ? true : campMode === "off" ? false : client.enabled;
-  return { ...client, enabled, autoPrint: enabled && client.autoPrint };
+  return { ...client, enabled, autoPrint: enabled && client.autoPrint, directPrint: enabled && client.directPrint };
 }
 
 // ---------------------------------------------------------------- desks to visit

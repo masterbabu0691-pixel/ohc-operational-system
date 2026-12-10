@@ -5,7 +5,7 @@ import { loadCms } from "@/lib/cms-store";
 import { matchShift } from "@/lib/cms";
 import { loadSamplesConfig, neededSamplesFor } from "@/lib/sample-store";
 import { phleboComplete } from "@/lib/samples";
-import { checkKitBarcode, kitMain } from "@/lib/kit-barcode";
+import { checkKitBarcode, inferKitLength, kitMain } from "@/lib/kit-barcode";
 import { allowedAddIds } from "@/lib/camp-powers";
 import { assertKnownStation } from "@/lib/desk-store";
 import { db, withTransaction } from "@/db";
@@ -741,6 +741,12 @@ export async function submitVisionScreening(params: {
 // 4. PHLEBOTOMY: DUPLICATE CHECK + MULTI-BATCH HANDOVER
 // =========================================================================
 
+/** The usual kit length of this camp (learnt from saved kits) – to remove one extra scanner digit (owner 10-12-2026). */
+async function campKitLength(campId: string): Promise<number | null> {
+  const r = await db.select({ k: employees.labKitBarcode }).from(employees).where(and(eq(employees.campId, campId), sql`${employees.labKitBarcode} is not null`)).limit(300);
+  return inferKitLength(r.map((x) => x.k));
+}
+
 export async function checkBarcodeAvailability(params: { barcode: string; employeeId: string }) {
   try {
     const user = await requireUser(stationWriteRoles("PHLEBOTOMY"));
@@ -754,11 +760,12 @@ export async function checkBarcodeAvailability(params: { barcode: string; employ
     await assertCampAccess(user, target.campId);
     if (target.locked && target.kit === clean) return { available: true };
     // Wrong scan (UHID / employee code / not a kit number) is shown at once (owner 09-12-2026).
-    const check = checkKitBarcode(clean, target, (await loadSamplesConfig()).kitFormat);
-    if (!check.ok) return { available: false, badFormat: true, error: check.error };
+    const kitLength = await campKitLength(target.campId);
+    const check = checkKitBarcode(clean, target, (await loadSamplesConfig()).kitFormat, kitLength);
+    if (!check.ok) return { available: false, badFormat: true, error: check.error, kitLength };
     const taken = await kitTakenBy(check.code, params.employeeId, target.campId);
-    if (taken) return { available: false, error: taken };
-    return { available: true };
+    if (taken) return { available: false, error: taken, kitLength };
+    return { available: true, code: check.code, trimmed: check.trimmed ?? null, kitLength };
   } catch (err: unknown) {
     // Fail closed: if availability cannot be verified, do not report the barcode as free.
     return { available: false, error: toActionError(err, "Could not verify barcode availability.") };
@@ -842,7 +849,7 @@ export async function submitPhlebotomyCollection(params: {
     const samplesCfg = await loadSamplesConfig();
     let cleanBarcode = rawBarcode;
     if (!(emp.barcodeLocked && emp.labKitBarcode === rawBarcode)) {
-      const check = checkKitBarcode(rawBarcode, { uhid: emp.uhid, empCode: emp.empCode }, samplesCfg.kitFormat);
+      const check = checkKitBarcode(rawBarcode, { uhid: emp.uhid, empCode: emp.empCode }, samplesCfg.kitFormat, await campKitLength(params.campId));
       if (!check.ok) return { success: false, badFormat: true, error: check.error };
       cleanBarcode = check.code;
     }

@@ -68,7 +68,6 @@ export async function changeVisitTest(input: { employeeId: string; campId: strin
     const reason = requireText(input.reason, "Reason");
     // Owner 09-12-2026: receptionist does not change tests (sends a request); coordinator / admin only within this
     // camp's tests; only Super Admin adds a test the camp does not have.
-    if (user.role === "RECEPTIONIST") throw new ValidationError("Reception cannot change tests – use 'Request change' (goes to the Camp Coordinator).");
     if (input.action === "ADD" && user.role !== "SUPER_ADMIN") {
       const cfg = await getCampServiceConfig(input.campId);
       const snap = (await db.select({ snap: camps.configSnapshot }).from(camps).where(eq(camps.id, input.campId)).limit(1))[0]?.snap ?? null;

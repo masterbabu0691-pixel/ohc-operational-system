@@ -289,13 +289,25 @@ export default function PhlebotomyStationPage() {
   };
 
   // Instant Duplicate Barcode Check (runs immediately on scan or change)
+  const kitLenKey = () => `ohc.kitLen.${selectedCampId}`;
+  const knownKitLength = () => {
+    const n = Number(typeof window !== "undefined" ? window.localStorage.getItem(kitLenKey()) : 0);
+    return n > 0 ? n : null;
+  };
   const validateBarcodeInstant = async (code: string) => {
     if (!selectedEmp || !code.trim()) return;
-    const check = await checkBarcodeAvailability({ barcode: code, employeeId: selectedEmp.id });
+    const check = await checkBarcodeAvailability({ barcode: code, employeeId: selectedEmp.id }).catch(() => null);
+    if (!check) return; // no network: the phone checks again on Confirm
+    if ("kitLength" in check && check.kitLength) window.localStorage.setItem(kitLenKey(), String(check.kitLength));
     if (!check.available) {
       setErrorBanner(check.error || "Duplicate barcode!");
     } else {
       setErrorBanner("");
+      // owner 10-12-2026: the scanner added one extra digit → shown and removed
+      if ("trimmed" in check && check.trimmed && check.code) {
+        setBarcodeInput(check.code);
+        setSuccessBanner(`Scanner added an extra digit "${check.trimmed}" – removed. Kit: ${check.code}`);
+      }
     }
   };
 
@@ -576,12 +588,13 @@ export default function PhlebotomyStationPage() {
     // Same checks on the phone, so a wrong scan is stopped even with no internet (owner 09-12-2026).
     const local = selectedEmp.barcodeLocked && selectedEmp.labKitBarcode === barcodeInput.trim().toUpperCase()
       ? null
-      : checkKitBarcode(barcodeInput, { uhid: selectedEmp.uhid, empCode: selectedEmp.empCode }, kitFormat);
+      : checkKitBarcode(barcodeInput, { uhid: selectedEmp.uhid, empCode: selectedEmp.empCode }, kitFormat, knownKitLength());
     if (local && !local.ok) {
       playErrorBuzz();
       speak("Wrong barcode. Scan the kit again.");
       return setErrorBanner(local.error);
     }
+    if (local?.ok && local.trimmed) setBarcodeInput(local.code); // extra scanner digit removed (also offline)
     // This person is already saved on this phone (waiting to send): no second entry (owner 09-12-2026).
     const mine = phleboQueue.find((q) => (q.args?.[0] as { employeeId?: string })?.employeeId === selectedEmp.id && q.state === "waiting");
     if (mine) {
@@ -606,7 +619,7 @@ export default function PhlebotomyStationPage() {
     const res = await runOrQueue<any>("submitPhlebotomyCollection", [{
       employeeId: selectedEmp.id,
       campId: selectedCampId,
-      scannedBarcode: barcodeInput,
+      scannedBarcode: local?.ok ? local.code : barcodeInput,
       bloodCollected,
       urineCollected,
       specialContainerCollected: specialCollected,
@@ -615,7 +628,7 @@ export default function PhlebotomyStationPage() {
     setIsSubmitting(false);
 
     if (res.success) {
-      const kit = String(res.queued ? barcodeInput : res.labKitBarcode || barcodeInput).trim().toUpperCase();
+      const kit = String(res.queued ? (local?.ok ? local.code : barcodeInput) : res.labKitBarcode || barcodeInput).trim().toUpperCase();
       setConfirmShow({ kind: res.queued ? "offline" : "locked", name: selectedEmp.fullName, kit });
       if (res.queued) {
         playErrorBuzz();

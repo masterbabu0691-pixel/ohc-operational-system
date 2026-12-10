@@ -10,7 +10,21 @@ export const KIT_FORMAT_LABELS: Record<KitFormat, string> = {
   ANY: "Any format – letters and / or digits, 4–30 (default; UHID and employee code are still refused)",
 };
 
-export type KitCheck = { ok: true; code: string; main: string } | { ok: false; error: string };
+export type KitCheck = { ok: true; code: string; main: string; trimmed?: string } | { ok: false; error: string };
+
+/**
+ * Owner 10-12-2026: some scanners add ONE extra digit at the end (a check digit). The usual kit length of a camp is
+ * learnt from the kits already saved there: when at least 5 are numbers and 90 % have the same number of digits,
+ * that is the camp's kit length. Null = not known yet.
+ */
+export function inferKitLength(kits: (string | null | undefined)[]): number | null {
+  const lens = kits.map((k) => cleanKit(k).match(/^(\d+)[A-Z]?$/)?.[1]?.length ?? 0).filter((n) => n > 0);
+  if (lens.length < 5) return null;
+  const counts = new Map<number, number>();
+  lens.forEach((n) => counts.set(n, (counts.get(n) ?? 0) + 1));
+  const [best, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  return n / lens.length >= 0.9 ? best : null;
+}
 
 /** Clean a scanned / typed kit code: capitals, no spaces (dashes are kept – some labs print them). */
 export function cleanKit(raw: string | null | undefined): string {
@@ -25,9 +39,21 @@ export function kitMain(code: string | null | undefined): string {
 }
 
 /** Is this scanned code a usable kit number for this person? */
-export function checkKitBarcode(raw: string | null | undefined, person: { uhid?: string | null; empCode?: string | null } = {}, format: KitFormat = "ANY"): KitCheck {
-  const code = cleanKit(raw);
+export function checkKitBarcode(
+  raw: string | null | undefined,
+  person: { uhid?: string | null; empCode?: string | null } = {},
+  format: KitFormat = "ANY",
+  campKitLength: number | null = null
+): KitCheck {
+  let code = cleanKit(raw);
   if (!code) return { ok: false, error: "Scan or enter the kit barcode." };
+  // one extra digit at the end from the scanner → removed (9-digit kits, or the camp's usual kit length)
+  const want = format === "NINE_DIGITS" ? 9 : campKitLength;
+  let trimmed: string | undefined;
+  if (want && code.length === want + 1 && /^\d+$/.test(code)) {
+    trimmed = code.slice(-1);
+    code = code.slice(0, want);
+  }
   if (/^VYOHC/.test(code) || (person.uhid && bare(code) === bare(person.uhid)))
     return { ok: false, error: `"${code}" is the person's UHID, not a lab kit. Scan the barcode on the kit / tube.` };
   if (person.empCode && bare(code) === bare(person.empCode))
@@ -41,5 +67,5 @@ export function checkKitBarcode(raw: string | null | undefined, person: { uhid?:
   } else if (!/^[A-Z0-9][A-Z0-9\-/.]{3,29}$/.test(code)) {
     return { ok: false, error: `"${code}" does not look like a kit barcode (4–30 letters / digits).` };
   }
-  return { ok: true, code, main: kitMain(code) };
+  return { ok: true, code, main: kitMain(code), ...(trimmed ? { trimmed } : {}) };
 }

@@ -160,7 +160,8 @@ export async function linkFromRequest(req: Request): Promise<LinkRow> {
 
 // ---------------------------------------------------------------- download (page by page)
 /** Accounts never copied to a camp laptop (they do not work camp-day desks). */
-export const LAPTOP_EXCLUDED_ROLES = ["SUPER_ADMIN", "ADMIN", "CLIENT_HR", "CLIENT_COORDINATOR", "AUDITOR", "MRD_OFFICER", "SPECIALIST_DOCTOR"] as const;
+// Owner 10-12-2026: Admin logins go to the camp laptop too (Super Admin stays online only).
+export const LAPTOP_EXCLUDED_ROLES = ["SUPER_ADMIN", "CLIENT_HR", "CLIENT_COORDINATOR", "AUDITOR", "MRD_OFFICER", "SPECIALIST_DOCTOR"] as const;
 type PageSpec = { table: string; where: (campId: string, clientId: string) => ReturnType<typeof sql> };
 export const DOWNLOAD_TABLES: PageSpec[] = [
   // Only people who work at a camp (04-12-2026): Super Admin, Admin, client logins, auditors, MRD and specialists –
@@ -195,7 +196,10 @@ export async function downloadPage(link: LinkRow, table: string, offset: number)
     sql`select to_jsonb(t) as row from ${sql.raw(`"${table}"`)} t where ${spec.where(link.campId, camp.clientId)}
         order by ${sql.raw(table === "system_settings" ? "key" : "id")} limit ${SYNC_PAGE} offset ${Math.max(0, offset)}`
   );
-  return { table, rows: list.map((r) => r.row), done: list.length < SYNC_PAGE };
+  // Owner 10-12-2026: the two-step-login secret is locked with the main system's key, which a camp laptop does not
+  // have – on the laptop (camp Wi-Fi only) staff sign in with their password; two-step stays on online.
+  const out = list.map((r) => (table === "users" ? { ...r.row, mfa_secret: null, mfa_enabled_at: null, mfa_last_step: null } : r.row));
+  return { table, rows: out, done: list.length < SYNC_PAGE };
 }
 
 // ---------------------------------------------------------------- upload

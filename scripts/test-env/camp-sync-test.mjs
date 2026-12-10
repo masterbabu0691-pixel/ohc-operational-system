@@ -58,8 +58,8 @@ check("A camp server holds one camp at a time", again.value?.success === false, 
 const campNew = await one(campDb, "select count(*) filter (where duty_shift = 'Night Shift' and employee_type = 'Contract' and extra_details->>'Plant / Location' = 'Kalol')::int n from employees where camp_id='cmp_testA'");
 const campCli = await one(campDb, "select shift_monitoring from clients where id='cli_testA'");
 check("New fields reached the camp server (duty shift, employee type, plant, shift monitoring)", Number(campNew?.n) > 0 && campCli?.shift_monitoring === true, JSON.stringify([campNew, campCli]));
-const campRoles = await one(campDb, "select count(*) filter (where role::text in ('SUPER_ADMIN','ADMIN','CLIENT_HR','CLIENT_COORDINATOR','AUDITOR','MRD_OFFICER'))::int bad, count(*) filter (where role::text = 'CAMP_COORDINATOR')::int coord from users");
-check("No Super Admin / Admin / client / auditor / MRD logins (or their passwords) on the camp laptop; coordinator is there", campRoles?.bad === 0 && campRoles?.coord > 0, JSON.stringify(campRoles));
+const campRoles = await one(campDb, "select count(*) filter (where role::text in ('SUPER_ADMIN','CLIENT_HR','CLIENT_COORDINATOR','AUDITOR','MRD_OFFICER'))::int bad, count(*) filter (where role::text = 'CAMP_COORDINATOR')::int coord, count(*) filter (where role::text = 'ADMIN')::int admin from users");
+check("No Super Admin / client / auditor / MRD logins on the camp laptop; coordinator and Admin are there (owner 10-12)", campRoles?.bad === 0 && campRoles?.coord > 0 && campRoles?.admin > 0, JSON.stringify(campRoles));
 check("Camp server has the camp's people, packages and staff logins",
   Number((await one(campDb, "select count(*)::int n from employees where camp_id='cmp_testA'")).n) > 0 &&
   Number((await one(campDb, "select count(*)::int n from users")).n) > 0 &&
@@ -199,6 +199,20 @@ check("A later change on the camp server is sent too", m2?.nurse_bp_systolic ===
   await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
   const ms = (await one(mainDb, "select config_snapshot s from camps where id='cmp_testA'")).s;
   check("…after sending, the main system's camp list uses the new desk too", ms.serviceIds.includes("srv_field_exam") && !ms.serviceIds.includes("srv_vision"), JSON.stringify(ms.serviceIds));
+}
+
+// ------------------------------------------------------------------ 4e. owner 10-12-2026: logins refresh from the main system
+{
+  const recEmail = "reception@test.vyora.local";
+  const newHash = (await one(mainDb, "select password_hash h from users where email=$1", [coordEmail])).h; // the coordinator's hash
+  const oldRec = (await one(campDb, "select password_hash h from users where email=$1", [recEmail])).h;
+  await mainDb.query("update users set password_hash=$2 where email=$1", [recEmail, newHash]); // reception's password changed online
+  await campDb.query("update system_settings set value = value - 'lastLoginsAt' where key='camp.server.v1'");
+  await call(campUrl, "camp-server-actions.sendCampDataNow", [], CO, "/camp-server");
+  const okNew = await call(campUrl, "auth-actions.loginUser", [recEmail, creds[coordEmail].password], null, "/login");
+  check("Password changed online reaches the laptop with the next send (reception signs in with the new one)", okNew.value?.success === true, JSON.stringify(okNew.value));
+  await mainDb.query("update users set password_hash=$2 where email=$1", [recEmail, oldRec]);
+  await campDb.query("update users set password_hash=$2 where email=$1", [recEmail, oldRec]);
 }
 
 // ------------------------------------------------------------------ 4c. owner 09-12-2026: pen-drive copy

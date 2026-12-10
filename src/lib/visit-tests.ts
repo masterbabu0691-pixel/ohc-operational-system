@@ -49,12 +49,12 @@ function unique(ids: string[]): string[] {
  * Who may change a person's tests at check-in (owner 09-12-2026):
  *  - Super Admin: any test (adds tests the client did not order).
  *  - Admin / Camp Coordinator: only within this camp's tests (or tests the person already has).
- *  - Receptionist: no change – the client's tests stay; problems go as a request to the coordinator.
+ *  - Receptionist (owner 10-12-2026): like the coordinator – tick / untick within this camp's tests.
  */
 export function allowedTestChange(role: string, before: string[], wanted: string[] | null | undefined, campServiceIds: string[]): { tests: string[]; refused: string[] } {
   if (!wanted || !wanted.length) return { tests: unique(before), refused: [] };
   if (role === "SUPER_ADMIN") return { tests: unique(wanted), refused: [] };
-  if (role === "ADMIN" || role === "CAMP_COORDINATOR") {
+  if (role === "ADMIN" || role === "CAMP_COORDINATOR" || role === "RECEPTIONIST") {
     const ok = new Set([...campServiceIds, ...before]);
     return { tests: unique(wanted).filter((id) => ok.has(id)), refused: unique(wanted).filter((id) => !ok.has(id)) };
   }

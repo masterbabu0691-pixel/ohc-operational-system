@@ -28,3 +28,20 @@ describe("kit barcode check (phlebotomy)", () => {
     expect(kitMain("E7561304")).toBe("E7561304");
   });
 });
+
+import { inferKitLength } from "@/lib/kit-barcode";
+describe("scanner adds one extra digit (owner 10-12-2026)", () => {
+  const p2 = { uhid: "VYOHC-2026-000149", empCode: "ADH0283" };
+  it("9-digit setting: 10 digits → last digit removed and reported", () => {
+    expect(checkKitBarcode("3975183705", p2, "NINE_DIGITS")).toEqual({ ok: true, code: "397518370", main: "397518370", trimmed: "5" });
+  });
+  it("any format: learns the camp's kit length from saved kits", () => {
+    const kits = ["397518370", "397518371", "397518372P", "397518373", "397518374"];
+    expect(inferKitLength(kits)).toBe(9);
+    expect(inferKitLength(kits.slice(0, 3))).toBeNull();
+    expect(inferKitLength(["E7561304", "LAB-1", "x", "y", "z"])).toBeNull();
+    expect(checkKitBarcode("3975183705", p2, "ANY", 9)).toMatchObject({ ok: true, code: "397518370", trimmed: "5" });
+    expect(checkKitBarcode("3975183705", p2, "ANY", null)).toMatchObject({ ok: true, code: "3975183705" });
+    expect(checkKitBarcode("39751837055", p2, "ANY", 9)).toMatchObject({ ok: true, code: "39751837055" });
+  });
+});

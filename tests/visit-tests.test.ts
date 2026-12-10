@@ -71,9 +71,9 @@ describe("client Excel values", () => {
 import { allowedTestChange } from "@/lib/visit-tests";
 describe("who may change tests at check-in (owner 09-12-2026)", () => {
   const before = ["vit", "cbc"], camp = ["vit", "cbc", "zinc", "xray"];
-  it("receptionist: tests stay as the client planned", () => {
-    expect(allowedTestChange("RECEPTIONIST", before, ["vit", "cbc", "zinc"], camp)).toEqual({ tests: ["vit", "cbc"], refused: ["zinc"] });
-    expect(allowedTestChange("RECEPTIONIST", before, ["vit"], camp).tests).toEqual(["vit", "cbc"]);
+  it("receptionist (10-12): tick / untick within the camp's tests, nothing outside", () => {
+    expect(allowedTestChange("RECEPTIONIST", before, ["vit", "cbc", "zinc", "ecg"], camp)).toEqual({ tests: ["vit", "cbc", "zinc"], refused: ["ecg"] });
+    expect(allowedTestChange("RECEPTIONIST", before, ["vit"], camp).tests).toEqual(["vit"]);
   });
   it("coordinator: only within the camp's tests", () => {
     expect(allowedTestChange("CAMP_COORDINATOR", before, ["vit", "zinc", "ecg"], camp)).toEqual({ tests: ["vit", "zinc"], refused: ["ecg"] });

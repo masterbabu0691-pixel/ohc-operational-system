@@ -3,6 +3,7 @@
 // The slip is put into the page itself and everything else is hidden while printing – works the same in Chrome on a
 // laptop (USB printer) and on Android (Bluetooth printer through a print-service app such as RawBT); no pop-up window.
 import { slipHtml, type SlipData, type SlipSettings } from "@/lib/checkin-slip";
+import { rawBtIntentUrl, slipEscPos } from "@/lib/slip-escpos";
 
 const ROOT_ID = "vyora-slip";
 
@@ -30,6 +31,11 @@ function printCss(fullHtml: string): string {
 /** Prints the slip (opens the browser's print dialog). Safe to call again for a reprint. */
 export function printCheckInSlip(slip: SlipData, settings: SlipSettings): void {
   if (typeof document === "undefined") return;
+  // Owner 10-12-2026: direct printing on Android – straight to the RawBT app, no print dialog.
+  if (settings.directPrint && /Android/i.test(navigator.userAgent)) {
+    window.location.href = rawBtIntentUrl(slipEscPos(slip, settings));
+    return;
+  }
   const html = slipHtml(slip, settings);
   document.getElementById(ROOT_ID)?.remove();
   document.getElementById(`${ROOT_ID}-css`)?.remove();

@@ -8,7 +8,7 @@ import { writeAudit } from "@/lib/audit";
 import { toActionError } from "@/lib/action-errors";
 import { defaultMainUrl, downloadCamp, finishCamp, getConfig, listMainCamps, pendingCounts, syncNow } from "@/lib/camp-sync/server";
 
-const COORD = ["SUPER_ADMIN", "CAMP_COORDINATOR"] as const;
+const COORD = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR"] as const;
 
 /** Camp server messages are written for the coordinator (e.g. "No internet"), so show them as they are. */
 function say(err: unknown, fallback: string) {

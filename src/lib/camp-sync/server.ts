@@ -29,6 +29,8 @@ export type CampServerConfig = {
   lastSyncAt?: string | null;
   lastSyncOk?: boolean;
   lastError?: string | null;
+  /** Last time the staff logins were refreshed from the main system (owner 10-12-2026). */
+  lastLoginsAt?: string | null;
   /** Rows the main system refused (data conflict) – held here for a human, everything else is sent (owner 09-12-2026). */
   held?: HeldRow[];
 };
@@ -234,6 +236,23 @@ export function syncNow(): Promise<SyncResult> {
   return g.__ohcCampSyncNext;
 }
 
+/** Staff logins as they are on the main system now (active camp staff only – the same list as at download). */
+async function refreshLogins(c: CampServerConfig) {
+  const list: Row[] = [];
+  for (let offset = 0; ; ) {
+    const page = await callMain<{ rows: Row[]; done: boolean }>(c.mainUrl, "download", { table: "users", offset }, c.token, 60_000);
+    list.push(...page.rows);
+    offset += page.rows.length;
+    if (page.done) break;
+  }
+  if (!list.length) return; // never wipe the logins because of an empty answer
+  await withTransaction(async (tx) => {
+    await upsertRows(tx, "users", list, "id");
+    // switched off / removed online → cannot sign in on the laptop either
+    await tx.execute(sql`update users set is_active = false where id not in (select jsonb_array_elements_text(${JSON.stringify(list.map((u) => String(u.id)))}::jsonb))`);
+  });
+}
+
 /** The main system refused the DATA (not a network / server problem): hold the row, keep sending the rest. */
 const isRefusal = (e: unknown) => [400, 403, 409, 422].includes(Number((e as { status?: number })?.status));
 const rowLabel = (t: string, r: Row) => {
@@ -280,6 +299,13 @@ async function doSync(): Promise<SyncResult> {
     const snapRow = (await rows<{ s: { campPowers?: { active?: { from: string; to: string }[] } } }>(sql`select config_snapshot as s from camps where id = ${c.campId}`))[0];
     const active = (snapRow?.s?.campPowers?.active ?? []).map((a) => ({ from: a.from, to: a.to }));
     if (active.length) await callMain(c.mainUrl, "upload", { tables: {}, campSplits: active }, c.token, 60_000);
+
+    // 1c. Staff logins from the main system (owner 10-12-2026): passwords changed / staff added online after the
+    //     download reach the laptop – at most every 5 minutes, whenever there is internet.
+    if (!c.lastLoginsAt || Date.now() - new Date(c.lastLoginsAt).getTime() > 5 * 60_000) {
+      await refreshLogins(c);
+      c.lastLoginsAt = new Date().toISOString();
+    }
 
     // 2. Activity log of this camp server (who did what).
     const audit = await newAuditRows();

@@ -44,7 +44,8 @@ export function ReceptionTestPicker({
 }) {
   const [showAll, setShowAll] = useState(false);
   const [labOpen, setLabOpen] = useState(false);
-  const canEdit = role === "SUPER_ADMIN" || role === "ADMIN" || role === "CAMP_COORDINATOR";
+  // owner 10-12-2026: reception may tick / untick too (within this camp's tests)
+  const canEdit = role === "SUPER_ADMIN" || role === "ADMIN" || role === "CAMP_COORDINATOR" || role === "RECEPTIONIST";
   const isSuper = role === "SUPER_ADMIN";
 
   // this camp's tests + anything this person already has (so an earlier extra is still visible)
