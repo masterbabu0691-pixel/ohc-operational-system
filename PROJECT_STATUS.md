@@ -1,7 +1,7 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 09-12-2026 23:45 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `600933e` (pushed 09-12 ~23:25 IST) · database at migration **0031** (no new migrations 08–09 Dec) · camp laptop package **v1.1.0-38-g600933e** on Admin → Camp laptop package
-**Tests (09-12-2026):** 505 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 58/58.
+**Last updated:** 11-12-2026 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `e0dd916` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
 ## Done before 01-12
@@ -111,3 +111,14 @@ Push only to `main` and in batches (each push = a Vercel build) · never protect
 | Offline camp | Pen-drive auto-copy (camp server screen); one refused row is held, rest sent, Camp finished blocked until fixed; camp-day powers (Super Admin pre-approves extra tests + desk moves, coordinator uses them on the laptop, sent to main); save queue timeouts + faster resend; package downloadable from Admin → Camp laptop package |
 | Coordinator | Thermal slip printer On / Off / Client setting per camp (client switch in Client Manager); **Staff work report** (who did how many people per desk/day, per hour, Excel) |
 | Demo | `D:/ohc-manual-test` on `600933e`; "DEMO Annual Health Camp" has 50 pre-registered fake people (OFFDEMO001-050, Zinc for 010/020/030/040/050), demo logins `…@test.vyora.local` / `Demo@1234`; list `D:\Vyora-Exports\DEMO_Offline_Camp_PreRegistered.xlsx` |
+
+
+## Done on 10/11-12-2026 (all LIVE, `main` @ `e0dd916`)
+| Area | What was done |
+|---|---|
+| Reception | Ticks pre-filled from the pre-registration sheet / client plan; **receptionist may tick / untick within the camp's tests** (owner reversed the 09-12 read-only rule); outside tests = Super Admin |
+| Camp laptop logins | Admin logins copied too (Super Admin stays online); logins refreshed from live every 5 min when online; two-step secret not sent (laptop = password only) |
+| Phlebotomy | Scanner's extra trailing digit removed (9-digit mode or the camp's kit length learnt from saved kits), shown on screen, also offline |
+| Slip | Client setting "Print directly – no print dialog": Android → RawBT app (ESC/POS), laptop/PC → `Vyora Reception (direct print).cmd` (Chrome --kiosk-printing, default printer); 80 mm recommended |
+| Vision desk (live data) | "Vision Screening_ Computerized" + Distance R/L (6/12+ abnormal) and Near R/L (N10+ abnormal) – applied 11-12 with audit entry |
+| Excel converter | Never auto-picks a camp that already has people; people count per camp + warning; "+ New camp (second camp / another site)" inside the converter |
