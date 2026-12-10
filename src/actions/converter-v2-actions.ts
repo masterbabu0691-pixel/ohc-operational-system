@@ -3,7 +3,7 @@
 // Here: who may use it (Super Admin, or users the Super Admin gave "converter"), the client's setup (camps,
 // tests, words from Lists & Content), saved conversion projects (deleted 30 days after import, or by hand)
 // and remembered choices per client (column meanings and file settings – never employee data).
-import { and, desc, eq, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "@/db";
 import { camps, clientPackages, clients, converterProjects, employees, services, systemSettings } from "@/db/schema";
@@ -49,6 +49,11 @@ export async function getConverterV2Setup(clientId: string) {
     ]);
     const extraWords = (wordsRow[0]?.v ?? {}) as Record<string, string[]>;
     const p = pkg[0];
+    // owner 10-12-2026: people already in each camp (a second camp / site of the same company must not land in the first)
+    const counts = campRows.length
+      ? await db.select({ c: employees.campId, n: sql<number>`count(*)::int` }).from(employees).where(inArray(employees.campId, campRows.map((c) => c.id))).groupBy(employees.campId)
+      : [];
+    const peopleIn = new Map(counts.map((x) => [x.c, Number(x.n)]));
     return {
       client,
       tests: all.map((s) => ({
@@ -58,7 +63,8 @@ export async function getConverterV2Setup(clientId: string) {
         selectedOnly: Boolean(p?.optionalServiceIds?.includes(s.id)),
       })),
       // camp number within this client (for temporary codes NOCODE-C07-…); deleted camps keep their number
-      camps: campRows.map((c, i) => ({ id: c.id, name: c.name, location: c.location, status: c.status, startDate: c.startDate, no: i + 1, serviceIds: c.snapshot?.serviceIds ?? [], optionalServiceIds: c.snapshot?.optionalServiceIds ?? [] })).filter((c) => c.status !== "DELETED"),
+      packageId: p?.id ?? null,
+      camps: campRows.map((c, i) => ({ id: c.id, name: c.name, location: c.location, status: c.status, startDate: c.startDate, no: i + 1, people: peopleIn.get(c.id) ?? 0, serviceIds: c.snapshot?.serviceIds ?? [], optionalServiceIds: c.snapshot?.optionalServiceIds ?? [] })).filter((c) => c.status !== "DELETED"),
       words: cms.converterWords,
       employeeTypes: cms.employeeTypes,
       profile: ((prof[0]?.v as ConverterV2Profile | undefined) ?? { columns: {}, sheets: {} }) as ConverterV2Profile,

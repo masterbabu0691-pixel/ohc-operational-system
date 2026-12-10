@@ -12,7 +12,7 @@ import {
   deleteConverterProject, getConverterV2Clients, getConverterV2Setup, listConverterProjects, loadConverterProject,
   markConverterProjectImported, saveConverterProject, saveConverterV2Profile, makeCampTestSelectedOnly,
 } from "@/actions/converter-v2-actions";
-import { bulkUploadEmployees } from "@/actions/camp-actions";
+import { bulkUploadEmployees, createCamp } from "@/actions/camp-actions";
 import { consolidate, type Decisions, type Employee, type SheetConfig, type ColumnConfig } from "@/lib/converter/engine";
 import { detectHeader, readWorkbook, tableFrom, type RawSheet } from "@/lib/converter/read";
 import { normHeader, suggestColumn, suggestSheet, type ColumnRole, type SheetKind } from "@/lib/converter/mapping";
@@ -82,6 +82,7 @@ export default function ConverterPage() {
   const defs = useMemo(() => (setup?.tests ?? []).map((t) => ({ id: t.id, name: t.name, code: t.code, words: t.words })), [setup]);
   const testsIn = useMemo(() => (t: string) => testsInText(t, defs), [defs]);
   const testName = (id: string) => setup?.tests.find((t) => t.id === id)?.name ?? id;
+  const [newCampFor, setNewCampFor] = useState<string | null>(null);
   const activeCamps = (setup?.camps ?? []).filter((c) => c.status === "ACTIVE" || c.status === "UPCOMING");
   const sheets = useMemo(() => files.flatMap((f) => f.sheets), [files]);
   const result = useMemo(() => {
@@ -126,7 +127,8 @@ export default function ConverterPage() {
           key, headerIndex: idx, columns: g.columns,
           kind: (s.rows.length ? (remembered?.kind as SheetKind) ?? g.kind : "ignore") as SheetKind,
           listTestIds: remembered?.listTestIds?.length ? remembered.listTestIds : g.listTestIds,
-          campId: activeCamps.length === 1 ? activeCamps[0].id : null,
+          // owner 10-12-2026: never put a file into a camp that already has people by itself (second camp / site)
+          campId: activeCamps.length === 1 && !activeCamps[0].people ? activeCamps[0].id : null,
           notInMaster: remembered?.notInMaster ?? "full",
           constants: remembered?.employeeType ? { employeeType: remembered.employeeType } : {},
           alsoAdd: remembered?.alsoAdd ?? {},
@@ -407,10 +409,36 @@ export default function ConverterPage() {
                       </label>
                       <label className="space-y-1">
                         <span className="font-bold text-slate-600">Camp</span>
-                        <select value={c.campId ?? ""} onChange={(e) => patch(c.key, { campId: e.target.value || null })} className={`w-full px-2 py-1.5 rounded-lg border ${c.campId ? "border-slate-300" : "border-rose-300"}`}>
+                        <select
+                          value={c.campId ?? ""}
+                          onChange={(e) => (e.target.value === "__new" ? setNewCampFor(c.key) : patch(c.key, { campId: e.target.value || null }))}
+                          className={`w-full px-2 py-1.5 rounded-lg border ${c.campId ? "border-slate-300" : "border-rose-300"}`}
+                        >
                           <option value="">Choose camp…</option>
-                          {setup.camps.filter((x) => x.status !== "COMPLETED").map((x) => <option key={x.id} value={x.id}>{x.name} ({x.location}) · camp {x.no}</option>)}
+                          {setup.camps.filter((x) => x.status !== "COMPLETED").map((x) => <option key={x.id} value={x.id}>{x.name} ({x.location}) · camp {x.no} · {x.people} people</option>)}
+                          <option value="__new">+ New camp (second camp / another site)…</option>
                         </select>
+                        {(() => {
+                          const cc = setup.camps.find((x) => x.id === c.campId);
+                          return cc && cc.people > 0 ? (
+                            <span className="block text-[11px] font-semibold text-amber-700">
+                              {cc.name} already has {cc.people} people. Same camp? Keep it. Another site or a second camp? Choose “+ New camp”.
+                            </span>
+                          ) : null;
+                        })()}
+                        {newCampFor === c.key && (
+                          <NewCampForm
+                            clientId={setup.client.id}
+                            packageId={setup.packageId}
+                            onCancel={() => setNewCampFor(null)}
+                            onCreated={async (id) => {
+                              const r = await getConverterV2Setup(setup.client.id);
+                              if (!("error" in r)) setSetup(r as Setup);
+                              patch(c.key, { campId: id });
+                              setNewCampFor(null);
+                            }}
+                          />
+                        )}
                       </label>
                       <label className="space-y-1">
                         <span className="font-bold text-slate-600">Employee type (whole sheet)</span>
@@ -683,6 +711,46 @@ function PeopleTable({ employees, testName, camps, onNext }: { employees: Employ
         <div className="flex-1" />
         <button onClick={onNext} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Next: counts & import →</button>
       </div>
+    </div>
+  );
+}
+
+
+/** Owner 10-12-2026: a second camp / another site of the same company, made right in the converter. */
+function NewCampForm({ clientId, packageId, onCancel, onCreated }: { clientId: string; packageId: string | null; onCancel: () => void; onCreated: (id: string) => void }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [name, setName] = useState("");
+  const [location, setLocation] = useState("");
+  const [start, setStart] = useState(today);
+  const [end, setEnd] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async () => {
+    if (!packageId) return setErr("This client has no package yet – set it in Client Manager first.");
+    setBusy(true);
+    setErr("");
+    const r = (await createCamp({ clientId, packageId, name, location, startDate: start, endDate: end })) as { success?: boolean; campId?: string; camp?: { id: string }; error?: string };
+    setBusy(false);
+    const id = r.campId ?? r.camp?.id;
+    if (!r.success || !id) return setErr(r.error || "Could not create the camp.");
+    onCreated(id);
+  };
+  return (
+    <div className="mt-1 p-2 rounded-lg border border-[#008C8C] bg-teal-50/50 space-y-1.5 text-xs">
+      <div className="font-bold text-[#002642]">New camp for this company</div>
+      <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Camp name, e.g. Atladra – Site 2" className="w-full px-2 py-1.5 rounded-lg border border-slate-300" />
+      <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Site / location" className="w-full px-2 py-1.5 rounded-lg border border-slate-300" />
+      <div className="flex gap-1.5">
+        <input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="flex-1 px-2 py-1.5 rounded-lg border border-slate-300" />
+        <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} className="flex-1 px-2 py-1.5 rounded-lg border border-slate-300" />
+      </div>
+      <div className="flex gap-1.5">
+        <button type="button" disabled={busy || !name.trim() || !location.trim()} onClick={save} className="px-3 py-1.5 rounded-lg bg-[#002642] text-white font-bold disabled:opacity-50">
+          {busy ? "Creating…" : "Create camp"}
+        </button>
+        <button type="button" onClick={onCancel} className="px-3 py-1.5 rounded-lg border border-slate-300 font-bold">Cancel</button>
+      </div>
+      {err && <div className="text-rose-700 font-semibold">{err}</div>}
     </div>
   );
 }
