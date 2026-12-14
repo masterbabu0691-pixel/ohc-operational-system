@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 11-12-2026 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `e0dd916` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 14-12-2026 18:40 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d59d1cb` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -122,3 +122,17 @@ Push only to `main` and in batches (each push = a Vercel build) · never protect
 | Slip | Client setting "Print directly – no print dialog": Android → RawBT app (ESC/POS), laptop/PC → `Vyora Reception (direct print).cmd` (Chrome --kiosk-printing, default printer); 80 mm recommended |
 | Vision desk (live data) | "Vision Screening_ Computerized" + Distance R/L (6/12+ abnormal) and Near R/L (N10+ abnormal) – applied 11-12 with audit entry |
 | Excel converter | Never auto-picks a camp that already has people; people count per camp + warning; "+ New camp (second camp / another site)" inside the converter |
+
+
+## Done on 12–14-12-2026 (all LIVE, `main` @ `d59d1cb`, pushed 14-12 ~17:20 IST)
+| Area | What was done |
+|---|---|
+| Ekalbara kits (11/12-12 camp) | Read-only check of live data + bag / tube-rack photos → final list `D:Vyora-ExportsEkalbara_Kits_FINAL_11-12Dec.xlsx` (21 rows: camera mis-reads with 12-digit kits, kits never locked, different barcode scanned, 3 tubes not in Vyora). Nothing changed in Vyora – fixes via Request Coordinator Unlock. Mis-read pattern: real kit = first 8 digits + (last digit − 1) of a 12-digit `…1 50X` value |
+| Atladra reports | Status on 14-12: 488 checked in, 142 fully ready for the office doctor, 154 missing one item, 0 signed |
+| **Spectacles tag (live data)** | Backup `vyora-backup-neondb-2026-12-14T10-23-20` → "Have spectacles?" removed from the abnormal list on 253 vision records (old desk setting until 07-12); all 253 now normal; audit DESK_RESULTS_CORRECTED |
+| **Auto ophthal report** | Added desks with value fields (e.g. Vision Screening_ Computerized) get a generated A4 page: title "VISION SCREENING REPORT (OPHTHALMIC)", values table (abnormal in red), findings, signature of the assigned specialist; machine reading attached behind it; works without an uploaded file |
+| **Bulk sign** | Specialist screen: "Sign all ready (N)" per group (PFT / Audio / Ophthal / desks), confirm + progress; reports without a file skipped |
+| Printing | Camp printed via system → RawBT app by hand; owner has a Helett pocketPOS Lite (not yet set up for direct print) |
+| Tests | unit desk-report 2/2 + tsc clean; ophthal flow tested on the demo (6 sample results) |
+
+**Owner to do on live (Super Admin):** specialist rules PFT → Pulmonologist, Audio → ENT, Vision Screening_ Computerized → Ophthalmologist; assign the specialists to the Atladra camp (or Silox client default); each specialist draws a signature + SA approves. Once assigned, office doctor sign-off waits for the specialist.

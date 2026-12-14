@@ -1,26 +1,24 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 11-12-2026 IST (updated after the 10/11-12 live camp fixes). **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 14-12-2026 18:40 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
-- **LIVE** = `main` @ `e0dd916` (pushed 11-12), live DB migration **0031** (unchanged since 07-12). Vision desk fields added on live 11-12 (audit logged). Last live backup: `D:/Vyora-Backups/vyora-backup-neondb-2026-12-08T12-12-56.ndjson.gz`.
-- **Camp laptop package** `v1.1.0-41-ge0dd916` uploaded – Super Admin → Admin → Camp laptop package (same zip in `D:\Vyora-Camp-Package`).
-- **10-12-2026: owner runs a zero-internet camp** (same camp online first, then offline). Owner was told the risk list: install + download the camp the night before, phones leaving no-internet Wi-Fi (4G router or phone settings), UHID block can run out with many walk-ins, pen drive + UPS, set Super Admin things (staff logins, camp-day powers, PFR take-over) BEFORE download, thermal printer Off for the camp, 8-hour login.
-- **Demo** `D:/ohc-manual-test` on `600933e` (:3000, https gateway :3443 = `<scratchpad>/https/proxy.mjs`), demo DB 0031, camp "DEMO Annual Health Camp" ready for an offline drill (50 OFFDEMO people, Zinc 10 %, PFR move pre-approved, logins `coordinator|reception|nurse|phlebo|fielddoctor|diag@test.vyora.local` / `Demo@1234`).
+- **LIVE** = `main` @ `d59d1cb` (pushed 14-12 ~17:20 IST, Vercel "Deployment has completed"), live DB migration **0031** (unchanged since 07-12). Last live backup: `D:/Vyora-Backups/vyora-backup-neondb-2026-12-14T10-23-20.ndjson.gz` (taken before the spectacles fix).
+- **Camp laptop package** still `v1.1.0-41-ge0dd916` (built before the 14-12 code; rebuild + upload only if the owner asks).
+- **Demo** `D:/ohc-manual-test` on `d59d1cb` (:3000, https gateway :3443 = `<scratchpad>/https/proxy.mjs`), demo DB 0031. "DEMO Annual Health Camp" has the Vision Screening_ Computerized desk + 6 sample results, Ophthalmologist rule, `ophthal@test.vyora.local` / `Demo@1234` assigned; superadmin@test.vyora.local / superadmin@1234.
 
-## Done 10/11-12 (see PROJECT_STATUS.md)
-Reception tick/untick · Admin + login refresh on laptop · scanner extra digit · direct slip printing (RawBT / Chrome kiosk-printing) · vision Distance/Near R/L · converter '+ New camp'.
+## Done 12–14-12 (see PROJECT_STATUS.md)
+Ekalbara kit Excel (final) · Atladra report status · spectacles abnormal tag removed on live (253 records) · auto ophthal report page for added desks · "Sign all ready" bulk sign for specialists.
 
 ## First thing next session
-1. Ask how direct slip printing (RawBT / laptop shortcut) and the new laptop package worked; whether the camp was re-downloaded (needed for Admin logins + vision fields). Ask how the 10-12 offline camp went: held items on the camp server screen, pen-drive copy, phlebotomy offline list, upload to live, staff work report.
-2. Silox follow-up: Zinc results (23) when the lab sends them; ~14 conflict lab rows; X-ray / PFT / Audio reports (Bulk Report Upload, untested with real files).
+1. Ask whether the specialist rules + assignments for Silox Atladra are set on live (PFT → Pulmonologist, Audio → ENT, Vision → Ophthalmologist) and whether the specialists signed with "Sign all ready"; then office doctor sign-off and report delivery.
+2. Printing: owner has a Helett pocketPOS Lite; slips needed system → RawBT by hand. Check RawBT direct-print setting / device pairing.
+3. Ekalbara: 3 kits unknown (EAAS213, EPJC009, WALKIN-F1EVK) + "please check" rows – owner fixes via Coordinator Unlock.
 
-## Open ideas the owner raised (not built)
-- Reception: now tick/untick allowed (10-12); check with owner whether the list is clear now.
-- A4 camp register with kit-sticker boxes (offered while the thermal printer is missing) – owner has not said "build register".
-- Live-site notice showing the camp laptop address; laptop login 12 h instead of 8 h; software trick to keep phones on a no-internet Wi-Fi; two-way "work from anywhere" sync (big).
-- Lab screen tabs Waiting / Done / Report pending (promised 08-12).
-- Old list: laptop load test (cmp_laptop1500), phlebotomy Sample check screen.
+## Open ideas (not built, only offered)
+- Phlebotomy scanner: refuse / auto-correct 12-digit camera mis-reads.
+- Block creating users on the camp laptop.
+- A4 camp register with kit-sticker boxes; laptop login 12 h; Lab screen tabs Waiting / Done / Report pending; laptop load test (cmp_laptop1500).
 
 ## Rules (unchanged)
-Never print real names from `files ohc client/`, docs/ or samples/ · never source env files · live changes only with the owner's explicit OK per batch ("push", "push and upload") · push only to `main` · keep Neon free · backups outside the project.
+Never print real names from `files ohc client/`, docs/ or samples/ · never source env files · live changes only with the owner's explicit OK per batch ("push", "push and upload") · push only to `main` · keep Neon free · backups outside the project · how-to questions → answer only, no code changes.
