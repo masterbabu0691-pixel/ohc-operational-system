@@ -215,6 +215,86 @@ export async function visionReportPdf(v: { name: string; uhid: string; empCode: 
   return Buffer.from(await doc.save());
 }
 
+/** Owner 14-12-2026: report page for a desk added in settings (e.g. "Vision Screening_ Computerized"), built from the
+ *  desk's recorded values; the uploaded readings follow behind it. Signed on the first page. */
+export async function deskReportPdf(
+  v: { title: string; name: string; uhid: string; empCode: string; ageSex: string; date: string; rows: { label: string; value: string; abnormal: boolean }[]; findings: string; remark: string },
+  attachments: { bytes: Buffer; mime: string }[],
+  block: SignBlock,
+  position: SignPosition
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ascii = (s: string) => String(s ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[–—]/g, "-").replace(/[·•]/g, "-").replace(/[^\x20-\x7e]/g, "");
+  page.drawText(ascii(v.title), { x: 50, y: 780, size: 16, font: bold, color: rgb(0, 0.15, 0.26) });
+  page.drawText(ascii(`${v.name}  -  UHID ${v.uhid}  -  Emp ${v.empCode}${v.ageSex ? `  -  ${v.ageSex}` : ""}  -  ${v.date}`), { x: 50, y: 758, size: 10, font });
+  let y = 720;
+  for (const r of v.rows) {
+    page.drawRectangle({ x: 50, y: y - 6, width: 495, height: 22, borderColor: rgb(0.6, 0.65, 0.72), borderWidth: 0.6 });
+    page.drawText(ascii(r.label).slice(0, 40), { x: 58, y, size: 11, font: bold });
+    page.drawText(ascii(r.value || "-").slice(0, 45), { x: 300, y, size: 11, font: r.abnormal ? bold : font, color: r.abnormal ? rgb(0.75, 0.1, 0.15) : rgb(0, 0, 0) });
+    if (r.abnormal) page.drawText("abnormal", { x: 490, y, size: 9, font: bold, color: rgb(0.75, 0.1, 0.15) });
+    y -= 22;
+  }
+  const wrap = (label: string, text: string) => {
+    if (!text) return;
+    y -= 10;
+    page.drawText(label, { x: 50, y, size: 11, font: bold });
+    let line = "";
+    for (const w of ascii(text).split(/\s+/)) {
+      if ((line + " " + w).trim().length > 90) {
+        y -= 15;
+        page.drawText(line, { x: 50, y, size: 10, font });
+        line = w;
+      } else line = (line + " " + w).trim();
+    }
+    if (line) {
+      y -= 15;
+      page.drawText(line, { x: 50, y, size: 10, font });
+    }
+    y -= 6;
+  };
+  wrap("Findings", v.findings);
+  wrap("Specialist remark", v.remark);
+  if (attachments.length) page.drawText(`Machine reading attached (${attachments.length} page${attachments.length > 1 ? "s" : ""} follow).`, { x: 50, y: Math.max(y - 20, 140), size: 9, font, color: rgb(0.35, 0.4, 0.45) });
+  await drawBlock(doc, page, block, position);
+  // the uploaded readings behind the report page
+  for (const a of attachments) {
+    try {
+      if (a.mime === "application/pdf") {
+        const src = await PDFDocument.load(a.bytes, { ignoreEncryption: true });
+        for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
+      } else if (a.mime === "image/png" || a.mime === "image/jpeg") {
+        const img = a.mime === "image/png" ? await doc.embedPng(a.bytes) : await doc.embedJpg(a.bytes);
+        const landscape = img.width > img.height;
+        const [pw, ph] = landscape ? [842, 595] : [595, 842];
+        const pg = doc.addPage([pw, ph]);
+        const s = Math.min((pw - 30) / img.width, (ph - 30) / img.height);
+        pg.drawImage(img, { x: (pw - img.width * s) / 2, y: (ph - img.height * s) / 2, width: img.width * s, height: img.height * s });
+      }
+    } catch {
+      // an unreadable attachment never blocks the signed report page
+    }
+  }
+  return Buffer.from(await doc.save());
+}
+
+/** Rows of an added desk's report page: its own fields (not uploads) with the recorded values. */
+export function deskReportRows(fields: { key: string; label: string; type: string; abnormalValues?: string[]; normalMin?: number | null; normalMax?: number | null }[], values: Record<string, unknown>) {
+  return fields
+    .filter((f) => f.type !== "upload")
+    .map((f) => {
+      const value = String(values?.[f.key] ?? "").trim();
+      const n = Number(value);
+      const abnormal =
+        Boolean(value) &&
+        ((f.abnormalValues ?? []).includes(value) || (f.type === "number" && Number.isFinite(n) && ((f.normalMin != null && n < f.normalMin) || (f.normalMax != null && n > f.normalMax))));
+      return { label: f.label, value, abnormal };
+    });
+}
+
 export async function readStoredFile(storageKey: string): Promise<Buffer> {
   return getStorage().get(storageKey);
 }

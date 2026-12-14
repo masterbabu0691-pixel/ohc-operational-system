@@ -98,7 +98,7 @@ export default function SpecialistPage() {
       setShowSig(true);
       return;
     }
-    if (r.station !== "VISION_SCREENING" && !r.result?.files.length) return alert("No report file yet. Ask the desk to attach the report.");
+    if (r.station !== "VISION_SCREENING" && !r.result?.generated && !r.result?.files.length) return alert("No report file yet. Ask the desk to attach the report.");
     setBusy(key(r));
     const res = await signSpecialistReport({ employeeId: r.employeeId, campId: r.campId, station: r.station, fileId, remark: remarks[key(r)] });
     setBusy(null);
@@ -218,7 +218,7 @@ export default function SpecialistPage() {
                     </div>
                     {r.result && (
                       <div className={r.result.isAbnormal ? "font-bold text-rose-700" : "text-slate-600"}>
-                        {r.result.reportStatus === "REPORT_PENDING" ? "Report not attached yet" : r.result.findings || "—"}
+                        {r.result.reportStatus === "REPORT_PENDING" && !r.result.generated ? "Report not attached yet" : r.result.findings || (r.result.generated ? "Report page is made from the recorded values" : "—")}
                       </div>
                     )}
                   </div>
@@ -255,6 +255,22 @@ export default function SpecialistPage() {
                   Findings: {open.result.findings || "—"}
                 </div>
               )}
+              {open.result?.generated && (
+                <div className="bg-white border rounded-xl p-3 space-y-1">
+                  <div className="text-xs font-black text-[#002642]">{open.result.generated.title}</div>
+                  <table className="w-full text-xs">
+                    <tbody>
+                      {open.result.generated.rows.map((r) => (
+                        <tr key={r.label} className="border-b border-slate-100">
+                          <td className="py-1 pr-2 font-semibold text-slate-700">{r.label}</td>
+                          <td className={`py-1 ${r.abnormal ? "font-bold text-rose-700" : "text-slate-900"}`}>{r.value || "–"}{r.abnormal ? " · abnormal" : ""}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="text-[11px] text-slate-500">A signed report page is made from these values when you sign{open.result.files.length ? "; the machine reading below is attached behind it." : "."}</div>
+                </div>
+              )}
               {open.station === "VISION_SCREENING" ? (
                 <div className="text-xs text-slate-600 bg-white border rounded-xl p-3">Vision values recorded by the nurse; a signed vision report is generated when you sign.</div>
               ) : open.result?.files.length ? (
@@ -278,7 +294,7 @@ export default function SpecialistPage() {
                     return <ReportViewer key={f.id} fileId={f.id} name={f.name} mimeType={f.mimeType} />;
                   })()}
                 </>
-              ) : (
+              ) : open.result?.generated ? null : (
                 <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">No report file yet. Ask the desk to attach the report.</div>
               )}
             </div>
@@ -300,7 +316,7 @@ export default function SpecialistPage() {
                   />
                   <button
                     type="button"
-                    disabled={busy === key(open) || open.result?.reportStatus === "REPORT_PENDING"}
+                    disabled={busy === key(open) || (open.result?.reportStatus === "REPORT_PENDING" && !open.result?.generated)}
                     onClick={() => sign(open, open.result?.files[Math.min(fileIdx, (open.result?.files.length || 1) - 1)]?.id)}
                     className="px-6 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-black disabled:opacity-40"
                   >

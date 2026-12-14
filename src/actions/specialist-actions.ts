@@ -22,9 +22,18 @@ import {
   readStoredFile,
   stampReport,
   visionReportPdf,
+  deskReportPdf,
+  deskReportRows,
   type SignBlock,
 } from "@/lib/specialist-signoff";
 import { loadSiteSettings } from "@/lib/site-settings";
+import { loadDesk } from "@/lib/desk-store";
+
+/** "Vision Screening_ Computerized" → "VISION SCREENING REPORT (OPHTHALMIC)"; other desks: "<NAME> REPORT". */
+function deskReportTitle(name: string): string {
+  const clean = name.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().toUpperCase();
+  return /VISION|EYE|OPHTHAL/.test(clean) ? "VISION SCREENING REPORT (OPHTHALMIC)" : `${clean} REPORT`;
+}
 import { getStorage, sha256Hex, storageKeyFor } from "@/lib/storage";
 import { indiaDate, printDate } from "@/lib/validity";
 
@@ -125,11 +134,20 @@ export async function getSpecialistQueue() {
         .where(and(eq(specialistSignoffs.campId, m.campId), eq(specialistSignoffs.station, m.station)));
       for (const e of emps) {
         const s = signed.find((x) => x.employeeId === e.id);
-        let result: { findings: string | null; isAbnormal: boolean; reportStatus: string; files: { id: string; name: string; mimeType: string | null }[] } | null = null;
+        let result: {
+          findings: string | null; isAbnormal: boolean; reportStatus: string; files: { id: string; name: string; mimeType: string | null }[];
+          /** owner 14-12-2026: added desks – a report page is generated from these values when signing */
+          generated?: { title: string; rows: { label: string; value: string; abnormal: boolean }[] };
+        } | null = null;
         if (m.station !== "VISION_SCREENING") {
           const r = await latestResultFiles(e.id, m.campId, m.station);
           if (!r.record) continue; // test not done for this employee
-          result = { findings: r.record.findingsSummary, isAbnormal: r.record.isAbnormal, reportStatus: r.record.reportStatus, files: r.files.map((f) => ({ id: f.id, name: f.originalName, mimeType: f.mimeType })) };
+          const desk = m.station.startsWith("DESK_") ? await loadDesk(m.station) : undefined;
+          const deskFields = desk?.fields.filter((f) => f.type !== "upload") ?? [];
+          result = {
+            findings: r.record.findingsSummary, isAbnormal: r.record.isAbnormal, reportStatus: r.record.reportStatus, files: r.files.map((f) => ({ id: f.id, name: f.originalName, mimeType: f.mimeType })),
+            ...(desk && deskFields.length ? { generated: { title: deskReportTitle(desk.name), rows: deskReportRows(desk.fields, (r.record.structuredData ?? {}) as Record<string, unknown>) } } : {}),
+          };
         }
         rows.push({ ...m, employeeId: e.id, name: e.name, uhid: e.uhid, empCode: e.empCode, result, signedFileId: s?.signedFileId ?? null, signedAt: s?.signedAt ?? null });
       }
@@ -200,6 +218,29 @@ export async function signSpecialistReport(params: { employeeId: string; campId:
             ...(cleanText(params.remark) ? ([["Specialist remark", cleanText(params.remark)!]] as [string, string][]) : []),
           ],
         },
+        block,
+        rule.position
+      );
+    } else if (params.station.startsWith("DESK_") && ((await loadDesk(params.station))?.fields ?? []).some((f) => f.type !== "upload")) {
+      // owner 14-12-2026: added desk (e.g. computerized vision) – report page from its values, readings behind it
+      const desk = (await loadDesk(params.station))!;
+      const r = await latestResultFiles(params.employeeId, params.campId, params.station);
+      if (!r.record) throw new ValidationError("The test result is not saved yet.");
+      const attachments = [];
+      for (const f of r.files) if (f.mimeType) attachments.push({ bytes: await readStoredFile(f.storageKey), mime: f.mimeType });
+      signed = await deskReportPdf(
+        {
+          title: deskReportTitle(desk.name),
+          name: emp.fullName,
+          uhid: emp.uhid,
+          empCode: emp.empCode,
+          ageSex: [emp.age ? `${emp.age} y` : "", emp.gender ? String(emp.gender).charAt(0) : ""].filter(Boolean).join(" / "),
+          date: printDate(indiaDate(r.record.createdAt ?? emp.checkedInAt ?? new Date())),
+          rows: deskReportRows(desk.fields, (r.record.structuredData ?? {}) as Record<string, unknown>),
+          findings: r.record.findingsSummary ?? "",
+          remark: cleanText(params.remark) ?? "",
+        },
+        attachments,
         block,
         rule.position
       );
