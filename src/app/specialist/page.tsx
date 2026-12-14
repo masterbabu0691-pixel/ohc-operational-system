@@ -92,6 +92,28 @@ export default function SpecialistPage() {
     openRow(ordered[from + step]);
   };
 
+  // Owner 14-12-2026: bulk sign – reports that can be signed without opening (file attached, or a generated page).
+  const ready = (r: Row) =>
+    !r.signedFileId && (r.station === "VISION_SCREENING" || Boolean(r.result?.generated) || (Boolean(r.result?.files.length) && r.result?.reportStatus !== "REPORT_PENDING"));
+  const [bulk, setBulk] = useState<{ done: number; total: number; failed: string[] } | null>(null);
+  const signMany = async (list: Row[]) => {
+    const go = list.filter(ready);
+    if (!go.length) return alert("Nothing ready to sign here (reports without a file are skipped).");
+    if (!sig.fileId) return alert(sig.pendingFileId ? "Your signature is waiting for Super Admin approval." : "Save your signature first (⚙ → My signature).");
+    if (!window.confirm(`Sign ${go.length} report(s) at once?
+
+Your signature, name, degree and registration no. are stamped on each one. Reports without a file are skipped.`)) return;
+    setBulk({ done: 0, total: go.length, failed: [] });
+    const failed: string[] = [];
+    for (let i = 0; i < go.length; i++) {
+      const r = go[i];
+      const res = await signSpecialistReport({ employeeId: r.employeeId, campId: r.campId, station: r.station, fileId: r.result?.files[0]?.id, remark: remarks[key(r)] }).catch((e) => ({ success: false, error: String(e) }));
+      if (!res.success) failed.push(`${r.empCode} ${r.name}: ${"error" in res ? res.error : "not signed"}`);
+      setBulk({ done: i + 1, total: go.length, failed: [...failed] });
+    }
+    await load({ silent: true });
+  };
+
   const sign = async (r: Row, fileId?: string) => {
     if (!sig.fileId) {
       if (sig.pendingFileId) return alert("Your signature is waiting for Super Admin approval. You can sign once it is approved.");
@@ -187,6 +209,15 @@ export default function SpecialistPage() {
               : 'Save your signature first (⚙ → "My signature"). After Super Admin approval it is stamped on every report you sign, with your name, degree, registration no. and the company name.'}
           </div>
         )}
+        {bulk && (
+          <div className={`p-2.5 rounded-xl border text-xs font-bold ${bulk.done < bulk.total ? "border-sky-300 bg-sky-50 text-sky-900" : bulk.failed.length ? "border-amber-300 bg-amber-50 text-amber-900" : "border-emerald-300 bg-emerald-50 text-emerald-900"}`}>
+            {bulk.done < bulk.total ? `Signing ${bulk.done} / ${bulk.total}… keep this screen open.` : `Signed ${bulk.total - bulk.failed.length} of ${bulk.total}.`}
+            {bulk.failed.length > 0 && <div className="mt-1 font-semibold">Not signed: {bulk.failed.slice(0, 10).join(" · ")}</div>}
+            {bulk.done >= bulk.total && (
+              <button type="button" onClick={() => setBulk(null)} className="ml-2 underline">Close</button>
+            )}
+          </div>
+        )}
         {loading && <div className="text-center text-xs text-slate-400 py-10">Loading…</div>}
         {!loading && groups.length === 0 && (
           <div className="text-center text-xs text-slate-400 py-10">
@@ -200,8 +231,15 @@ export default function SpecialistPage() {
         )}
         {groups.map(([title, list]) => (
           <section key={title} className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="px-3 py-2 bg-[#002642] text-white text-xs font-bold">
-              {title} <span className="opacity-70">({list.length})</span>
+            <div className="px-3 py-2 bg-[#002642] text-white text-xs font-bold flex items-center gap-2">
+              <span className="mr-auto">
+                {title} <span className="opacity-70">({list.length})</span>
+              </span>
+              {tab === "todo" && list.some(ready) && (
+                <button type="button" disabled={Boolean(bulk && bulk.done < bulk.total)} onClick={() => signMany(list)} className="px-2.5 py-1 rounded-lg bg-emerald-500 text-white font-black disabled:opacity-50">
+                  Sign all ready ({list.filter(ready).length})
+                </button>
+              )}
             </div>
             <div className="divide-y divide-slate-100">
               {list.map((r) => (
