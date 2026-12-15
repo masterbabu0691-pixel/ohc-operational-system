@@ -165,3 +165,4 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - No manual entry: "Send to billing" sends every checked-in person; CRM makes the invoice.
 - CRM Billing setup: **Agency-wise split on/off** per client (off = one combined bill; person list still shows each agency). Migration 20261215010000 (CRM only).
 - OHC: **Not attended – agency-wise** list (never checked in) with search + Excel: HR Agencies tab (own company), Coordinator screen (Super Admin / Admin / Camp Coordinator). Demo check: 50 not attended = DB.
+- Kept connected (owner 15-12: no merge). **Client picker**: CRM Clients → "Add from OHC" (creates the CRM client from the OHC company, already linked) + OHC company dropdown in Billing setup (no ids). OHC Admin → **"Open CRM (billing)"** (Super Admin / Admin). New env: CRM side OHC_BASE_URL; OHC side optional CRM_PUBLIC_URL. Test 7/7.
