@@ -15,6 +15,7 @@ import { ShieldAlert, CheckCircle2, XCircle, Clock, RefreshCw, Unlock, Search, P
 import { BackButton } from "@/components/shared/BackButton";
 import { LiveStationBoard } from "@/components/coordinator/LiveStationBoard";
 import { CampCompletionPanel } from "@/components/coordinator/CampCompletionPanel";
+import { SendToBillingPanel } from "@/components/coordinator/SendToBillingPanel";
 import { EmailReportsPanel } from "@/components/coordinator/EmailReportsPanel";
 import { TechnicianDesksPanel } from "@/components/coordinator/TechnicianDesksPanel";
 
@@ -177,6 +178,7 @@ export default function CampCoordinatorPage() {
             <ShiftMonitor campId={selectedCampId} />
             <CampStaffPanel campId={selectedCampId} />
             <CampCompletionPanel campId={selectedCampId} />
+            <SendToBillingPanel campId={selectedCampId} />
             <EmailReportsPanel campId={selectedCampId} />
             <TechnicianDesksPanel />
           </>
