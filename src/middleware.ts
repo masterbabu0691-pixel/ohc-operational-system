@@ -26,6 +26,8 @@ export async function middleware(request: NextRequest) {
   if (pathname.startsWith("/r/") || pathname.startsWith("/api/public/")) return NextResponse.next();
   // Camp servers (zero-internet camps) authenticate with the coordinator's login or their secret key.
   if (pathname.startsWith("/api/camp-sync/")) return NextResponse.next();
+  // Billing CRM (Vyora CareOS) reads the company list; the route checks its HMAC signature (src/lib/crm-signature.ts).
+  if (pathname.startsWith("/api/integration/crm/")) return NextResponse.next();
   // Camp server screen: the setup step runs before any staff login exists on the camp server
   // (its own actions require a Coordinator / Super Admin login once a camp is loaded).
   if (pathname === "/camp-server" && process.env.CAMP_SERVER === "1") return NextResponse.next();

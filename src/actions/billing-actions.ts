@@ -20,6 +20,14 @@ const DISPUTE_ROLES = ["CLIENT_HR", "CLIENT_COORDINATOR"] as const;
 type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 const fail = (e: unknown): { ok: false; error: string } => ({ ok: false, error: toActionError(e) });
 
+/** Admin header: address of the billing CRM (CRM_PUBLIC_URL, else CRM_BASE_URL) for Super Admin / Admin. */
+export async function getCrmOpenUrl(): Promise<string | null> {
+  const user = await requireUser();
+  if (!(SENDER_ROLES as readonly string[]).includes(user.role)) return null;
+  const url = (process.env.CRM_PUBLIC_URL || process.env.CRM_BASE_URL || "").replace(/\/+$/, "");
+  return /^https?:\/\//.test(url) ? url : null;
+}
+
 export async function getBillingLinkStatus(): Promise<{ connected: boolean }> {
   await requireUser([...VIEW_ROLES]);
   return { connected: crmConfigured() };

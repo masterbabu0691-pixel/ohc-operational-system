@@ -4,6 +4,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { OpenCrmButton } from "@/components/admin/OpenCrmButton";
 import { getCampMonitorMetrics } from "@/actions/admin-actions";
 import { getBloodGroupMismatchAlerts, getLabMismatchAlerts } from "@/actions/diagnostic-actions";
 import {
@@ -94,6 +95,7 @@ export default function CampMonitorDashboardPage() {
             <Settings className="w-3.5 h-3.5 text-teal-300" />
             <span>Settings & CMS</span>
           </button>
+          <OpenCrmButton className="col-span-2 sm:col-span-1" />
 
           <div className="min-w-0 bg-white border-2 border-slate-300 rounded-lg px-2.5 py-1 shadow-xs">
             <label className="block text-[8px] font-bold text-slate-400 uppercase tracking-wider">CLIENT</label>
