@@ -16,6 +16,7 @@ import { BackButton } from "@/components/shared/BackButton";
 import { LiveStationBoard } from "@/components/coordinator/LiveStationBoard";
 import { CampCompletionPanel } from "@/components/coordinator/CampCompletionPanel";
 import { SendToBillingPanel } from "@/components/coordinator/SendToBillingPanel";
+import { NotAttendedPanel } from "@/components/shared/NotAttendedPanel";
 import { EmailReportsPanel } from "@/components/coordinator/EmailReportsPanel";
 import { TechnicianDesksPanel } from "@/components/coordinator/TechnicianDesksPanel";
 
@@ -177,6 +178,7 @@ export default function CampCoordinatorPage() {
             <LiveStationBoard campId={selectedCampId} />
             <ShiftMonitor campId={selectedCampId} />
             <CampStaffPanel campId={selectedCampId} />
+            <NotAttendedPanel campId={selectedCampId} />
             <CampCompletionPanel campId={selectedCampId} />
             <SendToBillingPanel campId={selectedCampId} />
             <EmailReportsPanel campId={selectedCampId} />

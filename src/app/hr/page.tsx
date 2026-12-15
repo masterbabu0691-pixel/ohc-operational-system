@@ -32,6 +32,7 @@ import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { CampZipButtons } from "@/components/shared/CampZipButtons";
 import { HrEditEmployeeButton } from "@/components/hr/HrEditEmployeeButton";
 import { BillingSection } from "@/components/hr/BillingSection";
+import { NotAttendedPanel } from "@/components/shared/NotAttendedPanel";
 import { listEmployeeDetailRequests } from "@/actions/hr-edit-actions";
 import { getEmployeeTestsForClient, listTestChangeRequests, requestTestChange } from "@/actions/visit-test-actions";
 
@@ -521,6 +522,7 @@ function AgenciesSection({ clientId, campId, company }: { clientId: string; camp
           <p className="text-[11px] text-slate-400 mt-2">Lab report and Doctor sign-off are done after the camp. To see who is pending at a desk: Employees → &quot;Pending at&quot;.</p>
         </div>
       )}
+      <NotAttendedPanel campId={campId || null} clientId={clientId || "own"} title="Not attended – who did not come (agency-wise)" />
     </div>
   );
 }
