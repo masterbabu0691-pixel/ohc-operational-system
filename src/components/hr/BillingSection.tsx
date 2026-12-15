@@ -76,7 +76,7 @@ export function BillingSection({ clientId, canDispute }: { clientId: string; can
                     <td className="py-2 pr-2"><div className="font-bold text-[#002642]">{r.number}</div><div className="text-slate-400">{d(r.issueDate)}{r.kind === "PROFORMA" ? " · proforma" : ""}</div></td>
                     <td className="py-2 px-2">{r.camp?.name ?? "–"}</td>
                     <td className="py-2 px-2 text-right">{r.people}</td>
-                    <td className="py-2 px-2 text-right font-semibold">{inr(r.total)}</td>
+                    <td className="py-2 px-2 text-right font-semibold whitespace-nowrap">{inr(r.total)}</td>
                     <td className="py-2 px-2 text-right">{r.outstanding > 0 ? <span className="font-bold text-amber-700">{inr(r.outstanding)}</span> : "–"}</td>
                     <td className="py-2 px-2"><Badge s={r.status} />{r.openDisputes ? <span className="ml-1 text-[10px] font-black text-rose-600">{r.openDisputes} query</span> : null}</td>
                     <td className="py-2 pl-2 text-right text-[#008C8C] font-bold">Open →</td>
@@ -176,10 +176,10 @@ function InvoiceView({ id, clientId, canDispute, onBack }: { id: string; clientI
               {people.slice(0, 500).map((p) => (
                 <tr key={p.id}>
                   <td className="py-2 pr-2 font-mono">{p.empCode}</td><td className="py-2 px-2 font-semibold">{p.name}</td><td className="py-2 px-2">{p.agencyName}</td>
-                  <td className="py-2 px-2">{p.packageName ?? "–"} <span className="text-slate-400">{inr(p.packageAmount)}</span></td>
+                  <td className="py-2 px-2">{p.packageName ?? "–"} <span className="text-slate-400 whitespace-nowrap">{inr(p.packageAmount)}</span></td>
                   <td className="py-2 px-2">{p.extras.map((e) => `${e.name} ${inr(e.rate)}`).join(", ") || "–"}</td>
-                  <td className="py-2 px-2 text-right font-bold">{inr(p.total)}</td>
-                  <td className="py-2 pl-2 text-right">{canDispute && live && <button onClick={() => setForm({ scope: "PERSON", personLineId: p.id, about: `${p.empCode} ${p.name}` })} className="text-[11px] font-bold text-rose-600">Query</button>}</td>
+                  <td className="py-2 px-2 text-right font-bold whitespace-nowrap">{inr(p.total)}</td>
+                  <td className="py-2 pl-2 text-right whitespace-nowrap">{canDispute && live && <button onClick={() => setForm({ scope: "PERSON", personLineId: p.id, about: `${p.empCode} ${p.name}` })} className="text-[11px] font-bold text-rose-600">Query</button>}</td>
                 </tr>
               ))}
             </tbody>

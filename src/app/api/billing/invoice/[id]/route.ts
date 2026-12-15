@@ -21,7 +21,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     const res = await crmRaw("file", { ohcClientId: clientId, invoiceId: id, format, letterhead: u.searchParams.get("lh") !== "0" });
     if (!res.ok) {
       const msg = ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "The invoice could not be downloaded.";
-      return NextResponse.json({ error: msg }, { status: res.status === 422 ? 404 : 502 });
+      return NextResponse.json({ error: msg }, { status: res.status < 500 ? 404 : 502 });
     }
     await writeAudit(user, { action: "BILLING_INVOICE_DOWNLOADED", entityType: "INVOICE", entityId: id, newState: { format } });
     return new NextResponse(res.body, {
