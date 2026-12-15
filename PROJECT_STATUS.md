@@ -160,3 +160,8 @@ Local run: CRM http://localhost:3100 (admin@crm.local / CrmAdmin@2026) on local 
 | Tests | CRM unit 44 + flow 9/9; OHC billing-link 3/3; two-system browser test 19/19 (demo ↔ local CRM), other company's HR refused |
 Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` commits to 2e25b04. Demo `D:/ohc-manual-test` on dd9b78b (demo DB: + hr-steel@test.vyora.local and hr-other@test.vyora.local / Demo@1234).
 **Before live (owner OK each):** Phase C – CRM on its own Vercel + free Neon, secret in both, set OHC client id per client; then merge branch → main (no OHC DB migration needed).
+
+### 15-12 night – owner follow-ups (local / demo only)
+- No manual entry: "Send to billing" sends every checked-in person; CRM makes the invoice.
+- CRM Billing setup: **Agency-wise split on/off** per client (off = one combined bill; person list still shows each agency). Migration 20261215010000 (CRM only).
+- OHC: **Not attended – agency-wise** list (never checked in) with search + Excel: HR Agencies tab (own company), Coordinator screen (Super Admin / Admin / Camp Coordinator). Demo check: 50 not attended = DB.
