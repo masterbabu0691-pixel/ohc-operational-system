@@ -10,6 +10,9 @@
 ## Done 12–14-12 (see PROJECT_STATUS.md)
 Ekalbara kit Excel (final) · Atladra report status · spectacles abnormal tag removed on live (253 records) · auto ophthal report page for added desks · "Sign all ready" bulk sign for specialists.
 
+## 15-12: CRM billing Phase A built (local only) – see PROJECT_STATUS.md bottom
+Show owner the CRM on :3100 (restart: embedded PG on :5499 + `next start -p 3100` with DATABASE_URL local). Ask: OK for Phase B (OHC link + HR Billing tab)? GST answer from CA? Package rate same or per worker type?
+
 ## First thing next session
 1. Ask whether the specialist rules + assignments for Silox Atladra are set on live (PFT → Pulmonologist, Audio → ENT, Vision → Ophthalmologist) and whether the specialists signed with "Sign all ready"; then office doctor sign-off and report delivery.
 2. Printing: owner has a Helett pocketPOS Lite; slips needed system → RawBT by hand. Check RawBT direct-print setting / device pairing.

@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 14-12-2026 18:40 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d59d1cb` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 15-12-2026 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d59d1cb` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -136,3 +136,16 @@ Push only to `main` and in batches (each push = a Vercel build) · never protect
 | Tests | unit desk-report 2/2 + tsc clean; ophthal flow tested on the demo (6 sample results) |
 
 **Owner to do on live (Super Admin):** specialist rules PFT → Pulmonologist, Audio → ENT, Vision Screening_ Computerized → Ophthalmologist; assign the specialists to the Atladra camp (or Silox client default); each specialist draws a signature + SA approves. Once assigned, office doctor sign-off waits for the specialist.
+
+## 15-12-2026 – CRM / ERP billing (Phase A, CRM only – NOT live, OHC untouched)
+CRM = `D:yora-careos` (now in Git, own repo, no remote). Owner decisions: company pays split agency-wise · package per person + extra tests · CRM bills, HR sees/disputes in OHC · GST tax invoice + Tally export.
+| Built (local) | What |
+|---|---|
+| Client billing setup | GST taxable/exempt + rate + SAC + place of supply, payment terms, packages (per employee type, included OHC test codes), extra test rates, agencies (Direct Payroll) |
+| Camp workload | Per-person list (OHC later / Excel now, template), same list never counted twice, agencies auto-created, agency-wise preview |
+| Invoices | Draft → approval → issued (VYR/INV/FY/0001; proforma VYR/PI), DB locks issued invoices, PDF (tax invoice / bill of supply + person annexure), annexure Excel (sheet per agency) |
+| Money | Credit/debit notes (VYR/CN, VYR/DN), payments with TDS, PAID automatically, receivables ageing, revenue/contribution, Tally XML (sales, notes, receipts) |
+| Disputes | Per invoice / agency / person, conversation, accept (auto credit note) / part / reject / withdraw |
+| Tests | unit 41 · flow test on local Postgres 8/8 · browser 31/31 · lint 0 errors · build OK |
+Local run: CRM http://localhost:3100 (admin@crm.local / CrmAdmin@2026) on local Postgres :5499 (embedded PG in scratchpad). The CRM `.env` Neon (ep-sweet-queen) was NOT touched.
+**Next (Phase B, needs owner OK):** OHC → CRM camp workload push (signed API) + HR "Billing" tab in OHC (invoices, annexure, raise dispute). Then Phase C: CRM deploy (own Vercel + Neon). GST exemption → owner's CA.
