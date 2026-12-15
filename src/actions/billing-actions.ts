@@ -92,6 +92,7 @@ export interface BillingInvoiceRow {
 
 export async function getBillingInvoices(clientId?: string | null): Promise<Result<{ invoices: BillingInvoiceRow[] }>> {
   try {
+    await requireUser([...VIEW_ROLES]);
     const { clientId: cid } = await billingClient(clientId);
     const r = await crmCall<{ invoices: BillingInvoiceRow[] }>("invoices", { ohcClientId: cid });
     return { ok: true, data: { invoices: r.invoices } };
@@ -112,6 +113,7 @@ export interface BillingInvoiceDetail {
 
 export async function getBillingInvoice(invoiceId: string, clientId?: string | null): Promise<Result<BillingInvoiceDetail>> {
   try {
+    await requireUser([...VIEW_ROLES]);
     const { clientId: cid } = await billingClient(clientId);
     return { ok: true, data: await crmCall<BillingInvoiceDetail>("invoice", { ohcClientId: cid, invoiceId }) };
   } catch (e) { return fail(e); }

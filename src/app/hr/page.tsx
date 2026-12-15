@@ -32,6 +32,7 @@ import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { CampZipButtons } from "@/components/shared/CampZipButtons";
 import { HrEditEmployeeButton } from "@/components/hr/HrEditEmployeeButton";
 import { BillingSection } from "@/components/hr/BillingSection";
+import { getBillingLinkStatus } from "@/actions/billing-actions";
 import { NotAttendedPanel } from "@/components/shared/NotAttendedPanel";
 import { listEmployeeDetailRequests } from "@/actions/hr-edit-actions";
 import { getEmployeeTestsForClient, listTestChangeRequests, requestTestChange } from "@/actions/visit-test-actions";
@@ -90,9 +91,12 @@ export default function HrDashboardPage() {
   const [error, setError] = useState("");
   const [contact, setContact] = useState<Contact | null>(null);
 
+  const [billingOn, setBillingOn] = useState(false);
   useEffect(() => {
     getCurrentUserSummary().then(setMe);
     getVyoraContact().then(setContact);
+    // Billing tab only once the billing CRM is linked (CRM_BASE_URL + secret set).
+    getBillingLinkStatus().then((r) => setBillingOn(r.connected)).catch(() => setBillingOn(false));
   }, []);
 
   const load = useCallback(async () => {
@@ -117,7 +121,7 @@ export default function HrDashboardPage() {
     { key: "shifts", label: "Shifts", icon: Clock3 },
     ...(hidden ? [] : [{ key: "followups" as Section, label: "Follow-ups", icon: Stethoscope }]),
     { key: "downloads", label: "Downloads", icon: Download },
-    { key: "billing", label: "Billing", icon: Receipt },
+    ...(billingOn ? [{ key: "billing" as Section, label: "Billing", icon: Receipt }] : []),
     { key: "contact", label: "Contact Vyora", icon: MessageCircle },
   ];
 
