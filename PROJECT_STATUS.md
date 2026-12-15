@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 15-12-2026 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d59d1cb` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 15-12-2026 evening IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d59d1cb` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -149,3 +149,14 @@ CRM = `D:yora-careos` (now in Git, own repo, no remote). Owner decisions: compa
 | Tests | unit 41 · flow test on local Postgres 8/8 · browser 31/31 · lint 0 errors · build OK |
 Local run: CRM http://localhost:3100 (admin@crm.local / CrmAdmin@2026) on local Postgres :5499 (embedded PG in scratchpad). The CRM `.env` Neon (ep-sweet-queen) was NOT touched.
 **Next (Phase B, needs owner OK):** OHC → CRM camp workload push (signed API) + HR "Billing" tab in OHC (invoices, annexure, raise dispute). Then Phase C: CRM deploy (own Vercel + Neon). GST exemption → owner's CA.
+
+### 15-12 evening – invoice PDF in OHC design + Phase B (OHC ↔ CRM link) – LOCAL / DEMO ONLY, nothing live
+| Part | What |
+|---|---|
+| Invoice PDF | Same look as the OHC A4 summary: letterhead (logo, Reg. Office, CIN, navy rules), bordered tables, stamp + signatory (uploaded in CRM Settings), footer ph/email/web; "no letterhead" version for pre-printed paper; Arial-compatible font bundled |
+| Link | Signed calls (HMAC + 5-min timestamp), shared secret: OHC `CRM_BASE_URL` + `CRM_INTEGRATION_SECRET`, CRM `OHC_INTEGRATION_SECRET`; off when not set. CRM client ↔ OHC client via Billing setup "OHC client id" |
+| OHC | Coordinator screen "Billing" panel (Super Admin / Admin): Send to billing (checked-in people, agency, employee type, package, tests done = planned minus NA/SKIPPED desks; same list = no double count) · HR dashboard "Billing" tab: invoices, agency-wise charges, person list + search, PDF / agency-wise Excel, raise / reply / withdraw queries |
+| CRM | /api/integration/ohc/* (workload, invoices, invoice, file, dispute, dispute-message, dispute-withdraw), creates the CRM camp from OHC; one open query per person/agency/invoice; credits never exceed what was billed |
+| Tests | CRM unit 44 + flow 9/9; OHC billing-link 3/3; two-system browser test 19/19 (demo ↔ local CRM), other company's HR refused |
+Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` commits to 2e25b04. Demo `D:/ohc-manual-test` on dd9b78b (demo DB: + hr-steel@test.vyora.local and hr-other@test.vyora.local / Demo@1234).
+**Before live (owner OK each):** Phase C – CRM on its own Vercel + free Neon, secret in both, set OHC client id per client; then merge branch → main (no OHC DB migration needed).
