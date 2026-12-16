@@ -76,7 +76,7 @@ export default function SpecialistPage() {
   const groups = useMemo(() => {
     const g = new Map<string, Row[]>();
     for (const r of visible) {
-      const k = `${r.clientName} · ${r.campName} · ${LABEL[r.station] || r.station}`;
+      const k = `${r.clientName} · ${r.campName} · ${LABEL[r.station] || r.label || r.station}`;
       g.set(k, [...(g.get(k) || []), r]);
     }
     return Array.from(g.entries());
@@ -293,7 +293,7 @@ Your signature, name, degree and registration no. are stamped on each one. Repor
             <div className="min-w-0 mr-auto">
               <div className="text-sm font-black text-[#002642] truncate">{open.name}</div>
               <div className="text-[11px] font-mono text-teal-700 truncate">
-                {open.uhid} · {LABEL[open.station] || open.station} · {open.campName}
+                {open.uhid} · {LABEL[open.station] || open.label || open.station} · {open.campName}
               </div>
             </div>
             <span className="text-[11px] text-slate-500 shrink-0">{openIndex >= 0 ? `${openIndex + 1} / ${ordered.length}` : ""}</span>

@@ -3,11 +3,11 @@
 // Specialist sign-off (owner decisions 27-11-2026). Specialists see only the tests of camps they are
 // assigned to, open the uploaded report, and sign it: their approved signature block is stamped on
 // a copy of the report (original kept). Office Doctor sign-off waits until they have signed.
-import { and, eq, ne, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
-import { camps, clients, employees, files, specialistSignoffs, systemSettings, users } from "@/db/schema";
+import { camps, clients, diagnosticRecords, employees, files, specialistSignoffs, systemSettings, users } from "@/db/schema";
 import { assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { COORDINATOR_ROLES } from "@/lib/policy";
@@ -18,7 +18,6 @@ import {
   cleanAssignments,
   campSpecialistAssignments,
   isAssignedSpecialist,
-  latestResultFiles,
   readStoredFile,
   deskReportRows,
   type SignBlock,
@@ -116,7 +115,9 @@ export async function getSpecialistQueue() {
       }
       for (const [station, uid] of Object.entries(merged)) if (uid === user.id) mine.push({ campId: c.id, campName: c.name, clientName: c.clientName, station });
     }
+    // owner 16-12-2026: a few queries per camp + test (was 1–2 per person → minutes for a big camp)
     const rows = [];
+    const deskCache = new Map<string, Awaited<ReturnType<typeof loadDesk>>>();
     for (const m of mine) {
       const emps = await db
         .select({
@@ -130,8 +131,30 @@ export async function getSpecialistQueue() {
         .select({ employeeId: specialistSignoffs.employeeId, signedFileId: specialistSignoffs.signedFileId, signedAt: specialistSignoffs.signedAt })
         .from(specialistSignoffs)
         .where(and(eq(specialistSignoffs.campId, m.campId), eq(specialistSignoffs.station, m.station)));
+      const signedBy = new Map(signed.map((x) => [x.employeeId, x]));
+      // latest result per person for this test + its active report files – two queries for the whole camp
+      const latest = new Map<string, typeof diagnosticRecords.$inferSelect>();
+      const filesOf = new Map<string, { id: string; name: string; mimeType: string | null }[]>();
+      let desk: Awaited<ReturnType<typeof loadDesk>> | undefined;
+      if (m.station !== "VISION_SCREENING") {
+        const recs = await db.select().from(diagnosticRecords)
+          .where(and(eq(diagnosticRecords.campId, m.campId), eq(diagnosticRecords.station, m.station as never)))
+          .orderBy(desc(diagnosticRecords.createdAt));
+        for (const r of recs) if (!latest.has(r.employeeId)) latest.set(r.employeeId, r);
+        const recIds = [...latest.values()].map((r) => r.id);
+        for (let i = 0; i < recIds.length; i += 1000) {
+          const fl = await db.select({ id: files.id, name: files.originalName, mimeType: files.mimeType, entityId: files.entityId, status: files.status }).from(files)
+            .where(and(eq(files.entityType, "DIAGNOSTIC_RECORD"), inArray(files.entityId, recIds.slice(i, i + 1000))));
+          for (const x of fl) if (x.status === "ACTIVE" && x.entityId) filesOf.set(x.entityId, [...(filesOf.get(x.entityId) ?? []), { id: x.id, name: x.name, mimeType: x.mimeType }]);
+        }
+        if (m.station.startsWith("DESK_")) {
+          if (!deskCache.has(m.station)) deskCache.set(m.station, await loadDesk(m.station));
+          desk = deskCache.get(m.station);
+        }
+      }
+      const deskFields = desk?.fields.filter((f) => f.type !== "upload") ?? [];
       for (const e of emps) {
-        const s = signed.find((x) => x.employeeId === e.id);
+        const s = signedBy.get(e.id);
         let result: {
           findings: string | null; isAbnormal: boolean; reportStatus: string; files: { id: string; name: string; mimeType: string | null }[];
           /** owner 14-12-2026: added desks – a report page is generated from these values when signing */
@@ -139,20 +162,18 @@ export async function getSpecialistQueue() {
         } | null = null;
         if (m.station === "VISION_SCREENING") {
           // owner 16-12-2026: the doctor sees the nurse's values before signing; people without any value are not listed
-          const rows = nurseVisionRows(e);
-          if (!hasNurseVision(rows)) continue;
-          result = { findings: null, isAbnormal: rows.some((r) => r.abnormal), reportStatus: "COMPLETE", files: [], generated: { title: "VISION SCREENING REPORT", rows } };
+          const vrows = nurseVisionRows(e);
+          if (!hasNurseVision(vrows)) continue;
+          result = { findings: null, isAbnormal: vrows.some((r) => r.abnormal), reportStatus: "COMPLETE", files: [], generated: { title: "VISION SCREENING REPORT", rows: vrows } };
         } else {
-          const r = await latestResultFiles(e.id, m.campId, m.station);
-          if (!r.record) continue; // test not done for this employee
-          const desk = m.station.startsWith("DESK_") ? await loadDesk(m.station) : undefined;
-          const deskFields = desk?.fields.filter((f) => f.type !== "upload") ?? [];
+          const rec = latest.get(e.id);
+          if (!rec) continue; // test not done for this employee
           result = {
-            findings: r.record.findingsSummary, isAbnormal: r.record.isAbnormal, reportStatus: r.record.reportStatus, files: r.files.map((f) => ({ id: f.id, name: f.originalName, mimeType: f.mimeType })),
-            ...(desk && deskFields.length ? { generated: { title: deskReportTitle(desk.name), rows: deskReportRows(desk.fields, (r.record.structuredData ?? {}) as Record<string, unknown>) } } : {}),
+            findings: rec.findingsSummary, isAbnormal: rec.isAbnormal, reportStatus: rec.reportStatus, files: filesOf.get(rec.id) ?? [],
+            ...(desk && deskFields.length ? { generated: { title: deskReportTitle(desk.name), rows: deskReportRows(desk.fields, (rec.structuredData ?? {}) as Record<string, unknown>) } } : {}),
           };
         }
-        rows.push({ ...m, employeeId: e.id, name: e.name, uhid: e.uhid, empCode: e.empCode, result, signedFileId: s?.signedFileId ?? null, signedAt: s?.signedAt ?? null });
+        rows.push({ ...m, label: desk?.name ?? null, employeeId: e.id, name: e.name, uhid: e.uhid, empCode: e.empCode, result, signedFileId: s?.signedFileId ?? null, signedAt: s?.signedAt ?? null });
       }
     }
     return rows;
