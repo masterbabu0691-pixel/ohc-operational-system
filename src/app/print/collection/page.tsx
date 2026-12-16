@@ -93,7 +93,7 @@ const CSS = `
   table.t th, table.t td { border: 1px solid #1e293b; padding: 3px 5px; text-align: right; }
   table.t th { background: #f1f5f9; font-weight: bold; }
   table.t .l { text-align: left; }
-  table.t td:first-child { text-align: left; }
+  table.t td:first-child, table.t th:first-child { text-align: left; }
   table.t tr.tot td { font-weight: bold; background: #f8fafc; }
   .foot { border-top: 3px solid #002642; margin-top: auto; padding-top: 4px; display: flex; justify-content: space-between; font-size: 11px; }
   .blank-foot { min-height: 8mm; margin-top: auto; }
