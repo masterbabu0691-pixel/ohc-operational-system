@@ -44,7 +44,12 @@ final class Printer {
                     close();
                     BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
                     if (a == null || !a.isEnabled()) throw new Exception("Bluetooth is off.");
-                    a.cancelDiscovery();
+                    // Android 12+: cancelDiscovery needs the "scan" permission, which we do not ask for (owner phone 16-12).
+                    // Nothing is searching anyway, so it is only tried when allowed.
+                    try {
+                        a.cancelDiscovery();
+                    } catch (SecurityException ignored) {
+                    }
                     BluetoothDevice d = a.getRemoteDevice(mac);
                     BluetoothSocket s;
                     try {
@@ -61,6 +66,9 @@ final class Printer {
                 o.write(data);
                 o.flush();
                 return;
+            } catch (SecurityException e) {
+                close();
+                throw new Exception("Allow \"Nearby devices\" for Vyora Print (phone Settings > Apps > Vyora Print > Permissions).");
             } catch (IOException e) {
                 close();
                 if (attempt == 1) throw new Exception("Printer not reachable - is it on and near the phone?");
