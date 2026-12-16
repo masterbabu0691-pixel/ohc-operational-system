@@ -7,6 +7,7 @@ import { getCampsList } from "@/actions/camp-actions";
 import { getSignOffQueue } from "@/actions/doctor-actions";
 import { getMySignature } from "@/actions/signature-actions";
 import { MySignatureDialog } from "@/components/doctor/MySignatureDialog";
+import { OneClickSignPanel } from "@/components/doctor/OneClickSignPanel";
 import { submitOfficeDoctorReview, requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
   getEmployeeFullDossier,
@@ -168,6 +169,8 @@ export default function OfficeDoctorPortal() {
   const [showEdit, setShowEdit] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showSignatureDialog, setShowSignatureDialog] = useState(false);
+  // Owner 16-12-2026: one-click FIT for normal employees.
+  const [showOneClick, setShowOneClick] = useState(false);
   const [mySignatureId, setMySignatureId] = useState<string | null>(null);
   const [myPendingSignatureId, setMyPendingSignatureId] = useState<string | null>(null);
 
@@ -869,6 +872,11 @@ export default function OfficeDoctorPortal() {
             </button>
           )}
           <h1 className="text-sm font-black text-[#002642] truncate">Office Doctor Sign-Off</h1>
+          {selectedCampId && (
+            <button type="button" onClick={() => setShowOneClick(true)} className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold whitespace-nowrap" title="Sign every normal employee FIT in one click">
+              Sign normal reports
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-1.5 text-[11px]">
           <button type="button" onClick={() => goStep(-1)} className="px-2 py-1 border rounded-lg" title="Previous patient (↑)">◀</button>
@@ -946,6 +954,18 @@ export default function OfficeDoctorPortal() {
             </div>
           )}
         </div>
+      )}
+
+      {showOneClick && selectedCampId && (
+        <OneClickSignPanel
+          campId={selectedCampId}
+          onClose={() => setShowOneClick(false)}
+          onSigned={() => void loadList()}
+          onOpenPatient={(id) => {
+            const q = employees.find((x) => x.id === id);
+            if (q) setSelectedEmp(q);
+          }}
+        />
       )}
 
       {showSignatureDialog && (
