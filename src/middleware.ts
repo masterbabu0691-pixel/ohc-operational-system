@@ -65,6 +65,8 @@ export async function middleware(request: NextRequest) {
     const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
     const role = typeof payload.role === "string" ? payload.role : "";
 
+    // /downloads/ = staff tools (e.g. the Vyora Print phone app, owner 16-12-2026): any signed-in user.
+    if (pathname.startsWith("/downloads/")) return NextResponse.next();
     if (!canAccessPath(role, pathname)) {
       return NextResponse.redirect(new URL(landingPathForRole(role), request.url));
     }
