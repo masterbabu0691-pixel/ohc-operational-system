@@ -4,6 +4,7 @@
 // laptop (USB printer) and on Android (Bluetooth printer through a print-service app such as RawBT); no pop-up window.
 import { slipHtml, type SlipData, type SlipSettings } from "@/lib/checkin-slip";
 import { rawBtIntentUrl, slipEscPos } from "@/lib/slip-escpos";
+import { printViaUsb, printViaVyoraApp } from "@/lib/slip-transport";
 
 const ROOT_ID = "vyora-slip";
 
@@ -28,12 +29,19 @@ function printCss(fullHtml: string): string {
 }`;
 }
 
-/** Prints the slip (opens the browser's print dialog). Safe to call again for a reprint. */
-export function printCheckInSlip(slip: SlipData, settings: SlipSettings): void {
+/**
+ * Prints the slip. Safe to call again for a reprint. `fromTap` = called right after a tap (Chrome may then show
+ * its one-time USB "Allow?" list).
+ * Direct print on a phone / tablet (owner 16-12-2026 – no preview, no app opening): Vyora Print app (Bluetooth) →
+ * USB printer → RawBT app. Laptop direct print = the "Vyora Reception (direct print)" shortcut (no dialog).
+ */
+export async function printCheckInSlip(slip: SlipData, settings: SlipSettings, fromTap = true): Promise<void> {
   if (typeof document === "undefined") return;
-  // Owner 10-12-2026: direct printing on Android – straight to the RawBT app, no print dialog.
   if (settings.directPrint && /Android/i.test(navigator.userAgent)) {
-    window.location.href = rawBtIntentUrl(slipEscPos(slip, settings));
+    const bytes = slipEscPos(slip, settings);
+    if (await printViaVyoraApp(bytes)) return;
+    if (await printViaUsb(bytes, fromTap)) return;
+    window.location.href = rawBtIntentUrl(bytes);
     return;
   }
   const html = slipHtml(slip, settings);

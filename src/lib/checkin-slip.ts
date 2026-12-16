@@ -41,7 +41,7 @@ export const DEFAULT_SLIP_SETTINGS: SlipSettings = {
 export const SLIP_SETTING_LABELS: Record<Exclude<keyof SlipSettings, "paper">, string> = {
   enabled: "Thermal printer in use for this client (off = no automatic slip printing)",
   autoPrint: "Print automatically after check-in",
-  directPrint: "Print directly – no print dialog (Android: RawBT app · laptop/PC: “Vyora Reception (direct print)” shortcut)",
+  directPrint: "Print directly – no print dialog (phone: Vyora Print app for Bluetooth, USB printer, or RawBT · laptop/PC: “Vyora Reception (direct print)” shortcut)",
   showCompany: "Company name (only if not hidden on reports)",
   showBodyMeasures: "Height / weight / BMI",
   showBarcode: "UHID barcode",

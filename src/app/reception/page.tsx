@@ -119,7 +119,8 @@ export default function ReceptionPage() {
       return;
     }
     if (auto && !r.settings.autoPrint) return;
-    printCheckInSlip(r.slip, r.settings);
+    // only the Print button (not the automatic print) may show Chrome's one-time USB "Allow?" list
+    void printCheckInSlip(r.slip, r.settings, !auto);
   };
 
   const loadEmployees = async (o?: { silent?: boolean }) => {
