@@ -16,8 +16,8 @@ Local run: embedded PG :5499 (scratchpad crmdb), `node crm.mjs start` (:3100, ad
 ## 16-12 (all LIVE)
 Specialist sign-off fixes · professional Reports (date from–to, camp/all, search, card per test/desk incl. added desks, click count → who) · Bulk upload lists all checked-in people; matched report creates missing result (walk-ins / test not in list).
 
-## Open: thermal slip printing (owner 16-12)
-Owner wants slip to print IMMEDIATELY after UHID at reception, no preview, no opening RawBT (like DMart billing). Today: autoPrint → window.print() (dialog) or Android directPrint → RawBT intent (app opens). USB try also showed no print. Questions asked; options: Chrome --kiosk-printing on laptop (no dialog), WebUSB/Web Serial ESC/POS (we already build ESC/POS in slip-escpos.ts), Bluetooth Classic on Android needs RawBT or own app.
+## Thermal slip printing (16-12) – branch feature/instant-slip-print, NOT pushed
+Built + tested on PC: Vyora Print Android app (Bluetooth) + USB WebUSB + RawBT fallback; APK /downloads/vyora-print.apk. Needs owner phone+printer test after push. See PROJECT_STATUS.md bottom.
 
 ## First thing next session
 1. Ask whether the specialist rules + assignments for Silox Atladra are set on live (PFT → Pulmonologist, Audio → ENT, Vision → Ophthalmologist) and whether the specialists signed with "Sign all ready"; then office doctor sign-off and report delivery.

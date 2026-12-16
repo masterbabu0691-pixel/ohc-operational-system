@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 16-12-2026 17:17 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5108f65` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 16-12-2026 18:01 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5108f65` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -183,5 +183,8 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Fix: Bulk upload now lists every checked-in person of the camp (waiting · no result yet · already done). A matched report for "no result yet" creates the result (COMPLETE, file linked, desk completed); if the test was not in their list it is added and logged ("Test done on camp day; report added later (bulk upload)"). Existing reports are never overwritten. Desks with required typed values and the lab are excluded.
 - Tests: unit 535, regression 391/391, demo: 4 people uploaded OK (walk-in PFT, Audio in list, test-not-in-list Audio, X-ray); final runs 18/18.
 
-## Open 16-12 – thermal slip prints without preview (owner)
-- Wanted: slip prints the moment the UHID is made at reception (like DMart billing) – no print preview, no opening RawBT. Current: browser print dialog, or RawBT app opens on Android. Waiting for owner answers (device, printer connection) before building.
+## 16-12 18:01 – Instant check-in slip (branch feature/instant-slip-print, NOT pushed)
+- Owner: slip must print the moment the UHID is made, no preview, no RawBT opening; phone (Bluetooth / USB) + laptop USB, offline too; no new setup screen.
+- Built: phone order = **Vyora Print app** (own Android app, Bluetooth, background service on 127.0.0.1:18089) → USB printer (Chrome WebUSB; first time Chrome asks "Allow?" from the "Print check-in slip" button) → RawBT. Laptop = existing "Vyora Reception (direct print)" shortcut (printer = Windows default). Uses the client's existing slip settings (Print directly ON, paper 58/80).
+- App: source `android/vyora-print/` (plain Java, build.sh, no Gradle); tools D:/Vyora-Android-Build; signing key D:/Vyora-Secrets/vyora-print-release.jks (+.pass) – keep, needed for every update. APK at /downloads/vyora-print.apk (login needed).
+- Tests: unit 553 (7 new), regression 391/391, slip 52/52, real app server code driven from Chrome 4/4, APK download (login only) OK. NOT yet tested on a real phone + printer.
