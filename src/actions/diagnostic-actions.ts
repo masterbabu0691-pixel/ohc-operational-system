@@ -16,6 +16,7 @@ import {
   labParameterAliases,
   files,
   stationTypeEnum,
+  visitTestChanges,
 } from "@/db/schema";
 import { eq, and, desc, inArray, sql, or, ilike } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -1023,6 +1024,111 @@ export async function getPendingReports(campId: string, station: Station) {
   } catch (err: unknown) {
     console.error("getPendingReports error:", err);
     return [];
+  }
+}
+
+/**
+ * Bulk Report Upload (owner 16-12-2026): EVERY checked-in person of the camp for one desk, so a report also finds
+ * people who did the test on camp day but whose result was never saved at the desk (walk-ins / test not in the list).
+ * state: "pending" = waiting for its report · "none" = no result yet · "done" = already has its report.
+ */
+export async function getBulkCandidates(campId: string, station: Station) {
+  try {
+    const stn = await assertDiagnosticDesk(station);
+    await requireStationRead(stn, campId);
+    const people = await db
+      .select({ employeeId: employees.id, empCode: employees.empCode, fullName: employees.fullName, uhid: employees.uhid, agencyName: agencies.name, checkedInAt: employees.checkedInAt, status: employees.checkInStatus })
+      .from(employees).leftJoin(agencies, eq(employees.agencyId, agencies.id))
+      .where(eq(employees.campId, campId));
+    const recs = await db
+      .select({ id: diagnosticRecords.id, employeeId: diagnosticRecords.employeeId, reportStatus: diagnosticRecords.reportStatus })
+      .from(diagnosticRecords)
+      .where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, stn)))
+      .orderBy(desc(diagnosticRecords.createdAt));
+    const latest = new Map<string, (typeof recs)[number]>();
+    for (const r of recs) if (!latest.has(r.employeeId)) latest.set(r.employeeId, r);
+    return people
+      .filter((p) => p.checkedInAt || p.status === "CHECKED_IN")
+      .map((p) => {
+        const r = latest.get(p.employeeId);
+        return { ...p, recordId: r?.id ?? null, state: (!r ? "none" : r.reportStatus === "REPORT_PENDING" ? "pending" : "done") as "none" | "pending" | "done" };
+      });
+  } catch (err: unknown) {
+    console.error("getBulkCandidates error:", err);
+    return [];
+  }
+}
+
+/**
+ * Report for a test done on camp day whose result was never saved at the desk (owner 16-12-2026): creates the
+ * result from the report (findings from the report or "As per attached report"), marks the desk done and, when
+ * the test was not in the person's list, adds it as an extra test with the reason logged. Same desk permission
+ * and signed-report lock as attaching a report; never overwrites an existing result.
+ */
+export async function saveReportForUnrecordedTest(params: {
+  campId: string;
+  employeeId: string;
+  station: Station;
+  fileIds: string[];
+  findingsSummary: string;
+  identityMismatch?: boolean;
+  identityMismatchNote?: string;
+  identityConfirmed?: boolean;
+}) {
+  try {
+    const stn = await assertDiagnosticDesk(params.station);
+    if (stn === "PATHOLOGY_LAB") throw new ValidationError("Lab results are saved through the lab reading, not here.");
+    if (stn.startsWith("DESK_") && ((await loadDesk(stn))?.fields ?? []).some((fl) => fl.type !== "upload" && fl.required)) {
+      throw new ValidationError("This desk needs its values entered at the desk – a report file alone cannot fill them.");
+    }
+    const { user } = await requireStationWrite(stn, params.campId);
+    await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    if (await isFinalReviewLocked(params.employeeId)) throw new ValidationError("The final report is already signed. A Super Admin must reopen it before files can change.");
+    if (!params.fileIds?.length) throw new ValidationError("Attach at least one report file.");
+    const emp = (await db.select().from(employees).where(and(eq(employees.id, params.employeeId), eq(employees.campId, params.campId))).limit(1))[0];
+    if (!emp || !(emp.checkedInAt || emp.checkInStatus === "CHECKED_IN")) throw new ValidationError("This person is not checked in at this camp – add them at reception first.");
+    const existing = (await db.select({ id: diagnosticRecords.id, rs: diagnosticRecords.reportStatus }).from(diagnosticRecords)
+      .where(and(eq(diagnosticRecords.employeeId, params.employeeId), eq(diagnosticRecords.campId, params.campId), eq(diagnosticRecords.station, stn)))
+      .orderBy(desc(diagnosticRecords.createdAt)).limit(1))[0];
+    if (existing) throw new ValidationError(existing.rs === "REPORT_PENDING" ? "A result is already waiting for its report – attach it there." : "This person already has a result at this desk – nothing is overwritten.");
+    const identityNote = identityNoteAfterCheck(user, params.identityMismatch, params.identityMismatchNote, params.identityConfirmed);
+    const findings = String(params.findingsSummary || "").trim() || "As per attached report";
+
+    // the camp's test for this desk (snapshot first, then the live list)
+    const cfg = await getCampServiceConfig(params.campId);
+    const svc = cfg.services.find((x) => x.station === stn) ?? (await db.select().from(services).where(eq(services.station, stn as never)).limit(1))[0];
+    if (!svc) throw new ValidationError("No test is set up for this desk.");
+    const current = visitTests(emp.assignedServiceIds, cfg.serviceIds, cfg.optionalServiceIds);
+    const addTest = !current.includes(svc.id);
+    const recordId = `dr_${nanoid(12)}`;
+
+    await withTransaction(async (tx) => {
+      await tx.insert(diagnosticRecords).values({
+        id: recordId, employeeId: params.employeeId, campId: params.campId, serviceId: svc.id, serviceCode: svc.code, station: stn,
+        structuredData: {}, findingsSummary: findings, reportStatus: "COMPLETE", capturedAfterCamp: true, enteredBy: user.name,
+        ...(params.identityMismatch ? { identityMismatch: true, identityMismatchNote: identityNote } : {}),
+      });
+      await linkFilesToRecord(tx, params.fileIds, { recordId, employeeId: params.employeeId, campId: params.campId, station: stn });
+      const chk = (await tx.select({ id: stationChecklist.id }).from(stationChecklist)
+        .where(and(eq(stationChecklist.employeeId, params.employeeId), eq(stationChecklist.campId, params.campId), eq(stationChecklist.station, stn))).limit(1))[0];
+      if (chk) await tx.update(stationChecklist).set({ status: "COMPLETED", arrivalStatus: "COMPLETED", completedAt: new Date(), completedBy: user.name }).where(eq(stationChecklist.id, chk.id));
+      else await tx.insert(stationChecklist).values({ id: `chk_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, station: stn, status: "COMPLETED", arrivalStatus: "COMPLETED", arrivedAt: new Date(), completedAt: new Date(), completedBy: user.name, isLocked: false });
+      if (addTest) {
+        await tx.update(employees).set({ assignedServiceIds: [...current, svc.id] }).where(eq(employees.id, params.employeeId));
+        await tx.insert(visitTestChanges).values({ id: `vtc_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, serviceId: svc.id, action: "ADD", source: user.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "COORDINATOR", isExtra: !(emp.plannedServiceIds ?? cfg.serviceIds).includes(svc.id), reason: "Test done on camp day; report added later (bulk upload)", byUserId: user.id, byName: user.name });
+      }
+    });
+    await writeAudit(user, {
+      action: "DIAGNOSTIC_REPORT_ADDED_UNRECORDED",
+      entityType: "DIAGNOSTIC_RECORD",
+      entityId: recordId,
+      newState: { employeeId: params.employeeId, campId: params.campId, station: stn, files: params.fileIds, findingsSummary: findings, testAdded: addTest ? svc.code : null },
+    });
+    revalidatePath("/diagnostics");
+    revalidatePath("/doctor/office");
+    return { success: true, testAdded: addTest };
+  } catch (err: unknown) {
+    return { success: false, error: toActionError(err) };
   }
 }
 

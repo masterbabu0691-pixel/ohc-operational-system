@@ -12,7 +12,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Eye, FileSpreadsheet, Loader2, Search, Upload, XCircle } from "lucide-react";
 import { getCampsList } from "@/actions/camp-actions";
 import { listDesks } from "@/actions/desk-actions";
-import { attachDiagnosticReport, getLabParameterAliases, getLabQueue, getPendingReports, markDiagnosticArrived, saveLabPathologyResult } from "@/actions/diagnostic-actions";
+import { attachDiagnosticReport, getBulkCandidates, getLabParameterAliases, getLabQueue, markDiagnosticArrived, saveLabPathologyResult, saveReportForUnrecordedTest } from "@/actions/diagnostic-actions";
 import { readLabReportText, parseLabTextWithAliases, checkPdfIdentityMatch, pendingResultsNote, printedPatientNames } from "@/lib/lab-reader";
 import { isParamAbnormal, type LabParameter } from "@/lib/lab-params";
 import { matchReport, reportImpression, type MatchCandidate, type MatchResult } from "@/lib/report-match";
@@ -21,7 +21,8 @@ import { notify } from "@/lib/notify";
 import { ReportCoverage } from "@/components/reports/ReportCoverage";
 
 type LabRow = Awaited<ReturnType<typeof getLabQueue>>[number];
-type PendingRow = Awaited<ReturnType<typeof getPendingReports>>[number];
+// owner 16-12-2026: every checked-in person (state: pending = waiting for report · none = no result yet · done)
+type PendingRow = Awaited<ReturnType<typeof getBulkCandidates>>[number];
 type Camp = { id: string; name: string; clientId: string; clientName: string };
 type Item = {
   key: string;
@@ -109,7 +110,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     if (!campId || !station) return;
     setLoadingPeople(true);
     if (lab) setLabQueue(((await getLabQueue(campId)) as LabRow[]) ?? []);
-    else setPending(((await getPendingReports(campId, station as never)) as PendingRow[]) ?? []);
+    else setPending(((await getBulkCandidates(campId, station as never)) as PendingRow[]) ?? []);
     setLoadingPeople(false);
   };
   useEffect(() => {
@@ -118,7 +119,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [campId, station]);
 
-  // Scope: only people of THIS camp who have THIS test (lab tests / a "report pending" result at this station).
+  // Scope: lab = people with lab tests; other desks = everyone checked in at THIS camp (also people whose result was
+  // never saved at the desk – walk-ins / test not in their list; their result is created from the report).
   const candidates: MatchCandidate[] = useMemo(
     () =>
       lab
@@ -128,7 +130,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   );
   const personName = (id: string) => {
     const c = candidates.find((x) => x.id === id);
-    return c ? `${c.code ?? ""} – ${c.name}` : id;
+    const st = !lab ? pending.find((p) => p.employeeId === id)?.state : undefined;
+    return c ? `${c.code ?? ""} – ${c.name}${st === "none" ? " · no result saved yet – it will be created from this report" : ""}` : id;
   };
   const labPerson = (id: string) => labQueue.find((p) => p.employeeId === id);
   const alreadyDone = (id: string) => {
@@ -136,7 +139,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
       const p = labPerson(id);
       return Boolean(p && (p.isLocked || p.checklistStatus === "COMPLETED"));
     }
-    return !pending.some((p) => p.employeeId === id);
+    const p = pending.find((x) => x.employeeId === id);
+    return !p || p.state === "done";
   };
 
   /** Lab values of one person read from the report (only that person's tests; never invented). */
@@ -211,7 +215,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   const blocker = (it: Item, bulk: boolean): string => {
     if (it.state !== "ready") return "not analyzed";
     if (!it.chosen) return "choose the employee (manual verification)";
-    if (alreadyDone(it.chosen)) return lab ? "lab result already saved for this employee – nothing is overwritten" : "this employee has no report pending at this station – nothing is overwritten";
+    if (alreadyDone(it.chosen)) return lab ? "lab result already saved for this employee – nothing is overwritten" : "this employee already has a report at this station – nothing is overwritten";
     const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
     if (bulk && !verified) return "only verified matches are uploaded in bulk";
     if (!verified && !it.confirmed) return "tick “I verified this report belongs to this employee”";
@@ -262,14 +266,16 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
         if (!res.success) throw new Error(res.error || "Not saved.");
       } else {
         const rec = pending.find((p) => p.employeeId === it.chosen);
-        if (!rec) throw new Error("This employee has no report pending at this station.");
+        if (!rec || rec.state === "done") throw new Error("This employee already has a report at this station.");
         const fileIds: string[] = [];
         for (const g of group) fileIds.push((await uploadClinicalFile(g.file, { kind: "DIAGNOSTIC_REPORT", station, campId, employeeId: it.chosen })).id);
         // findings: the remarks read from the report(s); the plain note only when no file had any
         const notes = Array.from(new Set(group.map((g) => g.findings.trim()).filter((t) => t && t !== "As per attached report")));
         const findings = notes.length ? notes.join(" | ") : it.findings.trim() || "As per attached report";
         const verified = group.every((g) => g.match?.status === "SURE" && g.match.employeeId === it.chosen);
-        const res = await attachDiagnosticReport({ recordId: rec.recordId, fileIds, findingsSummary: findings, ...(verified ? {} : { identityMismatch: false, identityConfirmed: true }) });
+        const res = rec.state === "pending" && rec.recordId
+          ? await attachDiagnosticReport({ recordId: rec.recordId, fileIds, findingsSummary: findings, ...(verified ? {} : { identityMismatch: false, identityConfirmed: true }) })
+          : await saveReportForUnrecordedTest({ campId, employeeId: it.chosen, station: station as never, fileIds, findingsSummary: findings, ...(verified ? {} : { identityMismatch: false, identityConfirmed: true }) });
         if (!res.success) throw new Error(res.error || "Not attached.");
       }
       for (const g of group) patch(g.key, { state: "saved", error: "" });
@@ -363,7 +369,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
             ) : lab ? (
               <span>{candidates.length} employees with lab tests · {labQueue.filter((p) => (p.labTests ?? []).length && (p.isLocked || p.checklistStatus === "COMPLETED")).length} already saved</span>
             ) : (
-              <span><b>{pending.length}</b> employees waiting for a report at this station</span>
+              <span><b>{pending.filter((p) => p.state === "pending").length}</b> waiting for a report · <b>{pending.filter((p) => p.state === "none").length}</b> checked in with no result yet (a matched report creates it) · {pending.filter((p) => p.state === "done").length} already have a report</span>
             )}
           </div>
         )}
