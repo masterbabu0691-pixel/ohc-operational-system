@@ -173,8 +173,12 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Tests: unit 533, regression 391/391 (specialist flows incl.), demo bug flow 2/2. Atladra Audio: 44 results have no report files yet (not signable until uploaded).
 - Also on fix/specialist-sign (16-12): doctor SEES before signing (nurse vision values + Preview report page for nurse vision and computerized vision); nurse vision listed / required only when values recorded; queue loads in ~2 s (was minutes: per-person queries); professional signature block (no border box). Regression 391/391, demo 6/6.
 
-## 16-12-2026 16:36 IST – Bulk upload: walk-ins / no desk result (branch fix/bulk-unrecorded, NOT pushed)
+## 16-12-2026 – Reports v1: date-wise sample collection (LIVE 16-12)
+- /reports (Super Admin, Admin, Coordinator; link on Coordinator screen) + HR dashboard Reports tab (own company). Per camp: day-wise checked in / blood / urine / Zinc etc / other samples / kits / handover; totals needed vs collected; agency-wise per day; phlebotomist-wise (staff only); handover batches (names staff only); not-handed-over and blood-not-collected lists; Excel; one-page letterhead PDF (/print/collection). HR never sees phlebotomist / rider names.
+- Tests: unit 541, regression 391/391, demo 9/9 (counts = DB, HR without names, other company refused). No DB change.
+- 16-12 later: Reports made professional (same branch): filter bar (client, camp or ALL camps, camp-day from–to, search) on every report; Tests & desks tab = card per test/desk from data (incl. Super Admin desks) with done / report pending / pending / NA + progress, every number opens WHO (search, Excel); collection tab + PDF follow the filters. Demo 11/11 (X-ray pending 21 = DB). Picking a camp does not fill its planned dates (camps run past them).
+
+## 16-12-2026 16:36 IST – Bulk upload: walk-ins / no desk result (LIVE 16-12)
 - Live problem: people who did PFT / X-ray / Audio on camp day but had no result saved at the desk (walk-ins, test not in their list) were not listed in Bulk Report Upload, so their reports did not attach.
 - Fix: Bulk upload now lists every checked-in person of the camp (waiting · no result yet · already done). A matched report for "no result yet" creates the result (COMPLETE, file linked, desk completed); if the test was not in their list it is added and logged ("Test done on camp day; report added later (bulk upload)"). Existing reports are never overwritten. Desks with required typed values and the lab are excluded.
 - Tests: unit 535, regression 391/391, demo: 4 people uploaded OK (walk-in PFT, Audio in list, test-not-in-list Audio, X-ray); final runs 18/18.
-- Also ready, not pushed: professional Reports (branch feature/collection-report, demo 11/11).

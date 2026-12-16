@@ -290,6 +290,7 @@ const ALL_PAGES = [
   "/desk",
   "/shifts",
   "/camps/converter",
+  "/reports",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -309,7 +310,7 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
     "/exit",
     "/print",
     "/desk",
-    "/shifts", "/camps/converter",
+    "/shifts", "/camps/converter", "/reports",
   ],
   FIELD_DOCTOR: ["/doctor/field", "/diagnostics", "/desk", "/shifts", "/camps/converter"],
   OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print", "/shifts", "/camps/converter"],
@@ -322,8 +323,8 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
   DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk", "/shifts", "/camps/converter", "/nurse", "/phlebotomy", "/lab", "/exit"],
   MRD_OFFICER: ["/mrd", "/print", "/shifts", "/camps/converter"],
   // Client logins land on their own HR dashboard (owner 02-12-2026); MRD list stays available.
-  CLIENT_HR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter"],
-  CLIENT_COORDINATOR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter"],
+  CLIENT_HR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter", "/reports"],
+  CLIENT_COORDINATOR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter", "/reports"],
   AUDITOR: ["/admin", "/mrd", "/print", "/shifts", "/camps/converter"],
   SPECIALIST_DOCTOR: ["/specialist", "/shifts", "/camps/converter"],
   // A desk added in settings with its own new role: only that desk (server pins the desk).
