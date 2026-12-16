@@ -32,7 +32,7 @@ import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { CampZipButtons } from "@/components/shared/CampZipButtons";
 import { HrEditEmployeeButton } from "@/components/hr/HrEditEmployeeButton";
 import { BillingSection } from "@/components/hr/BillingSection";
-import { CollectionReport } from "@/components/reports/CollectionReport";
+import { ReportsView } from "@/components/reports/ReportsView";
 import { getBillingLinkStatus } from "@/actions/billing-actions";
 import { NotAttendedPanel } from "@/components/shared/NotAttendedPanel";
 import { listEmployeeDetailRequests } from "@/actions/hr-edit-actions";
@@ -301,7 +301,7 @@ export default function HrDashboardPage() {
             ))}
           {dash?.client && section === "followups" && !hidden && <FollowUpsSection dash={dash} />}
           {dash?.client && section === "downloads" && <DownloadsSection dash={dash} campId={campId} setCampId={setCampId} />}
-          {dash?.client && section === "reports" && <CollectionReport fixedCampId={campId || undefined} />}
+          {dash?.client && section === "reports" && <ReportsView initialCampId={campId || undefined} />}
           {dash?.client && section === "billing" && <BillingSection clientId={clientId} canDispute={!isAdmin} />}
           {section === "contact" && <ContactSection contact={contact} canMessage={!isAdmin} campId={campId} />}
 

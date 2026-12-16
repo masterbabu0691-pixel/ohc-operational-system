@@ -1,6 +1,6 @@
 // src/app/print/collection/page.tsx — one-page "Sample collection report" on letterhead (owner 16-12-2026).
 // Same look as the A4 summary. ?camp=<id>&lh=1|0. HR copy has no phlebotomist / rider names (see report-actions).
-import { getCollectionReport } from "@/actions/report-actions";
+import { getCampHeader, getCollectionReport } from "@/actions/report-actions";
 import { COMPANY } from "@/lib/company";
 import { loadSiteSettings } from "@/lib/site-settings";
 import { SimplePrintBar } from "@/components/print/SimplePrintBar";
@@ -13,9 +13,11 @@ const d = (s: string) => (s ? new Date(`${s}T00:00:00`).toLocaleDateString("en-G
 export default async function PrintCollectionPage({ searchParams }: { searchParams: SP }) {
   const sp = await searchParams;
   const letterhead = one(sp.lh) !== "0";
-  const [r, site] = await Promise.all([getCollectionReport(one(sp.camp)), loadSiteSettings()]);
+  const filters = { campId: one(sp.camp) || null, clientId: one(sp.client) || null, from: one(sp.from) || null, to: one(sp.to) || null, search: one(sp.q) || null };
+  const [r, site, head] = await Promise.all([getCollectionReport(filters), loadSiteSettings(), filters.campId ? getCampHeader(filters.campId) : Promise.resolve(null)]);
   if (!r.ok) return <div style={{ padding: 40, fontFamily: "Arial" }}>{r.error}</div>;
   const v = r.data;
+  const camp = head && head.ok ? head.data : null;
   const specials = Object.keys(v.totals.special);
   const extras = [...new Set(v.days.flatMap((x) => Object.keys(x.extra)))];
   const dayKeys = v.days.map((x) => x.day);
@@ -34,8 +36,15 @@ export default async function PrintCollectionPage({ searchParams }: { searchPara
         ) : <div className="blank-lh" />}
         <h2>SAMPLE COLLECTION REPORT</h2>
         <table className="g"><tbody>
-          <tr><td className="k">Client</td><td>{v.camp.client}</td><td className="k">Camp</td><td>{v.camp.name}</td></tr>
-          <tr><td className="k">Site</td><td>{v.camp.location || "–"}</td><td className="k">Camp dates</td><td>{d(v.camp.startDate)} – {d(v.camp.endDate)}</td></tr>
+          {camp ? (
+            <>
+              <tr><td className="k">Client</td><td>{camp.client}</td><td className="k">Camp</td><td>{camp.name}</td></tr>
+              <tr><td className="k">Site</td><td>{camp.location || "–"}</td><td className="k">Camp dates</td><td>{d(camp.startDate)} – {d(camp.endDate)}</td></tr>
+            </>
+          ) : (
+            <tr><td className="k">Scope</td><td colSpan={3}>{v.scope.label}</td></tr>
+          )}
+          {(filters.from || filters.to || filters.search) && <tr><td className="k">Filters</td><td colSpan={3}>{filters.from || filters.to ? `Camp days ${d(filters.from ?? "")} – ${d(filters.to ?? "")}` : ""}{filters.search ? `${filters.from || filters.to ? " · " : ""}search “${filters.search}”` : ""}</td></tr>}
           <tr><td className="k">Checked in</td><td>{v.totals.checkedIn}</td><td className="k">Printed</td><td>{printed}</td></tr>
         </tbody></table>
 
