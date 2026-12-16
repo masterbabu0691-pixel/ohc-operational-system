@@ -33,7 +33,8 @@ function printCss(fullHtml: string): string {
  * Prints the slip. Safe to call again for a reprint. `fromTap` = called right after a tap (Chrome may then show
  * its one-time USB "Allow?" list).
  * Direct print on a phone / tablet (owner 16-12-2026 – no preview, no app opening): Vyora Print app (Bluetooth) →
- * USB printer → RawBT app. Laptop direct print = the "Vyora Reception (direct print)" shortcut (no dialog).
+ * USB printer → RawBT app. Laptop / PC: Vyora Print for Windows (USB thermal printer, no driver) → otherwise the
+ * "Vyora Reception (direct print)" shortcut / print dialog.
  */
 export async function printCheckInSlip(slip: SlipData, settings: SlipSettings, fromTap = true): Promise<void> {
   if (typeof document === "undefined") return;
@@ -44,6 +45,7 @@ export async function printCheckInSlip(slip: SlipData, settings: SlipSettings, f
     window.location.href = rawBtIntentUrl(bytes);
     return;
   }
+  if (settings.directPrint && (await printViaVyoraApp(slipEscPos(slip, settings), 2500))) return;
   const html = slipHtml(slip, settings);
   document.getElementById(ROOT_ID)?.remove();
   document.getElementById(`${ROOT_ID}-css`)?.remove();

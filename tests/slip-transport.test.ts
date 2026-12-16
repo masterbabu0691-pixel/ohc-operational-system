@@ -92,3 +92,17 @@ describe("instant slip printing without preview (owner 16-12-2026)", () => {
     expect(await printViaVyoraApp(new Uint8Array([1]))).toBe(false);
   });
 });
+
+describe("laptop / PC (owner 16-12-2026)", () => {
+  it("Vyora Print for Windows gets the slip – no print dialog", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true }) as Response);
+    const print = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("document", {});
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131" });
+    vi.stubGlobal("window", { print, location: { href: "" } });
+    await printCheckInSlip(slip, direct);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(print).not.toHaveBeenCalled();
+  });
+});
