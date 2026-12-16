@@ -727,10 +727,11 @@ export default function ClientsPage() {
                     >
                       <option value="">Not needed</option>
                       {specialistsList
-                        .filter((d) => d.specialty === r.specialty)
+                        .slice()
+                        .sort((a, b) => Number(b.specialty === r.specialty) - Number(a.specialty === r.specialty) || a.name.localeCompare(b.name))
                         .map((d) => (
                           <option key={d.id} value={d.id}>
-                            {d.name} ({r.specialty})
+                            {d.name} ({d.specialty || "specialist"})
                           </option>
                         ))}
                     </select>

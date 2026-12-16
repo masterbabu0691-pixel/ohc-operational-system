@@ -57,10 +57,11 @@ export function CampSpecialistsPanel({ campId }: { campId: string }) {
             <option value="__default__">Client default</option>
             <option value="">Not needed for this camp</option>
             {docs
-              .filter((d) => d.specialty === r.specialty)
+              .slice()
+              .sort((a, b) => Number(b.specialty === r.specialty) - Number(a.specialty === r.specialty) || a.name.localeCompare(b.name))
               .map((d) => (
                 <option key={d.id} value={d.id}>
-                  {d.name}
+                  {d.name}{d.specialty && d.specialty !== r.specialty ? ` (${d.specialty})` : ""}
                 </option>
               ))}
           </select>

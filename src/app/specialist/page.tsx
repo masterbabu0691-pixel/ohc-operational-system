@@ -33,7 +33,11 @@ export default function SpecialistPage() {
 
   const load = async (o?: { silent?: boolean }) => {
     if (o?.silent) {
-      setRows(await getSpecialistQueue());
+      // owner 16-12-2026: the signature status is re-read too – after Super Admin approval the open page
+      // (installed app, no reload button) could otherwise keep saying "waiting for approval".
+      const [q2, s2] = await Promise.all([getSpecialistQueue(), getMySignature()]);
+      setRows(q2);
+      setSig(s2);
       return;
     }
     setLoading(true);
@@ -99,7 +103,11 @@ export default function SpecialistPage() {
   const signMany = async (list: Row[]) => {
     const go = list.filter(ready);
     if (!go.length) return alert("Nothing ready to sign here (reports without a file are skipped).");
-    if (!sig.fileId) return alert(sig.pendingFileId ? "Your signature is waiting for Super Admin approval." : "Save your signature first (⚙ → My signature).");
+    if (!sig.fileId) {
+      const fresh = await getMySignature(); // maybe approved a moment ago
+      setSig(fresh);
+      if (!fresh.fileId) return alert(fresh.pendingFileId ? "Your signature is waiting for Super Admin approval." : "Save your signature first (⚙ → My signature).");
+    }
     if (!window.confirm(`Sign ${go.length} report(s) at once?
 
 Your signature, name, degree and registration no. are stamped on each one. Reports without a file are skipped.`)) return;
@@ -116,9 +124,14 @@ Your signature, name, degree and registration no. are stamped on each one. Repor
 
   const sign = async (r: Row, fileId?: string) => {
     if (!sig.fileId) {
-      if (sig.pendingFileId) return alert("Your signature is waiting for Super Admin approval. You can sign once it is approved.");
-      setShowSig(true);
-      return;
+      // maybe approved a moment ago – ask the server before refusing
+      const fresh = await getMySignature();
+      setSig(fresh);
+      if (!fresh.fileId) {
+        if (fresh.pendingFileId) return alert("Your signature is waiting for Super Admin approval. You can sign once it is approved.");
+        setShowSig(true);
+        return;
+      }
     }
     if (r.station !== "VISION_SCREENING" && !r.result?.generated && !r.result?.files.length) return alert("No report file yet. Ask the desk to attach the report.");
     setBusy(key(r));

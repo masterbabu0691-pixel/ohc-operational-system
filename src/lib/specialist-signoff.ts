@@ -301,7 +301,8 @@ export async function readStoredFile(storageKey: string): Promise<Buffer> {
 
 export { stationLabel };
 
-/** Keeps only known tests and real specialist doctors of the matching specialty */
+/** Keeps only known tests and real specialist doctors. Owner 16-12-2026: the admin decides who signs which test –
+ *  one doctor may be allotted PFT, Audio, Vision, X-ray, ECG … whatever their own specialty (it is printed on the report). */
 export async function cleanAssignments(input: Record<string, string> | undefined, allowBlank: boolean): Promise<Record<string, string>> {
   const config = await loadSpecialistConfig();
   const ruleOf = new Map(config.rules.map((r) => [r.station, r]));
@@ -319,7 +320,6 @@ export async function cleanAssignments(input: Record<string, string> | undefined
     }
     const d = docs.find((x) => x.id === userId);
     if (!d || d.role !== "SPECIALIST_DOCTOR") throw new ValidationError("Choose a specialist doctor account.");
-    if (d.specialty !== rule.specialty) throw new ValidationError(`That doctor is not a ${rule.specialty}.`);
     out[station] = userId;
   }
   return out;
