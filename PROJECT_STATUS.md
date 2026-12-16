@@ -166,3 +166,8 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - CRM Billing setup: **Agency-wise split on/off** per client (off = one combined bill; person list still shows each agency). Migration 20261215010000 (CRM only).
 - OHC: **Not attended – agency-wise** list (never checked in) with search + Excel: HR Agencies tab (own company), Coordinator screen (Super Admin / Admin / Camp Coordinator). Demo check: 50 not attended = DB.
 - Kept connected (owner 15-12: no merge). **Client picker**: CRM Clients → "Add from OHC" (creates the CRM client from the OHC company, already linked) + OHC company dropdown in Billing setup (no ids). OHC Admin → **"Open CRM (billing)"** (Super Admin / Admin). New env: CRM side OHC_BASE_URL; OHC side optional CRM_PUBLIC_URL. Test 7/7.
+
+## 16-12-2026 – Specialist sign-off fix (branch fix/specialist-sign from live main, NOT pushed)
+- Live finding (read-only): doctor@ohc.com (CIH) signature approved 15-12 22:00, allotted Atladra PFT / Audio / Vision computerized, 0 sign-offs. Cause: the specialist screen read the signature status only on first open; its live refresh never re-read it, so after approval the open page (installed app) kept saying "waiting for approval". Work-around until pushed: sign out and in.
+- Fix: re-read signature on every refresh and before refusing Sign / Sign all. Admin may allot ANY specialist doctor to any ticked test (one doctor for PFT, Audio, Vision, X-ray, ECG, added desks); matching specialty listed first; the doctor's own specialty is printed.
+- Tests: unit 533, regression 391/391 (specialist flows incl.), demo bug flow 2/2. Atladra Audio: 44 results have no report files yet (not signable until uploaded).
