@@ -172,3 +172,9 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Fix: re-read signature on every refresh and before refusing Sign / Sign all. Admin may allot ANY specialist doctor to any ticked test (one doctor for PFT, Audio, Vision, X-ray, ECG, added desks); matching specialty listed first; the doctor's own specialty is printed.
 - Tests: unit 533, regression 391/391 (specialist flows incl.), demo bug flow 2/2. Atladra Audio: 44 results have no report files yet (not signable until uploaded).
 - Also on fix/specialist-sign (16-12): doctor SEES before signing (nurse vision values + Preview report page for nurse vision and computerized vision); nurse vision listed / required only when values recorded; queue loads in ~2 s (was minutes: per-person queries); professional signature block (no border box). Regression 391/391, demo 6/6.
+
+## 16-12-2026 16:36 IST – Bulk upload: walk-ins / no desk result (branch fix/bulk-unrecorded, NOT pushed)
+- Live problem: people who did PFT / X-ray / Audio on camp day but had no result saved at the desk (walk-ins, test not in their list) were not listed in Bulk Report Upload, so their reports did not attach.
+- Fix: Bulk upload now lists every checked-in person of the camp (waiting · no result yet · already done). A matched report for "no result yet" creates the result (COMPLETE, file linked, desk completed); if the test was not in their list it is added and logged ("Test done on camp day; report added later (bulk upload)"). Existing reports are never overwritten. Desks with required typed values and the lab are excluded.
+- Tests: unit 535, regression 391/391, demo 4 cases 36/36 (walk-in PFT, test-not-in-list Audio, X-ray, Audio).
+- Also ready, not pushed: professional Reports (branch feature/collection-report, demo 11/11).
