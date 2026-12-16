@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 16-12-2026 19:10 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5108f65` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 16-12-2026 21:46 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5108f65` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -195,5 +195,11 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - 309 of 409 results got distance R/L 6/6 + near R/L N6 (only: no spectacles, no eye finding, no values yet); one transaction, 309 audit rows (DIAGNOSTIC_VALUES_BULK_FILLED, old + new values). No doctor / specialist vision sign-offs existed.
 - 100 NOT filled (spectacles and/or findings incl. "LE – no vision", "RE low vision", myopic, presbyopic, pseudophakia) – list for the owner: D:/Vyora-Reports-Silox/Atladra-vision-NOT-filled-16-12-2026.csv (names – never commit).
 
-## 16-12 19:10 – Compact check-in slip (branch feature/instant-slip-print)
+## 16-12 19:10 – Compact check-in slip (LIVE 22a981c)
 - Owner photo: 58 mm printer printed the 80 mm layout broken. New printer layout always 32 columns (58 and 80 mm), UHID double height only, desks in 2 columns, short test names, corner-marked sticker area, no footer. Printed on the owner's USB printer. Unit 556.
+
+## 16-12 21:46 – One-click sign-off + Print centre (branch feature/signoff-print, NOT pushed)
+- **Sign normal reports** (Office Doctor page): ready / manual verify / not ready / signed with reasons; doctor signs all normal ones FIT (remarks empty) through the same rules as a manual sign-off, re-checked on the server; batch audit FITNESS_REVIEW_ONE_CLICK. Minor flags = Super Admin list (add / change / remove; default empty). Exam text = normal only if it is the template text or a plain normal word.
+- **Print centre** (/print-centre, sidebar): client / camp or all / date range / search; Print pending · Printed · Not signed · All; sets per employee in order Summary → Lab → PFT → Audio → X-ray → ECG → Vision → other desks, or chosen parts only; many in one PDF (files of 50); printed = recorded on download (who, when, parts, count). Staff only (HR refused). Report order of the per-employee PDF / camp ZIP changed to the same order.
+- **Live needs migration 0033 (report_prints)** – backup first. (0032 kept for the lab tracker.)
+- Tests: unit 575, regression 391/391, slip 52/52, demo: one-click 7/7, flags + print centre 9/9.
