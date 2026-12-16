@@ -172,3 +172,7 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Fix: re-read signature on every refresh and before refusing Sign / Sign all. Admin may allot ANY specialist doctor to any ticked test (one doctor for PFT, Audio, Vision, X-ray, ECG, added desks); matching specialty listed first; the doctor's own specialty is printed.
 - Tests: unit 533, regression 391/391 (specialist flows incl.), demo bug flow 2/2. Atladra Audio: 44 results have no report files yet (not signable until uploaded).
 - Also on fix/specialist-sign (16-12): doctor SEES before signing (nurse vision values + Preview report page for nurse vision and computerized vision); nurse vision listed / required only when values recorded; queue loads in ~2 s (was minutes: per-person queries); professional signature block (no border box). Regression 391/391, demo 6/6.
+
+## 16-12-2026 – Reports v1: date-wise sample collection (branch feature/collection-report, NOT pushed)
+- /reports (Super Admin, Admin, Coordinator; link on Coordinator screen) + HR dashboard Reports tab (own company). Per camp: day-wise checked in / blood / urine / Zinc etc / other samples / kits / handover; totals needed vs collected; agency-wise per day; phlebotomist-wise (staff only); handover batches (names staff only); not-handed-over and blood-not-collected lists; Excel; one-page letterhead PDF (/print/collection). HR never sees phlebotomist / rider names.
+- Tests: unit 541, regression 391/391, demo 9/9 (counts = DB, HR without names, other company refused). No DB change.
