@@ -1,9 +1,9 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 14-12-2026 18:40 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 16-12-2026 17:17 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
-- **LIVE** = `main` @ `d59d1cb` (pushed 14-12 ~17:20 IST, Vercel "Deployment has completed"), live DB migration **0031** (unchanged since 07-12). Last live backup: `D:/Vyora-Backups/vyora-backup-neondb-2026-12-14T10-23-20.ndjson.gz` (taken before the spectacles fix).
+- **LIVE** = `main` @ `5108f65` (pushed 16-12 evening: professional Reports `/reports` + HR Reports tab, bulk upload walk-in fix, specialist fixes, CRM billing link). Live DB migration **0031** (unchanged). CRM live at https://vyora-careos.vercel.app. Lab tracker ON HOLD (branch feature/lab-tracker, needs 0032).
 - **Camp laptop package** still `v1.1.0-41-ge0dd916` (built before the 14-12 code; rebuild + upload only if the owner asks).
 - **Demo** `D:/ohc-manual-test` on `d59d1cb` (:3000, https gateway :3443 = `<scratchpad>/https/proxy.mjs`), demo DB 0031. "DEMO Annual Health Camp" has the Vision Screening_ Computerized desk + 6 sample results, Ophthalmologist rule, `ophthal@test.vyora.local` / `Demo@1234` assigned; superadmin@test.vyora.local / superadmin@1234.
 
@@ -12,6 +12,12 @@ Ekalbara kit Excel (final) · Atladra report status · spectacles abnormal tag r
 
 ## 15-12: CRM billing Phase A + PDF + Phase B link built (local/demo only) – see PROJECT_STATUS.md bottom
 Local run: embedded PG :5499 (scratchpad crmdb), `node crm.mjs start` (:3100, admin@crm.local / CrmAdmin@2026), `node demo-link-start.mjs` (:3000). Ask owner: Phase C (put CRM online)? GST answer from CA?
+
+## 16-12 (all LIVE)
+Specialist sign-off fixes · professional Reports (date from–to, camp/all, search, card per test/desk incl. added desks, click count → who) · Bulk upload lists all checked-in people; matched report creates missing result (walk-ins / test not in list).
+
+## Open: thermal slip printing (owner 16-12)
+Owner wants slip to print IMMEDIATELY after UHID at reception, no preview, no opening RawBT (like DMart billing). Today: autoPrint → window.print() (dialog) or Android directPrint → RawBT intent (app opens). USB try also showed no print. Questions asked; options: Chrome --kiosk-printing on laptop (no dialog), WebUSB/Web Serial ESC/POS (we already build ESC/POS in slip-escpos.ts), Bluetooth Classic on Android needs RawBT or own app.
 
 ## First thing next session
 1. Ask whether the specialist rules + assignments for Silox Atladra are set on live (PFT → Pulmonologist, Audio → ENT, Vision → Ophthalmologist) and whether the specialists signed with "Sign all ready"; then office doctor sign-off and report delivery.

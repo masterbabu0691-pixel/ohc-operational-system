@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 15-12-2026 evening IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d59d1cb` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 16-12-2026 17:17 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5108f65` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -182,3 +182,6 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Live problem: people who did PFT / X-ray / Audio on camp day but had no result saved at the desk (walk-ins, test not in their list) were not listed in Bulk Report Upload, so their reports did not attach.
 - Fix: Bulk upload now lists every checked-in person of the camp (waiting · no result yet · already done). A matched report for "no result yet" creates the result (COMPLETE, file linked, desk completed); if the test was not in their list it is added and logged ("Test done on camp day; report added later (bulk upload)"). Existing reports are never overwritten. Desks with required typed values and the lab are excluded.
 - Tests: unit 535, regression 391/391, demo: 4 people uploaded OK (walk-in PFT, Audio in list, test-not-in-list Audio, X-ray); final runs 18/18.
+
+## Open 16-12 – thermal slip prints without preview (owner)
+- Wanted: slip prints the moment the UHID is made at reception (like DMart billing) – no print preview, no opening RawBT. Current: browser print dialog, or RawBT app opens on Android. Waiting for owner answers (device, printer connection) before building.
