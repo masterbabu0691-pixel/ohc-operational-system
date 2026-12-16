@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 16-12-2026 18:01 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5108f65` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 16-12-2026 19:10 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5108f65` · database at migration **0031** (no new migrations 08–11 Dec) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (10/11-12-2026):** 517 unit · main e2e 391/391 · tests-per-employee 49/49 · slip-hr 52/52 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -189,3 +189,11 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - App: source `android/vyora-print/` (plain Java, build.sh, no Gradle); tools D:/Vyora-Android-Build; signing key D:/Vyora-Secrets/vyora-print-release.jks (+.pass) – keep, needed for every update. APK at /downloads/vyora-print.apk (login needed).
 - Tests: unit 553 (7 new), regression 391/391, slip 52/52, real app server code driven from Chrome 4/4, APK download (login only) OK. NOT yet tested on a real phone + printer.
 - 16-12 evening: Vyora Print 1.1 (Android 12+ test-print permission bug fixed). **Vyora Print for Windows** (windows/vyora-print, C# with the built-in .NET compiler): USB thermal printer straight from the PC – no driver, no admin; reception tries it first on laptops. Real paper printed on the owner PC (USB 6868:0200) from a demo check-in in 4.3 s. Download public/downloads/vyora-print-pc.zip (Install Vyora Print.cmd adds it to Windows startup). Owner phone test: slips went through the Android print dialog because the client had Print directly OFF (demo clients now ON).
+
+## 16-12 19:10 – LIVE data fix: Silox Atladra computerized vision (owner instruction)
+- Backup first: D:/Vyora-Backups/vyora-backup-neondb-2026-12-16T13-31-10.ndjson.gz.
+- 309 of 409 results got distance R/L 6/6 + near R/L N6 (only: no spectacles, no eye finding, no values yet); one transaction, 309 audit rows (DIAGNOSTIC_VALUES_BULK_FILLED, old + new values). No doctor / specialist vision sign-offs existed.
+- 100 NOT filled (spectacles and/or findings incl. "LE – no vision", "RE low vision", myopic, presbyopic, pseudophakia) – list for the owner: D:/Vyora-Reports-Silox/Atladra-vision-NOT-filled-16-12-2026.csv (names – never commit).
+
+## 16-12 19:10 – Compact check-in slip (branch feature/instant-slip-print)
+- Owner photo: 58 mm printer printed the 80 mm layout broken. New printer layout always 32 columns (58 and 80 mm), UHID double height only, desks in 2 columns, short test names, corner-marked sticker area, no footer. Printed on the owner's USB printer. Unit 556.
