@@ -128,54 +128,59 @@ async function embed(doc: PDFDocument, img: { bytes: Buffer; mime: string } | nu
   return null;
 }
 
+/**
+ * Specialist signature block (owner 16-12-2026: "outside border is too big – make it look like a professional
+ * system sign"). No box: stamp on the left, signature over a thin signature line, name in bold, qualification ·
+ * specialty, Reg. No., company and a small "Digitally signed on …" line. A faint white backing keeps it readable
+ * when it lands on a printed machine report.
+ */
 async function drawBlock(doc: PDFDocument, page: PDFPage, b: SignBlock, position: SignPosition) {
   const { width, height } = page.getSize();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const scale = Math.max(0.6, Math.min(1.4, width / 595)); // A4 width = 595 pt
-  const boxW = 190 * scale;
-  const boxH = 92 * scale;
-  const m = 18 * scale;
-  const x = position.endsWith("left") ? m : position === "bottom-center" ? (width - boxW) / 2 : width - boxW - m;
-  const y = position.startsWith("top") ? height - boxH - m : m;
+  const NAVY = rgb(0, 0.15, 0.26);
+  const INK = rgb(0.12, 0.16, 0.22);
+  const GREY = rgb(0.42, 0.47, 0.54);
+  const preview = /preview/i.test(b.signedOn);
 
-  page.drawRectangle({ x, y, width: boxW, height: boxH, color: rgb(1, 1, 1), opacity: 0.92, borderColor: rgb(0.12, 0.23, 0.37), borderWidth: 0.8 * scale });
-  const pad = 6 * scale;
-  // Stamp (Vyora setting) on the left of the block
-  const stampD = 44 * scale;
-  let textX = x + pad;
-  // Vyora's round stamp: only the image uploaded by Super Admin (never drawn).
   const stampImg = b.stamp.mode === "image" ? await embed(doc, b.stamp.image) : null;
-  if (stampImg) {
-    const sx = x + pad;
-    const sy = y + (boxH - stampD) / 2;
-    page.drawImage(stampImg, { x: sx, y: sy, width: stampD, height: stampD });
-    textX = sx + stampD + pad;
-  }
-  // Signature + text
   const sig = await embed(doc, b.signature);
-  const textW = x + boxW - pad - textX;
-  let ty = y + boxH - pad;
-  if (sig) {
-    const sh = 26 * scale;
-    const sw = Math.min(textW, (sig.width / sig.height) * sh);
-    page.drawImage(sig, { x: textX, y: ty - sh, width: sw, height: sh });
-    ty -= sh + 2 * scale;
-  } else ty -= 6 * scale;
-  const lines: [string, boolean][] = [
-    [b.name, true],
-    [b.qualification ? `${b.qualification} · ${b.specialty}` : b.specialty, false],
-    [`Reg. No: ${b.regNo}`, false],
-    [b.company, false],
-    [`Signed: ${b.signedOn}`, false],
+  const stampD = 50 * scale;
+  const gap = 8 * scale;
+  const colW = 150 * scale; // text column
+  const sigH = 30 * scale;
+  const lines: { t: string; f: typeof font; size: number; color: ReturnType<typeof rgb> }[] = [
+    { t: b.name, f: bold, size: 8.6 * scale, color: NAVY },
+    { t: b.qualification ? `${b.qualification} · ${b.specialty}` : b.specialty, f: font, size: 7 * scale, color: INK },
+    { t: `Reg. No.: ${b.regNo}`, f: font, size: 7 * scale, color: INK },
+    { t: b.company, f: font, size: 7 * scale, color: INK },
+    { t: preview ? b.signedOn : `Digitally signed on ${b.signedOn}`, f: preview ? bold : font, size: 6.2 * scale, color: preview ? rgb(0.75, 0.1, 0.1) : GREY },
   ];
-  const fs = 6.4 * scale;
-  for (const [t, isBold] of lines) {
-    let text = t;
-    const f = isBold ? bold : font;
-    while (text.length > 3 && f.widthOfTextAtSize(text, fs) > textW) text = text.slice(0, -2) + "…";
-    ty -= fs * 1.25;
-    page.drawText(text, { x: textX, y: ty, size: fs, font: f, color: rgb(0.06, 0.09, 0.16) });
+  const textH = lines.reduce((t, l) => t + l.size * 1.32, 0);
+  const blockH = sigH + 3 * scale + textH;
+  const blockW = (stampImg ? stampD + gap : 0) + colW;
+  const m = 26 * scale;
+  const x = position.endsWith("left") ? m : position === "bottom-center" ? (width - blockW) / 2 : width - blockW - m;
+  const y = position.startsWith("top") ? height - blockH - m : m;
+
+  // faint backing only (no border)
+  page.drawRectangle({ x: x - 4 * scale, y: y - 4 * scale, width: blockW + 8 * scale, height: blockH + 8 * scale, color: rgb(1, 1, 1), opacity: 0.85 });
+  if (stampImg) page.drawImage(stampImg, { x, y: y + (blockH - stampD) / 2, width: stampD, height: stampD });
+  const tx = x + (stampImg ? stampD + gap : 0);
+  // signature over the line
+  const lineY = y + textH + 1.5 * scale;
+  if (sig) {
+    const sw = Math.min(colW, (sig.width / sig.height) * sigH);
+    page.drawImage(sig, { x: tx, y: lineY + 1.5 * scale, width: sw, height: sigH });
+  }
+  page.drawLine({ start: { x: tx, y: lineY }, end: { x: tx + colW, y: lineY }, thickness: 0.6 * scale, color: GREY });
+  let ty = lineY;
+  for (const l of lines) {
+    let text = l.t;
+    while (text.length > 3 && l.f.widthOfTextAtSize(text, l.size) > colW) text = text.slice(0, -2) + "…";
+    ty -= l.size * 1.32;
+    page.drawText(text, { x: tx, y: ty + l.size * 0.25, size: l.size, font: l.f, color: l.color });
   }
 }
 
