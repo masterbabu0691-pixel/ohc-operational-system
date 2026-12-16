@@ -1,6 +1,7 @@
 // src/lib/combined-pdf.ts
-// One PDF per employee (owner decision 27-11-2026): the A4 summary, then every report file in order
-// X-Ray, ECG, PFT, Audiometry, Vision (signed page), Lab — the SPECIALIST-SIGNED copy where one exists.
+// One PDF per employee: the A4 summary, then every report file – the SPECIALIST-SIGNED copy where one exists.
+// Order (owner 16-12-2026, print sets): Summary → Lab → PFT → Audio → X-ray → ECG → Vision (incl. vision desks
+// added in settings) → other added desks. A print set may hold only some parts (single page printing).
 // The summary is rendered from the real print page by a headless Edge/Chrome on this computer
 // (CHROME_PATH can point to it); the merge is done with pdf-lib.
 import fs from "fs";
@@ -12,7 +13,21 @@ import JSZip from "jszip";
 import { diagnosticRecords, doctorReviews, employees, files, specialistSignoffs } from "@/db/schema";
 import { getStorage } from "@/lib/storage";
 
-const ORDER = ["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY", "VISION_SCREENING", "PATHOLOGY_LAB"];
+/** Parts of a print set, in print order. */
+export const PRINT_PARTS = ["summary", "lab", "pft", "audio", "xray", "ecg", "vision", "other"] as const;
+export type PrintPart = (typeof PRINT_PARTS)[number];
+
+/** Which part a desk's report belongs to. */
+export function partOfStation(station: string): PrintPart | null {
+  if (station === "PATHOLOGY_LAB") return "lab";
+  if (station === "SPIROMETRY_PFT") return "pft";
+  if (station === "AUDIOMETRY") return "audio";
+  if (station === "CHEST_XRAY") return "xray";
+  if (station === "ECG") return "ecg";
+  if (station === "VISION_SCREENING" || /^DESK_.*VISION/i.test(station)) return "vision";
+  if (station.startsWith("DESK_")) return "other";
+  return null;
+}
 
 export function findBrowser(): string | null {
   const candidates = [
@@ -71,7 +86,7 @@ export async function summaryPdf(browser: Browser, baseUrl: string, cookieHeader
 }
 
 /** Report files for a visit in print order: signed copy if a specialist signed, else the uploads. */
-export async function reportFilesInOrder(employeeId: string, campId: string) {
+export async function reportFilesInOrder(employeeId: string, campId: string, parts?: readonly PrintPart[]) {
   const [recs, signoffs] = await Promise.all([
     db
       .select({ id: diagnosticRecords.id, station: diagnosticRecords.station, createdAt: diagnosticRecords.createdAt })
@@ -83,8 +98,13 @@ export async function reportFilesInOrder(employeeId: string, campId: string) {
   const latest = new Map<string, string>();
   for (const r of recs) if (!latest.has(r.station)) latest.set(r.station, r.id);
   const out: { station: string; fileId: string }[] = [];
-  // Built-in order first, then desks added in settings (their codes start with DESK_).
-  const stations = [...ORDER, ...Array.from(latest.keys()).filter((st) => st.startsWith("DESK_")).sort()];
+  const want = new Set<string>(parts ?? PRINT_PARTS);
+  const stations = Array.from(new Set([...latest.keys(), ...signoffs.map((x) => x.station)]))
+    .filter((st) => {
+      const p = partOfStation(st);
+      return p !== null && want.has(p);
+    })
+    .sort((a, b) => PRINT_PARTS.indexOf(partOfStation(a)!) - PRINT_PARTS.indexOf(partOfStation(b)!) || a.localeCompare(b));
   for (const station of stations) {
     const signed = signoffs.find((s) => s.station === station);
     if (signed?.signedFileId) {
@@ -151,11 +171,13 @@ async function stampWatermark(doc: PDFDocument, text: string) {
   doc.setProducer("Vyora Healthcare OHC");
 }
 
-export async function buildEmployeePdf(summary: Buffer, employeeId: string, campId: string, watermark?: string): Promise<{ pdf: Buffer; reports: number }> {
+export async function buildEmployeePdf(summary: Buffer | null, employeeId: string, campId: string, watermark?: string, parts?: readonly PrintPart[]): Promise<{ pdf: Buffer; reports: number }> {
   const out = await PDFDocument.create();
-  const sum = await PDFDocument.load(summary);
-  (await out.copyPages(sum, sum.getPageIndices())).forEach((p) => out.addPage(p));
-  const list = await reportFilesInOrder(employeeId, campId);
+  if (summary) {
+    const sum = await PDFDocument.load(summary);
+    (await out.copyPages(sum, sum.getPageIndices())).forEach((p) => out.addPage(p));
+  }
+  const list = await reportFilesInOrder(employeeId, campId, parts);
   for (const r of list) {
     try {
       await appendFile(out, r.fileId);

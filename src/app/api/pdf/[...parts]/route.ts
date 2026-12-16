@@ -5,10 +5,12 @@
 //   /api/reports/employee-pdf?camp&employee   -> employee   (login, own client only)
 //   /api/reports/camp-pdfs?camp               -> camp       (login, own client only)
 //   /api/public/report-link/<token>/pdfs      -> report-link/<token>   (client's secure link, no login)
+//   /api/pdf/print-set?camp&ids&parts         -> print-set (print centre, Vyora staff only)
 import { NextResponse } from "next/server";
 import { employeePdf } from "@/lib/pdf-routes/employee";
 import { campPdfs } from "@/lib/pdf-routes/camp";
 import { reportLinkPdfs } from "@/lib/pdf-routes/report-link";
+import { printSetPdf } from "@/lib/pdf-routes/print-set";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -17,6 +19,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ parts: s
   const [kind, token] = (await params).parts ?? [];
   if (kind === "employee") return employeePdf(req);
   if (kind === "camp") return campPdfs(req);
+  if (kind === "print-set") return printSetPdf(req);
   if (kind === "report-link" && token) return reportLinkPdfs(req, token);
   return NextResponse.json({ error: "Not found." }, { status: 404 });
 }

@@ -263,6 +263,9 @@ export const EXCEL_ROLES: readonly Role[] = ["SUPER_ADMIN", "MRD_OFFICER", "CAMP
 /** Who may print summaries / cards (client logins: signed reports of their own client only). */
 export const PRINT_ROLES: readonly Role[] = Array.from(new Set<Role>([...MRD_READ_ROLES, ...SIGNING_DOCTOR_ROLES]));
 
+/** Owner 16-12-2026: print centre (report sets + print status) – Vyora staff only, never client logins. */
+export const PRINT_CENTRE_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "OFFICE_DOCTOR", "MRD_OFFICER"];
+
 /** Phase 3C (owner decision 26-11-2026): who may edit the standard "normal" templates. */
 export const TEMPLATE_EDIT_ROLES: readonly Role[] = ["SUPER_ADMIN", "OFFICE_DOCTOR"];
 
@@ -291,6 +294,7 @@ const ALL_PAGES = [
   "/shifts",
   "/camps/converter",
   "/reports",
+  "/print-centre",
 ];
 
 /** Ordered: the first entry is the role's landing page. */
@@ -310,10 +314,10 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
     "/exit",
     "/print",
     "/desk",
-    "/shifts", "/camps/converter", "/reports",
+    "/shifts", "/camps/converter", "/reports", "/print-centre",
   ],
   FIELD_DOCTOR: ["/doctor/field", "/diagnostics", "/desk", "/shifts", "/camps/converter"],
-  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print", "/shifts", "/camps/converter"],
+  OFFICE_DOCTOR: ["/doctor/office", "/diagnostics", "/lab", "/mrd", "/templates", "/print", "/shifts", "/camps/converter", "/print-centre"],
   DOCTOR_EXAMINER: ["/doctor", "/diagnostics", "/lab", "/mrd", "/print", "/shifts", "/camps/converter"],
   NURSE: ["/nurse", "/desk", "/shifts", "/camps/converter", "/diagnostics", "/phlebotomy", "/lab", "/exit"],
   RECEPTIONIST: ["/reception", "/camps", "/exit", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/phlebotomy", "/lab"],
@@ -321,7 +325,7 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
   PHLEBOTOMIST: ["/phlebotomy", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/exit"],
   LAB_TECHNICIAN: ["/lab", "/phlebotomy", "/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/exit"],
   DIAGNOSTIC_TECHNICIAN: ["/diagnostics", "/desk", "/shifts", "/camps/converter", "/nurse", "/phlebotomy", "/lab", "/exit"],
-  MRD_OFFICER: ["/mrd", "/print", "/shifts", "/camps/converter"],
+  MRD_OFFICER: ["/mrd", "/print", "/shifts", "/camps/converter", "/print-centre"],
   // Client logins land on their own HR dashboard (owner 02-12-2026); MRD list stays available.
   CLIENT_HR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter", "/reports"],
   CLIENT_COORDINATOR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter", "/reports"],

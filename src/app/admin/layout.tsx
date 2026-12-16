@@ -32,6 +32,7 @@ import {
   Settings,
   ChevronDown,
   Upload,
+  Printer,
 } from "lucide-react";
 import { getCurrentUserSummary, logoutUser } from "@/actions/auth-actions";
 import { canAccessPath } from "@/lib/policy";
@@ -81,6 +82,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Bulk Report Upload", href: "/admin/bulk-reports", icon: Upload, color: "text-emerald-300", adminOnly: true },
     { title: "Review & Sign-Off", href: "/doctor/office", icon: CheckSquare, color: "text-slate-300" },
     { title: "Client Reports (MRD)", href: "/mrd", icon: TrendingUp, color: "text-rose-400" },
+    { title: "Print Centre", href: "/print-centre", icon: Printer, color: "text-emerald-300" },
     { title: "Camp Coordinator", href: "/coordinator", icon: ShieldAlert, color: "text-amber-400" },
     { title: "Exit Desk", href: "/exit", icon: LogOut, color: "text-rose-300" },
     // Owner 05-12-2026: settings / CMS pages together under one "Settings" heading in the menu.

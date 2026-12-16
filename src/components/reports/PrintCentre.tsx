@@ -1,0 +1,259 @@
+"use client";
+// Print centre (owner 16-12-2026): print signed reports as SETS per employee (Summary → Lab → PFT → Audio → X-ray →
+// ECG → Vision → other desks) or only chosen parts (single page), many employees in one PDF; status shows who is
+// still "print pending". Filters like every report: client, camp or all camps, camp day from–to, search.
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers } from "lucide-react";
+import { getPrintCentreList, getPrintCentreOptions } from "@/actions/print-centre-actions";
+
+type Options = Awaited<ReturnType<typeof getPrintCentreOptions>>;
+type Row = Awaited<ReturnType<typeof getPrintCentreList>>["rows"][number];
+type Tab = "all" | "pending" | "printed" | "not_signed";
+
+const PARTS: { key: string; label: string }[] = [
+  { key: "summary", label: "Summary" },
+  { key: "lab", label: "Lab report" },
+  { key: "pft", label: "PFT" },
+  { key: "audio", label: "Audio" },
+  { key: "xray", label: "X-ray" },
+  { key: "ecg", label: "ECG" },
+  { key: "vision", label: "Vision" },
+  { key: "other", label: "Other desks" },
+];
+const PER_REQUEST = 10; // server builds 10 sets per request
+const PER_FILE = 50; // one PDF holds up to 50 employees' sets
+
+export function PrintCentre() {
+  const [opts, setOpts] = useState<Options | null>(null);
+  const [clientId, setClientId] = useState("");
+  const [campId, setCampId] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [search, setSearch] = useState("");
+  const [applied, setApplied] = useState({ clientId: "", campId: "", from: "", to: "", search: "" });
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState<Tab>("pending");
+  const [parts, setParts] = useState<Set<string>>(new Set(PARTS.map((p) => p.key)));
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [progress, setProgress] = useState<{ done: number; total: number; note: string } | null>(null);
+
+  useEffect(() => {
+    getPrintCentreOptions().then(setOpts);
+  }, []);
+  const load = useCallback(async () => {
+    setRows(null);
+    setError("");
+    const r = await getPrintCentreList({ clientId: applied.clientId || null, campId: applied.campId || null, from: applied.from || null, to: applied.to || null, search: applied.search || null });
+    if (!r.success) setError(r.error);
+    setRows(r.rows);
+    setPicked(new Set());
+  }, [applied]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const camps = useMemo(() => opts?.camps ?? [], [opts]);
+  const clients = useMemo(() => Array.from(new Map(camps.map((c) => [c.clientId, c.client])).entries()).sort((a, b) => a[1].localeCompare(b[1])), [camps]);
+  const all = useMemo(() => rows ?? [], [rows]);
+  const counts = useMemo(() => ({ all: all.length, pending: all.filter((r) => r.status === "pending").length, printed: all.filter((r) => r.status === "printed").length, not_signed: all.filter((r) => r.status === "not_signed").length }), [all]);
+  const shown = useMemo(() => all.filter((r) => tab === "all" || r.status === tab), [all, tab]);
+  const printable = shown.filter((r) => r.status !== "not_signed");
+  const chosen = all.filter((r) => picked.has(r.employeeId) && r.status !== "not_signed");
+  const multiCamp = new Set(all.map((r) => r.campId)).size > 1;
+
+  const apply = () => setApplied({ clientId, campId, from, to, search });
+
+  /** Builds the PDF(s) for these employees: requests of 10 per camp, merged in the browser, files of 50. */
+  const printRows = async (list: Row[]) => {
+    if (!list.length) return;
+    const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
+    if (!partList.length) return alert("Choose at least one part to print.");
+    const { PDFDocument } = await import("pdf-lib");
+    const files: { name: string; bytes: Uint8Array }[] = [];
+    setProgress({ done: 0, total: list.length, note: "" });
+    let done = 0;
+    let skipped = 0;
+    for (let f = 0; f < list.length; f += PER_FILE) {
+      const chunk = list.slice(f, f + PER_FILE);
+      const merged = await PDFDocument.create();
+      const byCamp = new Map<string, Row[]>();
+      chunk.forEach((r) => byCamp.set(r.campId, [...(byCamp.get(r.campId) ?? []), r]));
+      for (const [camp, people] of byCamp) {
+        for (let i = 0; i < people.length; i += PER_REQUEST) {
+          const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
+          const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}`);
+          if (res.ok) {
+            const doc = await PDFDocument.load(await res.arrayBuffer());
+            (await merged.copyPages(doc, doc.getPageIndices())).forEach((p) => merged.addPage(p));
+            skipped += Number(res.headers.get("X-Skipped") || 0);
+          } else {
+            skipped += ids.length;
+            const msg = await res.json().catch(() => ({ error: "Could not build the PDF." }));
+            setProgress((p) => (p ? { ...p, note: msg.error } : p));
+          }
+          done += ids.length;
+          setProgress((p) => (p ? { ...p, done } : p));
+        }
+      }
+      if (merged.getPageCount()) files.push({ name: `Vyora_report_sets_${f + 1}-${f + chunk.length}.pdf`, bytes: await merged.save() });
+    }
+    for (const file of files) {
+      const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: "application/pdf" }));
+      if (files.length === 1) window.open(url, "_blank");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    setProgress((p) => (p ? { ...p, note: `${files.length} file${files.length === 1 ? "" : "s"} ready${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
+    await load();
+  };
+
+  const sel = "px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm";
+  const tabs: { key: Tab; label: string; icon: React.ReactNode; tone: string }[] = [
+    { key: "pending", label: "Print pending", icon: <Clock className="w-4 h-4" />, tone: "text-amber-700 border-amber-300 bg-amber-50" },
+    { key: "printed", label: "Printed", icon: <CheckCircle2 className="w-4 h-4" />, tone: "text-emerald-700 border-emerald-300 bg-emerald-50" },
+    { key: "not_signed", label: "Not signed yet", icon: <FileWarning className="w-4 h-4" />, tone: "text-slate-700 border-slate-300 bg-slate-50" },
+    { key: "all", label: "All", icon: <Layers className="w-4 h-4" />, tone: "text-[#002642] border-slate-300 bg-white" },
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-end gap-2">
+        <label className="space-y-1">
+          <span className="block text-[11px] font-bold text-slate-500">Client</span>
+          <select value={clientId} onChange={(e) => { setClientId(e.target.value); setCampId(""); }} className={sel}>
+            <option value="">All clients</option>
+            {clients.map(([id, n]) => (
+              <option key={id} value={id}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1">
+          <span className="block text-[11px] font-bold text-slate-500">Camp</span>
+          <select value={campId} onChange={(e) => setCampId(e.target.value)} className={sel}>
+            <option value="">All camps</option>
+            {camps.filter((c) => !clientId || c.clientId === clientId).map((c) => (
+              <option key={c.id} value={c.id}>{c.client} · {c.name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1">
+          <span className="block text-[11px] font-bold text-slate-500">Camp day from</span>
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={sel} />
+        </label>
+        <label className="space-y-1">
+          <span className="block text-[11px] font-bold text-slate-500">to</span>
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={sel} />
+        </label>
+        <label className="space-y-1 flex-1 min-w-[200px]">
+          <span className="block text-[11px] font-bold text-slate-500">Search</span>
+          <span className="relative block">
+            <Search className="w-4 h-4 absolute left-2.5 top-2.5 text-slate-400" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && apply()} placeholder="Name, emp code, UHID, agency" className={`${sel} w-full pl-8`} />
+          </span>
+        </label>
+        <button onClick={apply} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Apply</button>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {tabs.map((t) => (
+          <button key={t.key} onClick={() => setTab(t.key)} className={`text-left border rounded-xl px-3 py-2 ${t.tone} ${tab === t.key ? "ring-2 ring-[#002642]/30" : "opacity-80 hover:opacity-100"}`}>
+            <div className="flex items-center gap-1.5 text-xs font-bold">{t.icon}{t.label}</div>
+            <div className="text-2xl font-black">{rows ? counts[t.key] : "…"}</div>
+          </button>
+        ))}
+      </div>
+
+      <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="font-bold text-slate-700">Print:</span>
+          {PARTS.map((p) => (
+            <label key={p.key} className="inline-flex items-center gap-1">
+              <input type="checkbox" checked={parts.has(p.key)} onChange={(e) => { const n = new Set(parts); if (e.target.checked) n.add(p.key); else n.delete(p.key); setParts(n); }} />
+              {p.label}
+            </label>
+          ))}
+          <button onClick={() => setParts(new Set(PARTS.map((p) => p.key)))} className="underline text-[#008C8C]">Full set</button>
+          <span className="text-slate-400">Untick parts to print a single page (e.g. only the summary).</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={() => printRows(chosen)} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5">
+            <Printer className="w-4 h-4" /> Print selected ({chosen.length})
+          </button>
+          {progress && (
+            <span className="text-xs text-slate-600 inline-flex items-center gap-2">
+              {progress.done < progress.total && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {progress.done} / {progress.total} {progress.note}
+            </span>
+          )}
+        </div>
+        {error && <div className="text-sm text-rose-700">{error}</div>}
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-slate-500 border-b">
+                <th className="py-1.5 w-8">
+                  <input type="checkbox" checked={printable.length > 0 && printable.every((r) => picked.has(r.employeeId))} onChange={(e) => { const n = new Set(picked); printable.forEach((r) => (e.target.checked ? n.add(r.employeeId) : n.delete(r.employeeId))); setPicked(n); }} />
+                </th>
+                {multiCamp && <th>Camp</th>}
+                <th>UHID</th>
+                <th>Emp code</th>
+                <th>Name</th>
+                <th>Agency</th>
+                <th>Camp day</th>
+                <th>Signed</th>
+                <th>Print status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {!rows && (
+                <tr>
+                  <td colSpan={10} className="py-8 text-center text-slate-400"><Loader2 className="w-4 h-4 animate-spin inline" /> Loading…</td>
+                </tr>
+              )}
+              {shown.map((r) => (
+                <tr key={r.employeeId} className="border-b border-slate-100">
+                  <td className="py-1.5">
+                    <input type="checkbox" disabled={r.status === "not_signed"} checked={picked.has(r.employeeId)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(r.employeeId); else n.delete(r.employeeId); setPicked(n); }} />
+                  </td>
+                  {multiCamp && <td className="text-slate-500">{r.camp}</td>}
+                  <td className="font-mono">{r.uhid}</td>
+                  <td>{r.empCode}</td>
+                  <td className="font-semibold">{r.name}</td>
+                  <td className="text-slate-500">{r.agency}</td>
+                  <td>{r.day}</td>
+                  <td>{r.signedAt || <span className="text-slate-400">Not signed</span>}</td>
+                  <td>
+                    {r.status === "printed" ? (
+                      <span className="text-emerald-700" title={`Last: ${r.lastParts.join(", ")}`}>Printed{r.printCount > 1 ? ` ×${r.printCount}` : ""} · {r.lastPrintedAt} · {r.lastPrintedBy}</span>
+                    ) : r.status === "pending" ? (
+                      <span className="text-amber-700 font-semibold">Print pending</span>
+                    ) : (
+                      <span className="text-slate-400">–</span>
+                    )}
+                  </td>
+                  <td className="text-right">
+                    {r.status !== "not_signed" && (
+                      <button onClick={() => printRows([r])} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1">
+                        <Printer className="w-3 h-3" /> Print
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {rows && !shown.length && (
+                <tr>
+                  <td colSpan={10} className="py-8 text-center text-slate-400">Nobody here.</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

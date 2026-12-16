@@ -990,3 +990,18 @@ export const employeeDetailRequests = pgTable(
   },
   (t) => ({ statusIdx: index("employee_detail_requests_status_idx").on(t.status, t.clientId) })
 );
+
+// 0033 (owner 16-12-2026): print centre – each print / download of a report set or single part.
+export const reportPrints = pgTable(
+  "report_prints",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    parts: jsonb("parts").$type<string[]>().default([]).notNull(),
+    printedById: text("printed_by_id").notNull(),
+    printedByName: text("printed_by_name").notNull(),
+    printedAt: timestamp("printed_at").defaultNow().notNull(),
+  },
+  (t) => [index("report_prints_camp_idx").on(t.campId, t.employeeId)],
+);

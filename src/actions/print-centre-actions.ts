@@ -1,0 +1,71 @@
+// src/actions/print-centre-actions.ts
+// Print centre (owner 16-12-2026): signed reports to print as sets, and who is still "print pending".
+// Filters as every report (client, camp or all camps, camp-day from–to, search). Vyora staff only.
+"use server";
+
+import { sql } from "drizzle-orm";
+import { db } from "@/db";
+import { requireUser } from "@/lib/authz";
+import { toActionError } from "@/lib/action-errors";
+import { PRINT_CENTRE_ROLES } from "@/lib/policy";
+import { employeeFilterSql, scopeCamps, visibleReportCamps, type ReportFilters } from "@/lib/report-scope";
+
+export async function getPrintCentreOptions() {
+  try {
+    const user = await requireUser(PRINT_CENTRE_ROLES);
+    const camps = await visibleReportCamps(user);
+    return { success: true as const, camps };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err), camps: [] };
+  }
+}
+
+export type PrintStatus = "not_signed" | "pending" | "printed";
+
+export async function getPrintCentreList(f: ReportFilters) {
+  try {
+    const user = await requireUser(PRINT_CENTRE_ROLES);
+    const camps = await scopeCamps(user, f);
+    if (!camps.length) return { success: true as const, rows: [] };
+    const campName = new Map(camps.map((c) => [c.id, `${c.client} · ${c.name}`]));
+    const res = await db.execute(sql`
+      select e.id, e.camp_id, e.uhid, e.emp_code, e.full_name, a.name as agency,
+        to_char((coalesce(e.checked_in_at, e.samples_collected_at) at time zone 'UTC' at time zone 'Asia/Kolkata')::date, 'DD-MM-YYYY') as day,
+        coalesce(r.is_signed, false) as signed, r.fitness_status, to_char(r.signed_at at time zone 'UTC' at time zone 'Asia/Kolkata', 'DD-MM-YYYY HH24:MI') as signed_at,
+        p.cnt, p.last_at, p.last_by, p.last_parts
+      from employees e
+      left join agencies a on a.id = e.agency_id
+      left join doctor_reviews r on r.employee_id = e.id
+      left join lateral (
+        select count(*)::int as cnt,
+          to_char(max(rp.printed_at) at time zone 'UTC' at time zone 'Asia/Kolkata', 'DD-MM-YYYY HH24:MI') as last_at,
+          (select rp2.printed_by_name from report_prints rp2 where rp2.employee_id = e.id and rp2.camp_id = e.camp_id order by rp2.printed_at desc limit 1) as last_by,
+          (select rp3.parts from report_prints rp3 where rp3.employee_id = e.id and rp3.camp_id = e.camp_id order by rp3.printed_at desc limit 1) as last_parts
+        from report_prints rp where rp.employee_id = e.id and rp.camp_id = e.camp_id
+      ) p on true
+      where ${employeeFilterSql(camps.map((c) => c.id), f)}
+      order by e.camp_id, e.uhid
+      limit 5000`);
+    type Raw = { id: string; camp_id: string; uhid: string; emp_code: string; full_name: string; agency: string | null; day: string | null; signed: boolean; fitness_status: string | null; signed_at: string | null; cnt: number | null; last_at: string | null; last_by: string | null; last_parts: string[] | null };
+    const rows = (((res as unknown as { rows?: Raw[] }).rows ?? (res as unknown as Raw[])) as Raw[]).map((r) => ({
+      employeeId: r.id,
+      campId: r.camp_id,
+      camp: campName.get(r.camp_id) ?? "",
+      uhid: r.uhid,
+      empCode: r.emp_code,
+      name: r.full_name,
+      agency: r.agency ?? "",
+      day: r.day ?? "",
+      signedAt: r.signed_at ?? "",
+      fitness: r.fitness_status ?? "",
+      printCount: Number(r.cnt ?? 0),
+      lastPrintedAt: r.last_at ?? "",
+      lastPrintedBy: r.last_by ?? "",
+      lastParts: r.last_parts ?? [],
+      status: (!r.signed ? "not_signed" : Number(r.cnt ?? 0) > 0 ? "printed" : "pending") as PrintStatus,
+    }));
+    return { success: true as const, rows };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err), rows: [] };
+  }
+}
