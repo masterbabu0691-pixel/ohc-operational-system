@@ -464,6 +464,9 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                         ) : (
                           "–"
                         )}
+                        {it.state === "ready" && !lab && it.chosen && pending.find((p) => p.employeeId === it.chosen)?.state === "none" && (
+                          <div className="mt-1 text-[11px] text-amber-700">No result saved at the desk yet – it will be created from this report.</div>
+                        )}
                       </td>
                       <td className="py-2 px-2">
                         <span className={`px-2 py-0.5 rounded-full font-bold whitespace-nowrap ${st.tone}`}>{st.label}</span>
