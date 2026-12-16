@@ -1,11 +1,11 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 16-12-2026 17:17 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 16-12-2026 21:59 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
-- **LIVE** = `main` @ `5108f65` (pushed 16-12 evening: professional Reports `/reports` + HR Reports tab, bulk upload walk-in fix, specialist fixes, CRM billing link). Live DB migration **0031** (unchanged). CRM live at https://vyora-careos.vercel.app. Lab tracker ON HOLD (branch feature/lab-tracker, needs 0032).
+- **LIVE** = `main` @ `b3d02d8` (pushed 16-12 late night). Live DB migration **0033** (report_prints; 0032 reserved for the lab tracker). Last live backup: `D:/Vyora-Backups/vyora-backup-neondb-2026-12-16T16-24-51.ndjson.gz`. CRM live at https://vyora-careos.vercel.app. Lab tracker ON HOLD (branch feature/lab-tracker).
 - **Camp laptop package** still `v1.1.0-41-ge0dd916` (built before the 14-12 code; rebuild + upload only if the owner asks).
-- **Demo** `D:/ohc-manual-test` on `d59d1cb` (:3000, https gateway :3443 = `<scratchpad>/https/proxy.mjs`), demo DB 0031. "DEMO Annual Health Camp" has the Vision Screening_ Computerized desk + 6 sample results, Ophthalmologist rule, `ophthal@test.vyora.local` / `Demo@1234` assigned; superadmin@test.vyora.local / superadmin@1234.
+- **Demo** `D:/ohc-manual-test` on `3d8af74` (= live code), demo DB 0031 + 0033; :3000, phone link https://<PC-IP>:3443 (`<scratchpad>/https/proxy.mjs`). Logins: superadmin@test.vyora.local / superadmin@1234 · officedoctor@test.vyora.local / Demo@1234 · hr-steel@test.vyora.local / Demo@1234. All demo clients have slip "Print directly" ON.
 
 ## Done 12–14-12 (see PROJECT_STATUS.md)
 Ekalbara kit Excel (final) · Atladra report status · spectacles abnormal tag removed on live (253 records) · auto ophthal report page for added desks · "Sign all ready" bulk sign for specialists.
@@ -14,15 +14,17 @@ Ekalbara kit Excel (final) · Atladra report status · spectacles abnormal tag r
 Local run: embedded PG :5499 (scratchpad crmdb), `node crm.mjs start` (:3100, admin@crm.local / CrmAdmin@2026), `node demo-link-start.mjs` (:3000). Ask owner: Phase C (put CRM online)? GST answer from CA?
 
 ## 16-12 (all LIVE)
-Specialist sign-off fixes · professional Reports (date from–to, camp/all, search, card per test/desk incl. added desks, click count → who) · Bulk upload lists all checked-in people; matched report creates missing result (walk-ins / test not in list).
-
-## Thermal slip printing (16-12) – branch feature/instant-slip-print, NOT pushed
-Built + tested on PC: Vyora Print Android app (Bluetooth) + USB WebUSB + RawBT fallback; APK /downloads/vyora-print.apk. Needs owner phone+printer test after push. See PROJECT_STATUS.md bottom.
+- Specialist sign-off fixes · professional Reports (/reports) · Bulk upload lists all checked-in people (walk-ins / test not in list get their result created).
+- **Instant check-in slip**: Vyora Print app – Android (Bluetooth, /downloads/vyora-print.apk v1.1) and Windows (USB, no driver, /downloads/vyora-print-pc.zip); phone USB via WebUSB; RawBT last. Needs client slip setting **"Print directly" ON** (most live clients OFF – owner to switch on or ask for default ON). **Compact 32-column slip** (prints cleanly on 58 and 80 mm). Signing key D:/Vyora-Secrets/vyora-print-release.jks (+.pass) – never lose.
+- **Silox Atladra computerized vision** (live data fix): 309 filled 6/6 6/6 N6 N6; 100 held (spectacles / findings incl. no vision, low vision) – list D:/Vyora-Reports-Silox/Atladra-vision-NOT-filled-16-12-2026.csv; owner to decide.
+- **One-click sign-off** (Office Doctor → "Sign normal reports"): FIT, remarks empty, same rules as manual; minor flags = Super Admin list (empty by default).
+- **Print centre** (/print-centre): sets Summary → Lab → PFT → Audio → X-ray → ECG → Vision → other desks or single parts, many in one PDF; Print pending / Printed / Not signed; staff only.
 
 ## First thing next session
-1. Ask whether the specialist rules + assignments for Silox Atladra are set on live (PFT → Pulmonologist, Audio → ENT, Vision → Ophthalmologist) and whether the specialists signed with "Sign all ready"; then office doctor sign-off and report delivery.
-2. Printing: owner has a Helett pocketPOS Lite; slips needed system → RawBT by hand. Check RawBT direct-print setting / device pairing.
-3. Ekalbara: 3 kits unknown (EAAS213, EPJC009, WALKIN-F1EVK) + "please check" rows – owner fixes via Coordinator Unlock.
+1. Ask how the live check went: one-click sign-off counts, minor flags chosen, print centre (print pending), phone/PC slip printing with Print directly ON.
+2. Atladra: decision on the 100 held vision records; specialist sign-offs, then one-click office sign-off and print sets.
+3. "Vyora Reception (direct print).cmd" was edited locally (camp laptop now opens the LIVE site) – not by Claude, not pushed; ask the owner if intended.
+4. Ekalbara: 3 kits unknown (EAAS213, EPJC009, WALKIN-F1EVK) + "please check" rows – owner fixes via Coordinator Unlock.
 
 ## Open ideas (not built, only offered)
 - Phlebotomy scanner: refuse / auto-correct 12-digit camera mis-reads.
