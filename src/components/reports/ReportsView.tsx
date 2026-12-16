@@ -35,10 +35,8 @@ export function ReportsView({ initialCampId }: { initialCampId?: string }) {
   const scopeLabel = campName ? `${campName.client} · ${campName.name}` : f.clientId ? `${opts?.clients.find((c) => c.id === f.clientId)?.name ?? ""} · all camps` : "All camps";
   const apply = () => setF({ ...draft, search: (draft.search ?? "").trim() });
   const reset = () => { const n = { campId: "" }; setDraft(n); setF(n); };
-  const pickCamp = (id: string) => {
-    const c = opts?.camps.find((x) => x.id === id);
-    setDraft((d) => ({ ...d, campId: id, from: c ? c.startDate : d.from, to: c ? c.endDate : d.to }));
-  };
+  // choosing a camp keeps the date range as it is (empty = every day the camp actually ran – camps often run past their planned dates)
+  const pickCamp = (id: string) => setDraft((d) => ({ ...d, campId: id }));
 
   return (
     <div className="space-y-4 text-xs">
