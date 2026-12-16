@@ -178,6 +178,7 @@ export default function CampCoordinatorPage() {
             <LiveStationBoard campId={selectedCampId} />
             <ShiftMonitor campId={selectedCampId} />
             <CampStaffPanel campId={selectedCampId} />
+            <a href="/reports" className="block bg-white border border-slate-200 rounded-2xl p-4 text-xs font-bold text-[#002642] hover:bg-slate-50">📊 Reports – date-wise sample collection (blood, urine, Zinc, kits, handover) with Excel / PDF →</a>
             <NotAttendedPanel campId={selectedCampId} />
             <CampCompletionPanel campId={selectedCampId} />
             <SendToBillingPanel campId={selectedCampId} />

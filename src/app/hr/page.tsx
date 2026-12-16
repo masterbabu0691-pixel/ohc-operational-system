@@ -32,6 +32,7 @@ import { ShiftMonitor } from "@/components/shared/ShiftMonitor";
 import { CampZipButtons } from "@/components/shared/CampZipButtons";
 import { HrEditEmployeeButton } from "@/components/hr/HrEditEmployeeButton";
 import { BillingSection } from "@/components/hr/BillingSection";
+import { CollectionReport } from "@/components/reports/CollectionReport";
 import { getBillingLinkStatus } from "@/actions/billing-actions";
 import { NotAttendedPanel } from "@/components/shared/NotAttendedPanel";
 import { listEmployeeDetailRequests } from "@/actions/hr-edit-actions";
@@ -41,7 +42,7 @@ type Dash = Extract<Awaited<ReturnType<typeof getHrDashboard>>, { clientList: un
 type Emp = Awaited<ReturnType<typeof getHrEmployees>>["rows"][number];
 type Contact = NonNullable<Awaited<ReturnType<typeof getVyoraContact>>>;
 type Msg = Awaited<ReturnType<typeof getMyHrMessages>>[number];
-type Section = "overview" | "employees" | "agencies" | "shifts" | "followups" | "downloads" | "billing" | "contact";
+type Section = "overview" | "employees" | "agencies" | "shifts" | "followups" | "downloads" | "reports" | "billing" | "contact";
 type Progress = Awaited<ReturnType<typeof getHrProgress>>;
 
 const FIT_LABEL: Record<string, string> = { FIT: "Fit", FIT_WITH_CONDITION: "Fit with condition", TEMPORARILY_UNFIT_FOLLOW_UP: "Follow-up", UNFIT: "Unfit" };
@@ -121,6 +122,7 @@ export default function HrDashboardPage() {
     { key: "shifts", label: "Shifts", icon: Clock3 },
     ...(hidden ? [] : [{ key: "followups" as Section, label: "Follow-ups", icon: Stethoscope }]),
     { key: "downloads", label: "Downloads", icon: Download },
+    { key: "reports", label: "Reports", icon: BarChart3 },
     ...(billingOn ? [{ key: "billing" as Section, label: "Billing", icon: Receipt }] : []),
     { key: "contact", label: "Contact Vyora", icon: MessageCircle },
   ];
@@ -299,6 +301,7 @@ export default function HrDashboardPage() {
             ))}
           {dash?.client && section === "followups" && !hidden && <FollowUpsSection dash={dash} />}
           {dash?.client && section === "downloads" && <DownloadsSection dash={dash} campId={campId} setCampId={setCampId} />}
+          {dash?.client && section === "reports" && <CollectionReport fixedCampId={campId || undefined} />}
           {dash?.client && section === "billing" && <BillingSection clientId={clientId} canDispute={!isAdmin} />}
           {section === "contact" && <ContactSection contact={contact} canMessage={!isAdmin} campId={campId} />}
 
