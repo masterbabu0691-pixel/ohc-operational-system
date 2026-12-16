@@ -320,11 +320,17 @@ Your signature, name, degree and registration no. are stamped on each one. Repor
                     </tbody>
                   </table>
                   <div className="text-[11px] text-slate-500">A signed report page is made from these values when you sign{open.result.files.length ? "; the machine reading below is attached behind it." : "."}</div>
+                  <a
+                    href={`/api/specialist/preview?campId=${encodeURIComponent(open.campId)}&employeeId=${encodeURIComponent(open.employeeId)}&station=${encodeURIComponent(open.station)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block mt-1 px-3 py-1.5 rounded-lg border border-[#002642] text-[#002642] text-xs font-black"
+                  >
+                    👁 Preview the report page (before signing)
+                  </a>
                 </div>
               )}
-              {open.station === "VISION_SCREENING" ? (
-                <div className="text-xs text-slate-600 bg-white border rounded-xl p-3">Vision values recorded by the nurse; a signed vision report is generated when you sign.</div>
-              ) : open.result?.files.length ? (
+              {open.station === "VISION_SCREENING" ? null : open.result?.files.length ? (
                 <>
                   {open.result.files.length > 1 && (
                     <div className="flex flex-wrap gap-1">

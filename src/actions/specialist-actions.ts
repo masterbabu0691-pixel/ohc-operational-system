@@ -20,20 +20,14 @@ import {
   isAssignedSpecialist,
   latestResultFiles,
   readStoredFile,
-  stampReport,
-  visionReportPdf,
-  deskReportPdf,
   deskReportRows,
   type SignBlock,
 } from "@/lib/specialist-signoff";
 import { loadSiteSettings } from "@/lib/site-settings";
 import { loadDesk } from "@/lib/desk-store";
+import { buildSpecialistReport, deskReportTitle, hasNurseVision, nurseVisionRows } from "@/lib/specialist-report";
 
 /** "Vision Screening_ Computerized" → "VISION SCREENING REPORT (OPHTHALMIC)"; other desks: "<NAME> REPORT". */
-function deskReportTitle(name: string): string {
-  const clean = name.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().toUpperCase();
-  return /VISION|EYE|OPHTHAL/.test(clean) ? "VISION SCREENING REPORT (OPHTHALMIC)" : `${clean} REPORT`;
-}
 import { getStorage, sha256Hex, storageKeyFor } from "@/lib/storage";
 import { indiaDate, printDate } from "@/lib/validity";
 
@@ -125,7 +119,11 @@ export async function getSpecialistQueue() {
     const rows = [];
     for (const m of mine) {
       const emps = await db
-        .select({ id: employees.id, name: employees.fullName, uhid: employees.uhid, empCode: employees.empCode })
+        .select({
+          id: employees.id, name: employees.fullName, uhid: employees.uhid, empCode: employees.empCode,
+          nurseVisionDistanceRight: employees.nurseVisionDistanceRight, nurseVisionDistanceLeft: employees.nurseVisionDistanceLeft,
+          nurseVisionNearRight: employees.nurseVisionNearRight, nurseVisionNearLeft: employees.nurseVisionNearLeft, nurseColorVision: employees.nurseColorVision,
+        })
         .from(employees)
         .where(and(eq(employees.campId, m.campId), eq(employees.checkInStatus, "CHECKED_IN")));
       const signed = await db
@@ -139,7 +137,12 @@ export async function getSpecialistQueue() {
           /** owner 14-12-2026: added desks – a report page is generated from these values when signing */
           generated?: { title: string; rows: { label: string; value: string; abnormal: boolean }[] };
         } | null = null;
-        if (m.station !== "VISION_SCREENING") {
+        if (m.station === "VISION_SCREENING") {
+          // owner 16-12-2026: the doctor sees the nurse's values before signing; people without any value are not listed
+          const rows = nurseVisionRows(e);
+          if (!hasNurseVision(rows)) continue;
+          result = { findings: null, isAbnormal: rows.some((r) => r.abnormal), reportStatus: "COMPLETE", files: [], generated: { title: "VISION SCREENING REPORT", rows } };
+        } else {
           const r = await latestResultFiles(e.id, m.campId, m.station);
           if (!r.record) continue; // test not done for this employee
           const desk = m.station.startsWith("DESK_") ? await loadDesk(m.station) : undefined;
@@ -200,59 +203,10 @@ export async function signSpecialistReport(params: { employeeId: string; campId:
       stamp: { mode: site.stampMode, text: site.stampText, image: stampImg ? { bytes: await readStoredFile(stampImg.storageKey), mime: stampImg.mimeType } : null },
     };
 
-    let signed: Buffer;
-    let sourceFileId: string | null = null;
-    if (params.station === "VISION_SCREENING") {
-      signed = await visionReportPdf(
-        {
-          name: emp.fullName,
-          uhid: emp.uhid,
-          empCode: emp.empCode,
-          date: printDate(indiaDate(emp.checkedInAt ?? new Date())),
-          rows: [
-            ["Distance vision – Right", emp.nurseVisionDistanceRight || ""],
-            ["Distance vision – Left", emp.nurseVisionDistanceLeft || ""],
-            ["Near vision – Right", emp.nurseVisionNearRight || ""],
-            ["Near vision – Left", emp.nurseVisionNearLeft || ""],
-            ["Colour vision", emp.nurseColorVision || ""],
-            ...(cleanText(params.remark) ? ([["Specialist remark", cleanText(params.remark)!]] as [string, string][]) : []),
-          ],
-        },
-        block,
-        rule.position
-      );
-    } else if (params.station.startsWith("DESK_") && ((await loadDesk(params.station))?.fields ?? []).some((f) => f.type !== "upload")) {
-      // owner 14-12-2026: added desk (e.g. computerized vision) – report page from its values, readings behind it
-      const desk = (await loadDesk(params.station))!;
-      const r = await latestResultFiles(params.employeeId, params.campId, params.station);
-      if (!r.record) throw new ValidationError("The test result is not saved yet.");
-      const attachments = [];
-      for (const f of r.files) if (f.mimeType) attachments.push({ bytes: await readStoredFile(f.storageKey), mime: f.mimeType });
-      signed = await deskReportPdf(
-        {
-          title: deskReportTitle(desk.name),
-          name: emp.fullName,
-          uhid: emp.uhid,
-          empCode: emp.empCode,
-          ageSex: [emp.age ? `${emp.age} y` : "", emp.gender ? String(emp.gender).charAt(0) : ""].filter(Boolean).join(" / "),
-          date: printDate(indiaDate(r.record.createdAt ?? emp.checkedInAt ?? new Date())),
-          rows: deskReportRows(desk.fields, (r.record.structuredData ?? {}) as Record<string, unknown>),
-          findings: r.record.findingsSummary ?? "",
-          remark: cleanText(params.remark) ?? "",
-        },
-        attachments,
-        block,
-        rule.position
-      );
-    } else {
-      const r = await latestResultFiles(params.employeeId, params.campId, params.station);
-      if (!r.record) throw new ValidationError("The test result is not saved yet.");
-      if (r.record.reportStatus === "REPORT_PENDING") throw new ValidationError("The report file is not attached yet.");
-      const src = params.fileId ? r.files.find((f) => f.id === params.fileId) : r.files[0];
-      if (!src) throw new ValidationError("No report file to sign. Ask the desk to attach the report.");
-      sourceFileId = src.id;
-      signed = await stampReport({ bytes: await readStoredFile(src.storageKey), mime: src.mimeType }, block, rule.position);
-    }
+    // owner 16-12-2026: the same builder makes the unsigned preview, so the doctor signs what they saw
+    const built = await buildSpecialistReport(params, block, rule.position);
+    const signed = built.pdf;
+    const sourceFileId = built.sourceFileId;
 
     const id = `fil_${nanoid(14)}`;
     const storageKey = storageKeyFor(id);

@@ -48,7 +48,10 @@ export async function requiredSignoffs(employeeId: string, campId: string): Prom
   const [assign, config, emp, campConfig, live, done, records] = await Promise.all([
     campSpecialistAssignments(campId),
     loadSpecialistConfig(),
-    db.select({ assigned: employees.assignedServiceIds }).from(employees).where(eq(employees.id, employeeId)).limit(1),
+    db.select({
+      assigned: employees.assignedServiceIds,
+      v1: employees.nurseVisionDistanceRight, v2: employees.nurseVisionDistanceLeft, v3: employees.nurseVisionNearRight, v4: employees.nurseVisionNearLeft, v5: employees.nurseColorVision,
+    }).from(employees).where(eq(employees.id, employeeId)).limit(1),
     getCampServiceConfig(campId),
     db.select({ id: services.id, station: services.station }).from(services),
     db.select().from(specialistSignoffs).where(and(eq(specialistSignoffs.employeeId, employeeId), eq(specialistSignoffs.campId, campId))),
@@ -64,6 +67,8 @@ export async function requiredSignoffs(employeeId: string, campId: string): Prom
     const specialistId = assign[rule.station];
     if (!specialistId) continue;
     if (!inPackage.has(rule.station) && !doneStations.has(rule.station)) continue;
+    // owner 16-12-2026: nurse (manual) vision needs the specialist only when the nurse recorded vision values
+    if (rule.station === "VISION_SCREENING" && ![emp[0]?.v1, emp[0]?.v2, emp[0]?.v3, emp[0]?.v4, emp[0]?.v5].some((x) => String(x ?? "").trim() !== "")) continue;
     const s = done.find((d) => d.station === rule.station);
     out.push({ station: rule.station, specialistId, specialty: rule.specialty, signed: Boolean(s), signedFileId: s?.signedFileId ?? null });
   }
