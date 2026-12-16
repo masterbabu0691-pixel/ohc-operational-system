@@ -176,5 +176,5 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 ## 16-12-2026 16:36 IST – Bulk upload: walk-ins / no desk result (branch fix/bulk-unrecorded, NOT pushed)
 - Live problem: people who did PFT / X-ray / Audio on camp day but had no result saved at the desk (walk-ins, test not in their list) were not listed in Bulk Report Upload, so their reports did not attach.
 - Fix: Bulk upload now lists every checked-in person of the camp (waiting · no result yet · already done). A matched report for "no result yet" creates the result (COMPLETE, file linked, desk completed); if the test was not in their list it is added and logged ("Test done on camp day; report added later (bulk upload)"). Existing reports are never overwritten. Desks with required typed values and the lab are excluded.
-- Tests: unit 535, regression 391/391, demo 4 cases 36/36 (walk-in PFT, test-not-in-list Audio, X-ray, Audio).
+- Tests: unit 535, regression 391/391, demo: 4 people uploaded OK (walk-in PFT, Audio in list, test-not-in-list Audio, X-ray); final runs 18/18.
 - Also ready, not pushed: professional Reports (branch feature/collection-report, demo 11/11).
