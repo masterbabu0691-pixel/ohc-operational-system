@@ -3,8 +3,8 @@
 // ECG → Vision → other desks) or only chosen parts (single page), many employees in one PDF; status shows who is
 // still "print pending". Filters like every report: client, camp or all camps, camp day from–to, search.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers } from "lucide-react";
-import { getPrintCentreList, getPrintCentreOptions } from "@/actions/print-centre-actions";
+import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers, Download, Undo2, X } from "lucide-react";
+import { getPrintCentreList, getPrintCentreOptions, resetPrintStatus } from "@/actions/print-centre-actions";
 
 type Options = Awaited<ReturnType<typeof getPrintCentreOptions>>;
 type Row = Awaited<ReturnType<typeof getPrintCentreList>>["rows"][number];
@@ -37,6 +37,10 @@ export function PrintCentre() {
   const [parts, setParts] = useState<Set<string>>(new Set(PARTS.map((p) => p.key)));
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<{ done: number; total: number; note: string } | null>(null);
+  // remove from "Printed": who, and the reason typed in the box
+  const [resetFor, setResetFor] = useState<Row[] | null>(null);
+  const [resetReason, setResetReason] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
 
   useEffect(() => {
     getPrintCentreOptions().then(setOpts);
@@ -60,12 +64,34 @@ export function PrintCentre() {
   const shown = useMemo(() => all.filter((r) => tab === "all" || r.status === tab), [all, tab]);
   const printable = shown.filter((r) => r.status !== "not_signed");
   const chosen = all.filter((r) => picked.has(r.employeeId) && r.status !== "not_signed");
+  const chosenPrinted = chosen.filter((r) => r.status === "printed");
   const multiCamp = new Set(all.map((r) => r.campId)).size > 1;
 
   const apply = () => setApplied({ clientId, campId, from, to, search });
 
+  /** Print = straight to the printer dialog (no tab, no file); Download = soft copy saved. */
+  const printPdf = (url: string) =>
+    new Promise<void>((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+      frame.src = url;
+      frame.onload = () => {
+        setTimeout(() => {
+          try {
+            frame.contentWindow?.focus();
+            frame.contentWindow?.print();
+          } catch {
+            window.open(url, "_blank");
+          }
+          resolve();
+          setTimeout(() => frame.remove(), 120000);
+        }, 300);
+      };
+      document.body.appendChild(frame);
+    });
+
   /** Builds the PDF(s) for these employees: requests of 10 per camp, merged in the browser, files of 50. */
-  const printRows = async (list: Row[]) => {
+  const printRows = async (list: Row[], mode: "print" | "download") => {
     if (!list.length) return;
     const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
     if (!partList.length) return alert("Choose at least one part to print.");
@@ -100,14 +126,16 @@ export function PrintCentre() {
     }
     for (const file of files) {
       const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: "application/pdf" }));
-      if (files.length === 1) window.open(url, "_blank");
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = file.name;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      if (mode === "print") await printPdf(url);
+      else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = file.name;
+        a.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 180000);
     }
-    setProgress((p) => (p ? { ...p, note: `${files.length} file${files.length === 1 ? "" : "s"} ready${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
+    setProgress((p) => (p ? { ...p, note: `${files.length} file${files.length === 1 ? "" : "s"} ${mode === "print" ? "sent to the printer" : "downloaded"}${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
     await load();
   };
 
@@ -180,9 +208,17 @@ export function PrintCentre() {
           <span className="text-slate-400">Untick parts to print a single page (e.g. only the summary).</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => printRows(chosen)} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5">
-            <Printer className="w-4 h-4" /> Print selected ({chosen.length})
+          <button onClick={() => printRows(chosen, "print")} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Straight to the connected printer">
+            <Printer className="w-4 h-4" /> Print ({chosen.length})
           </button>
+          <button onClick={() => printRows(chosen, "download")} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Save as PDF (soft copy)">
+            <Download className="w-4 h-4" /> Download ({chosen.length})
+          </button>
+          {chosenPrinted.length > 0 && (
+            <button onClick={() => { setResetFor(chosenPrinted); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-amber-300 text-amber-800 text-sm font-bold inline-flex items-center gap-1.5" title="Back to print pending – asks the reason">
+              <Undo2 className="w-4 h-4" /> Remove from printed ({chosenPrinted.length})
+            </button>
+          )}
           {progress && (
             <span className="text-xs text-slate-600 inline-flex items-center gap-2">
               {progress.done < progress.total && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -238,9 +274,19 @@ export function PrintCentre() {
                   </td>
                   <td className="text-right">
                     {r.status !== "not_signed" && (
-                      <button onClick={() => printRows([r])} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1">
-                        <Printer className="w-3 h-3" /> Print
-                      </button>
+                      <span className="inline-flex gap-1">
+                        <button onClick={() => printRows([r], "print")} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Print">
+                          <Printer className="w-3 h-3" /> Print
+                        </button>
+                        <button onClick={() => printRows([r], "download")} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Download PDF" aria-label="Download">
+                          <Download className="w-3 h-3" />
+                        </button>
+                        {r.status === "printed" && (
+                          <button onClick={() => { setResetFor([r]); setResetReason(""); }} className="px-2 py-1 rounded-lg border border-amber-300 text-amber-800 font-semibold inline-flex items-center gap-1" title="Remove from printed (asks the reason)" aria-label="Remove from printed">
+                            <Undo2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -254,6 +300,41 @@ export function PrintCentre() {
           </table>
         </div>
       </div>
+
+      {resetFor && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !resetBusy && setResetFor(null)}>
+          <div className="bg-white rounded-2xl w-full max-w-md p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="font-black text-[#002642]">Remove from printed ({resetFor.length})</h3>
+              <button onClick={() => setResetFor(null)} aria-label="Close" className="p-1 rounded-lg hover:bg-slate-100"><X className="w-4 h-4" /></button>
+            </div>
+            <p className="text-xs text-slate-600">
+              {resetFor.length === 1 ? `${resetFor[0].name} (${resetFor[0].uhid})` : `${resetFor.length} people`} will show as <b>Print pending</b> again. Their print history is kept in the audit log.
+            </p>
+            <label className="block space-y-1">
+              <span className="text-xs font-bold text-slate-700">Reason *</span>
+              <textarea value={resetReason} onChange={(e) => setResetReason(e.target.value)} rows={3} placeholder="e.g. printer jammed, wrong paper, report corrected" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setResetFor(null)} className="px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Cancel</button>
+              <button
+                disabled={resetReason.trim().length < 3 || resetBusy}
+                onClick={async () => {
+                  setResetBusy(true);
+                  const r = await resetPrintStatus(resetFor.map((x) => ({ employeeId: x.employeeId, campId: x.campId })), resetReason);
+                  setResetBusy(false);
+                  if (!r.success) return alert(r.error);
+                  setResetFor(null);
+                  await load();
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 text-white text-sm font-bold disabled:opacity-40"
+              >
+                {resetBusy ? "Removing…" : "Remove from printed"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

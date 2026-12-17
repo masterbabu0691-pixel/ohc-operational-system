@@ -3,10 +3,12 @@
 // Filters as every report (client, camp or all camps, camp-day from–to, search). Vyora staff only.
 "use server";
 
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import { reportPrints } from "@/db/schema";
+import { writeAudit } from "@/lib/audit";
 import { db } from "@/db";
 import { requireUser } from "@/lib/authz";
-import { toActionError } from "@/lib/action-errors";
+import { ValidationError, toActionError } from "@/lib/action-errors";
 import { PRINT_CENTRE_ROLES } from "@/lib/policy";
 import { employeeFilterSql, scopeCamps, visibleReportCamps, type ReportFilters } from "@/lib/report-scope";
 
@@ -67,5 +69,35 @@ export async function getPrintCentreList(f: ReportFilters) {
     return { success: true as const, rows };
   } catch (err) {
     return { success: false as const, error: toActionError(err), rows: [] };
+  }
+}
+
+/**
+ * Owner 17-12-2026: take one or many people out of "Printed" (back to print pending) – a reason is required and
+ * logged with what was removed. Their print history rows are deleted; the audit log keeps them.
+ */
+export async function resetPrintStatus(people: { employeeId: string; campId: string }[], reason: string) {
+  try {
+    const user = await requireUser(PRINT_CENTRE_ROLES);
+    const why = String(reason ?? "").trim();
+    if (why.length < 3) throw new ValidationError("Please write the reason (why they must be printed again).");
+    const list = people.filter((p) => p?.employeeId && p?.campId).slice(0, 2000);
+    if (!list.length) throw new ValidationError("Nobody selected.");
+    const camps = new Set((await visibleReportCamps(user)).map((c) => c.id));
+    if (list.some((p) => !camps.has(p.campId))) throw new ValidationError("One of these camps is not yours.");
+    const removed = await db.transaction(async (tx) => {
+      let n = 0;
+      const before: unknown[] = [];
+      for (const p of list) {
+        const rows = await tx.delete(reportPrints).where(and(eq(reportPrints.employeeId, p.employeeId), eq(reportPrints.campId, p.campId))).returning();
+        n += rows.length;
+        before.push(...rows.map((r) => ({ employeeId: r.employeeId, campId: r.campId, parts: r.parts, by: r.printedByName, at: r.printedAt })));
+      }
+      return { n, before };
+    });
+    await writeAudit(user, { action: "PRINT_STATUS_RESET", entityType: "REPORT_PRINTS", entityId: list.map((p) => p.employeeId).slice(0, 20).join(","), previousState: { prints: removed.before }, newState: { reason: why, people: list.length } });
+    return { success: true as const, people: list.length, rows: removed.n };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err) };
   }
 }
