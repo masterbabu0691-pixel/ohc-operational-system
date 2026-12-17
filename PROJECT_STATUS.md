@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 17-12-2026 16:29 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `5390b17` · database at migration **0034** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 17-12-2026 17:22 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `7b37782` · database at migration **0034** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -216,3 +216,6 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 
 ## 17-12 16:29 – Summary one-page rule (LIVE 5390b17)
 - One A4 page with sign + stamp whenever it fits; slightly long reports shrink (max to 85 %) and stay one page; only if still too long → page 2 (letterhead + employee details + "continued"; sign + stamp once at the end). Demo camp: 28 people = 28 pages (3 shrunk to 91–98 %). Code only, no DB change.
+
+## 17-12 17:22 – Live slowness fixed (LIVE 7b37782)
+- Cause: sign-off "Reports pending" check ran buildSummaries for the whole camp every minute; buildSummaries downloaded the doctor's signature once PER SIGNED PERSON (Atladra 506 people: 20 s per check). Fix: signature read once per call, check only unsigned people, refresh every 3 min while visible. Atladra: 20.2 s → 2.4 s (summaries 19.8 → 3.1 s). Regression 391/391.

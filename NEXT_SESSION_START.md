@@ -1,9 +1,9 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 17-12-2026 16:29 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 17-12-2026 17:22 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
-- **LIVE** = `main` @ `5390b17` (17-12 late: summary one-page rule – shrink to max 85 %, page 2 only if needed; 17-12: Reports pending list, client switch sign-with-tests-not-done, protected lab PDFs decrypted in print sets, print centre Print/Download/remove-with-reason, 2-page summary with letterhead + employee details, card PFR value). Live DB **0034**. Last backup `D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T10-11-22.ndjson.gz`. Vyora Print for Windows installed on owner PC (Startup). CRM live. Lab tracker ON HOLD.
+- **LIVE** = `main` @ `7b37782` (17-12 night: live slowness fix – signature read once, pending check unsigned-only every 3 min; 17-12 late: summary one-page rule – shrink to max 85 %, page 2 only if needed; 17-12: Reports pending list, client switch sign-with-tests-not-done, protected lab PDFs decrypted in print sets, print centre Print/Download/remove-with-reason, 2-page summary with letterhead + employee details, card PFR value). Live DB **0034**. Last backup `D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T10-11-22.ndjson.gz`. Vyora Print for Windows installed on owner PC (Startup). CRM live. Lab tracker ON HOLD.
 - **Camp laptop package** still `v1.1.0-41-ge0dd916` (built before the 14-12 code; rebuild + upload only if the owner asks).
 - **Demo** `D:/ohc-manual-test` on the 17-12 code (= live `88f6f05`), demo DB 0031 + 0033 + 0034; :3000, phone link https://<PC-IP>:3443 (`<scratchpad>/https/proxy.mjs`). Logins: superadmin@test.vyora.local / superadmin@1234 · officedoctor@test.vyora.local / Demo@1234 · hr-steel@test.vyora.local / Demo@1234. All demo clients have slip "Print directly" ON.
 
