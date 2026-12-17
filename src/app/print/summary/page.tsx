@@ -258,29 +258,62 @@ function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhea
   );
 }
 
-/** Shrinks each page's content evenly (CSS zoom) until it fits one A4 page; never enlarges. If even the smallest
- *  readable size (55 %) cannot hold it, the page is allowed to run onto a second page – text is NEVER cut off. */
+/** One A4 page per person: content shrinks evenly (CSS zoom, down to 55 %). If it still cannot fit, the report is
+ *  split onto TWO A4 pages, both with the letterhead (or its blank space): page 1 keeps the employee details and
+ *  whatever else fits, page 2 continues with the rest, then signature and footer. Text is never cut off. */
 const FIT_SCRIPT = `(function(){
   var MIN = 0.55;
-  function fitPage(page){
-    var inner = page.querySelector('.a4in'); if(!inner) return;
-    page.style.height = ''; page.style.overflow = ''; page.classList.remove('a4-long');
-    inner.style.zoom = ''; inner.style.width = ''; inner.style.minHeight = '0';
-    var cs = getComputedStyle(page);
-    var avail = page.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    var h = inner.getBoundingClientRect().height;               // natural height, on screen
-    if (h <= avail + 1) { inner.style.minHeight = ''; return; } // fits as it is
-    var z = Math.max(MIN, avail / h - 0.005);
-    for (var i = 0; i < 5; i++) {
+  function availOf(page){ var cs = getComputedStyle(page); return page.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom); }
+  function reset(inner){ inner.style.zoom = ''; inner.style.width = ''; inner.style.minHeight = '0'; }
+  /** Shrinks the page content until it fits; true when it fits. */
+  function shrink(page, min){
+    var inner = page.querySelector('.a4in'); if(!inner) return true;
+    reset(inner);
+    var avail = availOf(page);
+    var h = inner.getBoundingClientRect().height;
+    if (h <= avail + 1) { inner.style.minHeight = ''; return true; }
+    var z = Math.max(min, avail / h - 0.005);
+    for (var i = 0; i < 6; i++) {
       inner.style.zoom = String(z); inner.style.width = (100 / z) + '%';
-      var hz = inner.getBoundingClientRect().height;            // height after shrinking, on screen
-      if (hz <= avail + 1) { inner.style.minHeight = Math.floor(avail / z) + 'px'; return; } // px inside the zoom = exactly the page
-      if (z <= MIN) break;
-      z = Math.max(MIN, z * (avail / hz) - 0.005);
+      var hz = inner.getBoundingClientRect().height;
+      if (hz <= avail + 1) { inner.style.minHeight = Math.floor(avail / z) + 'px'; return true; }
+      if (z <= min) break;
+      z = Math.max(min, z * (avail / hz) - 0.005);
     }
-    // too much for one page even at the smallest readable size: keep it readable, continue on page 2 (never cut)
-    inner.style.zoom = '0.8'; inner.style.width = '125%'; inner.style.minHeight = '';
-    page.style.height = 'auto'; page.style.overflow = 'visible'; page.classList.add('a4-long');
+    reset(inner); inner.style.minHeight = '';
+    return false;
+  }
+  function split(page){
+    var inner = page.querySelector('.a4in');
+    var kids = Array.prototype.slice.call(inner.children);
+    if (kids.length < 6) return false;
+    var header = kids[0], foot = kids[kids.length - 1], sign = kids[kids.length - 2];
+    var middle = kids.slice(1, kids.length - 2);           // dates, title, employee details, history, …
+    var KEEP = 3;                                           // dates + title + employee details stay on page 1
+    var p2 = document.createElement('section'); p2.className = 'a4 a4-cont';
+    var draft = page.querySelector('.draft'); if (draft) p2.appendChild(draft.cloneNode(true));
+    var in2 = document.createElement('div'); in2.className = 'a4in'; p2.appendChild(in2);
+    in2.appendChild(header.cloneNode(true));
+    page.parentNode.insertBefore(p2, page.nextSibling);
+    var footCopy = foot.cloneNode(true);
+    inner.appendChild(footCopy);                            // page 1 keeps a footer too
+    in2.appendChild(sign); in2.appendChild(foot);           // signature + footer go to the end of page 2
+    var avail = availOf(page);
+    reset(inner);
+    var moved = 0;
+    for (var i = middle.length - 1; i >= KEEP; i--) {
+      if (inner.getBoundingClientRect().height <= avail + 1) break;
+      in2.insertBefore(middle[i], in2.children[1]);         // after the letterhead of page 2, in order
+      moved++;
+    }
+    page.setAttribute('data-split', '1');
+    if (!shrink(page, MIN)) { page.style.height = 'auto'; page.style.overflow = 'visible'; page.classList.add('a4-long'); }
+    if (!shrink(p2, MIN)) { p2.style.height = 'auto'; p2.style.overflow = 'visible'; p2.classList.add('a4-long'); }
+    return moved > 0;
+  }
+  function fitPage(page){
+    if (page.getAttribute('data-split') === '1' || page.classList.contains('a4-cont')) return;
+    if (!shrink(page, MIN)) split(page);
   }
   function fit(){ document.querySelectorAll('.a4').forEach(fitPage); }
   fit();

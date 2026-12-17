@@ -108,7 +108,7 @@ describe("desk results on reports", () => {
     const rec = { structuredData: { cariesPresent: "No", missingTeeth: "4", gumCondition: "Good" }, abnormalKeys: ["missingTeeth"], findingsSummary: "Advised dentist", isAbnormal: true, reportStatus: "COMPLETE" };
     expect(deskResultText(dental, rec)).toBe("Caries present: No · Missing teeth: 4 teeth (abnormal) · Gum condition: Good — Advised dentist");
     expect(deskCardText(dental, rec)).toBe("Missing teeth 4");
-    expect(deskCardText(dental, { ...rec, isAbnormal: false, abnormalKeys: [] })).toBe("Normal");
+    expect(deskCardText(dental, { ...rec, isAbnormal: false, abnormalKeys: [] })).toBe("4 teeth"); // 17-12: measured value, not "Normal"
     expect(deskResultText(dental, null)).toBe("Not done");
     expect(deskResultText(dental, { reportStatus: "REPORT_PENDING" })).toBe("Report pending");
   });
@@ -130,5 +130,17 @@ describe("desk uploads (owner 04-12-2026)", () => {
     expect(ok.problems).toEqual([]);
     expect(ok.values).toEqual({ dentalPhoto: "fil_abc123,fil_def456" });
     expect(evaluateDeskValues(d, { dentalPhoto: "<script>" }).problems.length).toBe(1);
+  });
+});
+
+describe("health card shows measured values (owner 17-12-2026)", () => {
+  it("PFR prints the number, not 'Normal'", async () => {
+    const { deskCardText } = await import("@/lib/desks");
+    const desk = { code: "DESK_PFR", name: "PFR", fields: [{ key: "pfr", type: "number", label: "PFR", unit: "" }] } as never;
+    expect(deskCardText(desk, { structuredData: { pfr: "450" }, isAbnormal: false, reportStatus: "COMPLETE" } as never)).toBe("450");
+    const two = { code: "DESK_X", name: "X", fields: [{ key: "a", type: "number", label: "Sys", unit: "mmHg" }, { key: "b", type: "number", label: "Dia", unit: "mmHg" }] } as never;
+    expect(deskCardText(two, { structuredData: { a: "120", b: "80" }, isAbnormal: false, reportStatus: "COMPLETE" } as never)).toBe("Sys 120 mmHg, Dia 80 …");
+    const yesno = { code: "DESK_Y", name: "Y", fields: [{ key: "ok", type: "yesno", label: "OK" }] } as never;
+    expect(deskCardText(yesno, { structuredData: { ok: "Yes" }, isAbnormal: false, reportStatus: "COMPLETE" } as never)).toBe("Normal");
   });
 });

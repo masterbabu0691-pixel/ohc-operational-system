@@ -335,8 +335,16 @@ export function deskResultText(desk: CustomDesk, r: DeskRecordLike | undefined |
 export function deskCardText(desk: CustomDesk, r: DeskRecordLike | undefined | null): string {
   if (!r) return "Not done";
   if (r.reportStatus === "REPORT_PENDING") return "Pending";
-  if (!r.isAbnormal) return "Normal";
   const values = (r.structuredData ?? {}) as Record<string, string>;
+  if (!r.isAbnormal) {
+    // owner 17-12-2026: a measured value (e.g. PFR 450) is printed as the value, not as "Normal"
+    const nums = desk.fields.filter((f) => f.type === "number" && String(values[f.key] ?? "").trim() !== "");
+    if (nums.length) {
+      const t = nums.map((f) => `${nums.length > 1 ? `${f.label} ` : ""}${values[f.key]}${f.unit ? ` ${f.unit}` : ""}`).join(", ");
+      return t.length > 22 ? t.slice(0, 21) + "…" : t;
+    }
+    return "Normal";
+  }
   const abn = desk.fields.filter((f) => (r.abnormalKeys ?? []).includes(f.key) && values[f.key]);
   const t = abn.length ? abn.map((f) => `${f.label} ${values[f.key]}`).join(", ") : String(r.findingsSummary || "Abnormal").trim();
   return t.length > 22 ? t.slice(0, 21) + "…" : t;
