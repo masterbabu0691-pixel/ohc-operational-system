@@ -268,7 +268,7 @@ const CSS = `
   .a4 { width: 210mm; height: 297mm; overflow: hidden; margin: 12px auto; background: #fff; padding: 10mm 11mm 8mm 13mm; box-shadow: 0 4px 18px rgba(0,0,0,.15);
         font-size: 10.5px; position: relative; box-sizing: border-box; page-break-after: always; break-after: page; }
   /* owner 17-12-2026: one page always – fitSummaryPages() shrinks this block evenly when it is taller than the page */
-  .a4in { display: flex; flex-direction: column; min-height: 100%; width: 100%; }
+  .a4in { display: flex; flex-direction: column; min-height: 100%; }
   .draft { position: absolute; top: 120mm; left: 0; right: 0; text-align: center; font-size: 46px; font-weight: 900; color: rgba(220,38,38,.12); transform: rotate(-24deg); pointer-events: none; }
   .lh { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #002642; padding-bottom: 5px; min-height: 30mm; }
   .lh img { height: 27mm; }

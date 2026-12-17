@@ -14,7 +14,7 @@ function availOf(page: HTMLElement) {
 }
 function reset(inner: HTMLElement) {
   inner.style.zoom = "";
-  inner.style.width = "";
+  inner.style.width = ""; // never set: a % width is not shrunk by the zoom in Chrome (content was cut on the right); auto fills the page
   inner.style.minHeight = "0";
 }
 /** Shrinks the page content until it fits; true when it fits. */
@@ -31,7 +31,6 @@ function shrink(page: HTMLElement): boolean {
   let z = Math.max(MIN, avail / h - 0.005);
   for (let i = 0; i < 6; i++) {
     inner.style.zoom = String(z);
-    inner.style.width = `${100 / z}%`;
     const hz = inner.getBoundingClientRect().height; // after shrinking, on screen
     if (hz <= avail + 1) {
       inner.style.minHeight = `${Math.floor(avail / z)}px`; // inside the zoom = exactly the page
