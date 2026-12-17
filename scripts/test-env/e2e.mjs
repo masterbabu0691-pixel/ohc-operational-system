@@ -566,7 +566,14 @@ const personOf = async (empId) => (await dbq("select person_id from employees wh
     const r = await fetch(baseUrl + "/api/files", { method: "POST", body: form, headers: { ...(cookie ? { Cookie: cookie } : {}), Origin: baseUrl } });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
-  const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+  // a real one-page PDF (17-12-2026: the old hand-written one had no pages, so report pages never reached the
+  // combined PDF and that check only passed because of a stray blank page after the summary)
+  const PDF = await (async () => {
+    const { PDFDocument } = require("pdf-lib");
+    const d = await PDFDocument.create();
+    d.addPage([595, 842]);
+    return Buffer.from(await d.save());
+  })();
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
   const EXE = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(64)]);
   const xray = { kind: "DIAGNOSTIC_REPORT", station: "CHEST_XRAY", campId: "cmp_testA", employeeId: "emp_testA2" };
