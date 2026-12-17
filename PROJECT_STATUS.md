@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 17-12-2026 15:36 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `b3d02d8` · database at migration **0033** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 17-12-2026 15:43 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `88f6f05` · database at migration **0034** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (16-12-2026):** 575 unit · main e2e 391/391 · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -204,12 +204,12 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Live: backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-16T16-24-51.ndjson.gz, then migration 0033 (report_prints) applied, then code pushed.
 - Tests: unit 575, regression 391/391, slip 52/52, demo: one-click 7/7, flags + print centre 9/9.
 
-## 17-12 15:36 – Sign-off + print fixes (branch feature/signoff-pending-list, NOT pushed)
+## 17-12 15:36 – Sign-off + print fixes (LIVE 88f6f05, pushed 17-12-2026 15:43)
 - Final sign-off: **Reports pending** tab (report not attached / specialist not signed / lab incomplete / test not done, with reasons; Sign off) – To sign has only signable people; whole-camp check ~3 s for 201 people.
 - Client switch **"Final sign-off allowed when a test was not done"** (Client Manager, migration **0034**): only not-done tests are skipped → "Signing with blanks: …"; summary prints a BLANK for not done / report pending.
 - **Lab reports missing in print sets** = all 404 live lab PDFs are protected → pages came out blank; now decrypted first (@cantoo/pdf-lib), also for specialist stamping. Proven on live files in memory (0 chars → full text).
 - Print centre: **Print** (printer dialog) or **Download**; **Remove from printed** (one / many) with required reason (audited).
 - Summary: normal size kept; when it does not fit, **page 2** gets letterhead + employee details (exam date, client, agency, serial, UHID, name, emp code) + "continued" + signature + footer; no stray blank page. Fit runs after React loads (hydration safe); PDF maker waits for it.
 - Health card prints measured desk values (PFR 450) instead of "Normal".
-- **Live needs migration 0034** (backup first). Tests: unit 586, regression 391/391 (test now uses a real PDF), slip 52/52, demo 8/8 + pending list 7/7.
+- Live: backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T10-11-22.ndjson.gz, migration 0034 applied, code pushed. Tests: unit 586, regression 391/391 (test now uses a real PDF), slip 52/52, demo 8/8 + pending list 7/7.
 - Next: header & footer settings per document (image or text+logo, one design for all clients).

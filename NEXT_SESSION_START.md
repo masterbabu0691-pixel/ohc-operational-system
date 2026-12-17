@@ -1,9 +1,9 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 16-12-2026 21:59 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 17-12-2026 15:43 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
-- **LIVE** = `main` @ `b3d02d8` (pushed 16-12 late night). Live DB migration **0033** (report_prints; 0032 reserved for the lab tracker). Last live backup: `D:/Vyora-Backups/vyora-backup-neondb-2026-12-16T16-24-51.ndjson.gz`. CRM live at https://vyora-careos.vercel.app. Lab tracker ON HOLD (branch feature/lab-tracker).
+- **LIVE** = `main` @ `88f6f05` (17-12: Reports pending list, client switch sign-with-tests-not-done, protected lab PDFs decrypted in print sets, print centre Print/Download/remove-with-reason, 2-page summary with letterhead + employee details, card PFR value). Live DB **0034**. Last backup `D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T10-11-22.ndjson.gz`. Vyora Print for Windows installed on owner PC (Startup). CRM live. Lab tracker ON HOLD.
 - **Camp laptop package** still `v1.1.0-41-ge0dd916` (built before the 14-12 code; rebuild + upload only if the owner asks).
 - **Demo** `D:/ohc-manual-test` on `3d8af74` (= live code), demo DB 0031 + 0033; :3000, phone link https://<PC-IP>:3443 (`<scratchpad>/https/proxy.mjs`). Logins: superadmin@test.vyora.local / superadmin@1234 · officedoctor@test.vyora.local / Demo@1234 · hr-steel@test.vyora.local / Demo@1234. All demo clients have slip "Print directly" ON.
 
@@ -21,6 +21,7 @@ Local run: embedded PG :5499 (scratchpad crmdb), `node crm.mjs start` (:3100, ad
 - **Print centre** (/print-centre): sets Summary → Lab → PFT → Audio → X-ray → ECG → Vision → other desks or single parts, many in one PDF; Print pending / Printed / Not signed; staff only.
 
 ## First thing next session
+0. Build header & footer settings per document (image or text+logo; one design for all clients) – owner asked 17-12.
 1. Ask how the live check went: one-click sign-off counts, minor flags chosen, print centre (print pending), phone/PC slip printing with Print directly ON.
 2. Atladra: decision on the 100 held vision records; specialist sign-offs, then one-click office sign-off and print sets.
 3. "Vyora Reception (direct print).cmd" was edited locally (camp laptop now opens the LIVE site) – not by Claude, not pushed; ask the owner if intended.
