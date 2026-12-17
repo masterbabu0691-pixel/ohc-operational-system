@@ -93,7 +93,9 @@ export function checkForOneClick(
   }
   if (s.lab) {
     const missing = s.lab.filter((r) => r.value === "–" || r.value === "Not done");
-    if (missing.length) waiting.push(`Lab: ${missing.map((r) => r.label).join(", ")} missing`);
+    // no lab result at all (one "Lab" placeholder row) vs. some values missing
+    if (missing.length === 1 && missing[0].label === "Lab") waiting.push("Lab: results not received");
+    else if (missing.length) waiting.push(`Lab: ${missing.map((r) => r.label).join(", ")} missing`);
   }
 
   // ---- abnormal flags

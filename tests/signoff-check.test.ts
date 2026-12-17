@@ -77,3 +77,10 @@ describe("one-click sign-off check (owner 16-12-2026)", () => {
     expect(normalizeSignoffConfig(null)).toEqual({ minorFlags: [] });
   });
 });
+
+describe("waiting reasons read clearly (owner 17-12-2026)", () => {
+  it("no lab result at all → 'Lab: results not received'; some values → named", () => {
+    expect(check(person({ lab: [{ label: "Lab", value: "Not done" }] })).waiting).toContain("Lab: results not received");
+    expect(check(person({ lab: [{ label: "Zinc", value: "–" }, { label: "CBC", value: "12" }] })).waiting).toContain("Lab: Zinc missing");
+  });
+});
