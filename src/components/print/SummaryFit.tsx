@@ -1,0 +1,102 @@
+"use client";
+// Owner 17-12-2026: every summary on ONE A4 page – content shrinks evenly (CSS zoom) down to 75 % (still readable).
+// If it still cannot fit, the report is split onto TWO A4 pages, both with the letterhead (or its blank space) and
+// footer: page 1 keeps the employee details and whatever else fits, page 2 continues with the rest, then the
+// signature. Text is never cut off. Runs AFTER React has taken over the page (changing it earlier breaks hydration);
+// sets <html data-fit-done="1"> so the PDF maker waits for it.
+import { useEffect } from "react";
+
+const MIN = 0.75;
+
+function availOf(page: HTMLElement) {
+  const cs = getComputedStyle(page);
+  return page.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+}
+function reset(inner: HTMLElement) {
+  inner.style.zoom = "";
+  inner.style.width = "";
+  inner.style.minHeight = "0";
+}
+/** Shrinks the page content until it fits; true when it fits. */
+function shrink(page: HTMLElement): boolean {
+  const inner = page.querySelector<HTMLElement>(".a4in");
+  if (!inner) return true;
+  reset(inner);
+  const avail = availOf(page);
+  const h = inner.getBoundingClientRect().height; // natural height, on screen
+  if (h <= avail + 1) {
+    inner.style.minHeight = "";
+    return true;
+  }
+  let z = Math.max(MIN, avail / h - 0.005);
+  for (let i = 0; i < 6; i++) {
+    inner.style.zoom = String(z);
+    inner.style.width = `${100 / z}%`;
+    const hz = inner.getBoundingClientRect().height; // after shrinking, on screen
+    if (hz <= avail + 1) {
+      inner.style.minHeight = `${Math.floor(avail / z)}px`; // inside the zoom = exactly the page
+      return true;
+    }
+    if (z <= MIN) break;
+    z = Math.max(MIN, z * (avail / hz) - 0.005);
+  }
+  reset(inner);
+  inner.style.minHeight = "";
+  return false;
+}
+function overflowVisible(page: HTMLElement) {
+  page.style.height = "auto";
+  page.style.overflow = "visible";
+  page.classList.add("a4-long");
+}
+function split(page: HTMLElement) {
+  const inner = page.querySelector<HTMLElement>(".a4in");
+  if (!inner) return;
+  const kids = Array.from(inner.children) as HTMLElement[];
+  if (kids.length < 6) return overflowVisible(page);
+  const header = kids[0];
+  const foot = kids[kids.length - 1];
+  const sign = kids[kids.length - 2];
+  const middle = kids.slice(1, kids.length - 2); // dates, title, employee details, history, …
+  const KEEP = 3; // dates + title + employee details stay on page 1
+  const p2 = document.createElement("section");
+  p2.className = "a4 a4-cont";
+  const draft = page.querySelector(".draft");
+  if (draft) p2.appendChild(draft.cloneNode(true));
+  const in2 = document.createElement("div");
+  in2.className = "a4in";
+  p2.appendChild(in2);
+  in2.appendChild(header.cloneNode(true));
+  page.parentNode?.insertBefore(p2, page.nextSibling);
+  inner.appendChild(foot.cloneNode(true)); // page 1 keeps a footer too
+  in2.appendChild(sign);
+  in2.appendChild(foot); // signature + footer at the end of page 2
+  const avail = availOf(page);
+  reset(inner);
+  for (let i = middle.length - 1; i >= KEEP; i--) {
+    if (inner.getBoundingClientRect().height <= avail + 1) break;
+    in2.insertBefore(middle[i], in2.children[1]); // after page 2's letterhead, in order
+  }
+  page.dataset.split = "1";
+  if (!shrink(page)) overflowVisible(page);
+  if (!shrink(p2)) overflowVisible(p2);
+}
+function fitAll() {
+  document.querySelectorAll<HTMLElement>(".a4").forEach((page) => {
+    if (page.dataset.split === "1" || page.classList.contains("a4-cont")) return;
+    if (!shrink(page)) split(page);
+  });
+  document.documentElement.dataset.fitDone = "1";
+}
+
+export function SummaryFit() {
+  useEffect(() => {
+    // fonts and the logo / signature images change heights: fit once everything is laid out
+    const run = () => requestAnimationFrame(() => fitAll());
+    if (document.readyState === "complete") run();
+    else window.addEventListener("load", run, { once: true });
+    window.addEventListener("beforeprint", fitAll);
+    return () => window.removeEventListener("beforeprint", fitAll);
+  }, []);
+  return null;
+}

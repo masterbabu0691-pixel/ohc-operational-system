@@ -79,6 +79,8 @@ export async function summaryPdf(browser: Browser, baseUrl: string, cookieHeader
     const url = `${baseUrl}/print/summary?camp=${encodeURIComponent(campId)}&ids=${encodeURIComponent(employeeId)}&lh=1`;
     const res = await page.goto(url, { waitUntil: "networkidle0", timeout: 60000 });
     if (!res || res.status() >= 400) throw new Error("The summary page could not be opened.");
+    // the one-page fit runs in the page once React is ready (owner 17-12-2026) – wait for it (max 10 s)
+    await page.waitForFunction(() => document.documentElement.dataset.fitDone === "1", { timeout: 10000 }).catch(() => {});
     await page.emulateMediaType("print");
     return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } }));
   } finally {
