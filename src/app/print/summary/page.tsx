@@ -269,6 +269,7 @@ const CSS = `
         font-size: 10.5px; position: relative; box-sizing: border-box; page-break-after: always; break-after: page; }
   /* owner 17-12-2026: one page always – fitSummaryPages() shrinks this block evenly when it is taller than the page */
   .a4in { display: flex; flex-direction: column; min-height: 100%; }
+  .cont-note { text-align: center; font-weight: bold; font-size: 11px; margin: 6px 0 0; color: #334155; }
   .draft { position: absolute; top: 120mm; left: 0; right: 0; text-align: center; font-size: 46px; font-weight: 900; color: rgba(220,38,38,.12); transform: rotate(-24deg); pointer-events: none; }
   .lh { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #002642; padding-bottom: 5px; min-height: 30mm; }
   .lh img { height: 27mm; }

@@ -1,12 +1,13 @@
 "use client";
-// Owner 17-12-2026: every summary on ONE A4 page – content shrinks evenly (CSS zoom) down to 75 % (still readable).
-// If it still cannot fit, the report is split onto TWO A4 pages, both with the letterhead (or its blank space) and
-// footer: page 1 keeps the employee details and whatever else fits, page 2 continues with the rest, then the
-// signature. Text is never cut off. Runs AFTER React has taken over the page (changing it earlier breaks hydration);
+// Owner 17-12-2026: the summary keeps its normal size and design ("let it be as it is"). When it does not fit one
+// A4 page it continues on a SECOND A4 page with the letterhead (or its blank space), the employee details from above
+// the report heading (exam date, client, agency, serial no, UHID + name and emp code) and the footer; page 1 keeps
+// the employee details and whatever else fits, page 2 continues with the rest, then the signature. Never cut off. Runs AFTER React has taken over the page (changing it earlier breaks hydration);
 // sets <html data-fit-done="1"> so the PDF maker waits for it.
 import { useEffect } from "react";
 
-const MIN = 0.75;
+/** No shrinking (owner: normal size; a second page is fine). Kept as a setting: 0.75 would allow down to 75 %. */
+const MIN = 1;
 
 function availOf(page: HTMLElement) {
   const cs = getComputedStyle(page);
@@ -66,6 +67,31 @@ function split(page: HTMLElement) {
   in2.className = "a4in";
   p2.appendChild(in2);
   in2.appendChild(header.cloneNode(true));
+  // employee details again (the table above the report heading) + name / emp code, so page 2 stands on its own
+  const idTable = middle[0].cloneNode(true) as HTMLElement;
+  const person = new Map(
+    Array.from(inner.querySelectorAll("td.k")).map((td) => [td.textContent?.trim() ?? "", td.nextElementSibling?.textContent?.trim() ?? ""] as const),
+  );
+  const who = ["Name", "Emp Code"].filter((k) => person.get(k));
+  if (who.length) {
+    const tr = document.createElement("tr");
+    for (const k of who) {
+      const th = document.createElement("td");
+      th.className = "k";
+      th.textContent = k;
+      const td = document.createElement("td");
+      td.textContent = person.get(k) ?? "";
+      if (who.length === 1) td.colSpan = 3;
+      tr.append(th, td);
+    }
+    idTable.querySelector("tbody")?.prepend(tr);
+  }
+  idTable.classList.add("cont-id");
+  in2.appendChild(idTable);
+  const contNote = document.createElement("div");
+  contNote.className = "cont-note";
+  contNote.textContent = "Medical examination report – continued (page 2)";
+  in2.appendChild(contNote);
   page.parentNode?.insertBefore(p2, page.nextSibling);
   inner.appendChild(foot.cloneNode(true)); // page 1 keeps a footer too
   in2.appendChild(sign);
@@ -74,7 +100,7 @@ function split(page: HTMLElement) {
   reset(inner);
   for (let i = middle.length - 1; i >= KEEP; i--) {
     if (inner.getBoundingClientRect().height <= avail + 1) break;
-    in2.insertBefore(middle[i], in2.children[1]); // after page 2's letterhead, in order
+    in2.insertBefore(middle[i], in2.children[3]); // after page 2's letterhead + employee details, in order
   }
   page.dataset.split = "1";
   if (!shrink(page)) overflowVisible(page);
