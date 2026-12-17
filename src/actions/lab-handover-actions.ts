@@ -117,7 +117,7 @@ export async function scanLabReport(batchId: string, code: string) {
       .innerJoin(camps, eq(camps.id, employees.campId))
       .innerJoin(clients, eq(clients.id, camps.clientId))
       .leftJoin(agencies, eq(agencies.id, employees.agencyId))
-      .where(sql`upper(${employees.labKitBarcode}) like any(${like})`)
+      .where(sql.join(like.map((l) => sql`upper(${employees.labKitBarcode}) like ${l}`), sql` or `))
       .limit(20);
     const hits = found.filter((f) => kitMatches(f.kit, cands));
     const mine = hits.filter((h) => cs.some((c) => c.id === h.campId));
