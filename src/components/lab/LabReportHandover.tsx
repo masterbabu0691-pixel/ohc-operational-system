@@ -114,7 +114,7 @@ export function LabReportHandover() {
         <div className="flex items-center gap-2 text-lg font-black"><Icon className="w-6 h-6" /> {title}</div>
         {p ? (
           <>
-            <div className="text-2xl font-black leading-tight">{p.name}</div>
+            <div className="text-2xl font-black leading-tight break-words">{p.name}</div>
             <div className="text-sm opacity-90">{p.empCode} · {p.uhid} · kit {p.kit}</div>
             <div className="flex flex-wrap gap-2 pt-1">
               <span className="px-3 py-1.5 rounded-xl text-base font-black bg-white" style={{ color: campColour(p.campId, campIds) }}>{p.campName}</span>
@@ -197,8 +197,8 @@ export function LabReportHandover() {
       )}
 
       {state && tab === "scan" && (
-        <div className="grid lg:grid-cols-2 gap-3">
-          <div className="space-y-3">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <div className="space-y-3 min-w-0">
             {!batchId ? (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">Start a <b>New delivery batch</b> (or choose an open one) to scan reports in.</div>
             ) : camera ? (
@@ -217,14 +217,14 @@ export function LabReportHandover() {
                 }}
                 className="flex gap-2"
               >
-                <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="…or type / scanner-gun the kit number" className={`${sel} flex-1`} />
+                <input value={manual} onChange={(e) => setManual(e.target.value)} placeholder="…or type / scanner-gun the kit number" className={`${sel} flex-1 min-w-0`} />
                 <button className="px-4 py-2 rounded-xl border border-slate-300 font-bold text-sm" disabled={busy}>Enter</button>
               </form>
             )}
             {outcomeCard()}
             {batch && <div className="text-xs text-slate-500">Batch “{batch.name}”: <b>{batch.count}</b> reports scanned in.</div>}
           </div>
-          <div className="space-y-3">
+          <div className="space-y-3 min-w-0">
             <div className="bg-white border border-slate-200 rounded-2xl p-3">
               <div className="text-xs font-black text-slate-500 uppercase mb-2">Piles – camp location → agency (received / expected)</div>
               <div className="grid sm:grid-cols-2 gap-2">
@@ -248,7 +248,7 @@ export function LabReportHandover() {
                     <span className="text-slate-400">{dt(l.at).slice(-5)}</span>
                     <span className={l.outcome === "RECEIVED" ? "text-emerald-700 font-bold" : l.outcome === "ALREADY" ? "text-amber-700 font-bold" : "text-rose-700 font-bold"}>{l.outcome.replace("_", " ")}</span>
                     <span className="font-mono">{l.code}</span>
-                    <span className="truncate">{l.name} {l.pile ? `→ ${l.pile}` : ""}</span>
+                    <span className="truncate min-w-0">{l.name} {l.pile ? `→ ${l.pile}` : ""}</span>
                   </li>
                 ))}
                 {!log.length && <li className="text-slate-400">Nothing scanned yet.</li>}
