@@ -3,8 +3,11 @@
 // Filters as every report (client, camp or all camps, camp-day from–to, search). Vyora staff only.
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
-import { reportPrints } from "@/db/schema";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { doctorReviews, employees, reportPrints } from "@/db/schema";
+import { clinicianDisplayName } from "@/lib/authz";
+import { PRINT_PARTS, type PrintPart } from "@/lib/combined-pdf";
 import { writeAudit } from "@/lib/audit";
 import { db, withTransaction } from "@/db";
 import { requireUser } from "@/lib/authz";
@@ -76,6 +79,37 @@ export async function getPrintCentreList(f: ReportFilters) {
  * Owner 17-12-2026: take one or many people out of "Printed" (back to print pending) – a reason is required and
  * logged with what was removed. Their print history rows are deleted; the audit log keeps them.
  */
+/** Owner 17-12-2026: marked printed only AFTER staff confirm the print / download went through (a cancelled print
+ *  dialog is not counted). Signed reports of the user's own camps only. */
+export async function markReportSetsPrinted(sets: { campId: string; employeeIds: string[] }[], parts: string[], format: "print" | "pdf" | "zip") {
+  try {
+    const user = await requireUser(PRINT_CENTRE_ROLES);
+    const okParts = (parts ?? []).filter((p): p is PrintPart => (PRINT_PARTS as readonly string[]).includes(p));
+    if (!okParts.length) throw new ValidationError("No parts.");
+    const list = (sets ?? []).map((s) => ({ campId: String(s?.campId ?? ""), ids: Array.from(new Set((s?.employeeIds ?? []).map(String))).slice(0, 5000) })).filter((s) => s.campId && s.ids.length);
+    if (!list.length) throw new ValidationError("Nobody to mark.");
+    const camps = new Set((await visibleReportCamps(user)).map((c) => c.id));
+    if (list.some((s) => !camps.has(s.campId))) throw new ValidationError("One of these camps is not yours.");
+    const vendor = user.role === "PRINT_VENDOR";
+    const name = vendor ? `${clinicianDisplayName(user)} (print vendor)` : clinicianDisplayName(user);
+    let n = 0;
+    for (const s of list) {
+      const ok = await db
+        .select({ id: employees.id })
+        .from(employees)
+        .innerJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
+        .where(and(eq(employees.campId, s.campId), inArray(employees.id, s.ids), eq(doctorReviews.isSigned, true)));
+      if (!ok.length) continue;
+      await db.insert(reportPrints).values(ok.map((e) => ({ id: `rpr_${nanoid(12)}`, employeeId: e.id, campId: s.campId, parts: okParts, printedById: user.id, printedByName: name })));
+      await writeAudit(user, { action: vendor ? "REPORT_SETS_PRINTED_BY_VENDOR" : "REPORT_SETS_PRINTED", entityType: "CAMP", entityId: s.campId, newState: { employees: ok.map((e) => e.id), parts: okParts, format, confirmed: true } });
+      n += ok.length;
+    }
+    return { success: true as const, marked: n };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err) };
+  }
+}
+
 export async function resetPrintStatus(people: { employeeId: string; campId: string }[], reason: string) {
   try {
     const user = await requireUser(PRINT_CENTRE_STAFF_ROLES); // not the printing vendor

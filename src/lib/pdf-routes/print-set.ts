@@ -1,17 +1,18 @@
 // Served through /api/pdf/[...parts] as /api/pdf/print-set (owner 16-12-2026: print centre).
 // Report SETS for several employees in ONE PDF, each set in print order (Summary → Lab → PFT → Audio → X-ray →
 // ECG → Vision → other desks), or only the chosen parts (single page printing). Signed reports only.
-// Every employee printed is recorded (report_prints) so staff see who is still "print pending".
+// Owner 17-12-2026: building the file does NOT mark anyone printed (a cancelled print dialog / failed download was
+// counted). The screen asks "Printed OK?" afterwards and records it with markReportSetsPrinted. X-Included = the
+// employees that have pages in this file.
 // Owner 17-12-2026: format=zip → one PDF per employee in folders per agency (bulk Download). A printing vendor
 // (PRINT_VENDOR) gets the same, rendered with the server's own print pass, every page watermarked
 // "For printing only – <vendor>", recorded as "Printed by <vendor>".
 import { NextResponse } from "next/server";
 import { and, eq, inArray } from "drizzle-orm";
-import { nanoid } from "nanoid";
 import { PDFDocument } from "pdf-lib";
 import { db } from "@/db";
 import JSZip from "jszip";
-import { agencies, doctorReviews, employees, reportPrints } from "@/db/schema";
+import { agencies, doctorReviews, employees } from "@/db/schema";
 import { createPrintPass, PRINT_PASS_COOKIE } from "@/lib/print-pass";
 import { AuthError, assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
@@ -72,13 +73,11 @@ export async function printSetPdf(req: Request) {
     }
     if (!printed.length) return NextResponse.json({ error: "Nothing to print for the chosen parts." }, { status: 400 });
 
-    const name = vendor ? `${name0} (print vendor)` : name0;
-    await db.insert(reportPrints).values(printed.map((employeeId) => ({ id: `rpr_${nanoid(12)}`, employeeId, campId, parts, printedById: user.id, printedByName: name })));
-    await writeAudit(user, { action: vendor ? "REPORT_SETS_PRINTED_BY_VENDOR" : "REPORT_SETS_PRINTED", entityType: "CAMP", entityId: campId, newState: { employees: printed, parts, format: asZip ? "zip" : "pdf" } });
+    await writeAudit(user, { action: vendor ? "REPORT_SET_FILE_BUILT_BY_VENDOR" : "REPORT_SET_FILE_BUILT", entityType: "CAMP", entityId: campId, newState: { employees: printed, parts, format: asZip ? "zip" : "pdf" } });
     if (zip) {
       const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
       return new Response(bytes as unknown as BodyInit, {
-        headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="report_sets_${printed.length}.zip"`, "Cache-Control": "private, no-store", "X-Printed": String(printed.length), "X-Skipped": String(ids.length - printed.length) },
+        headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="report_sets_${printed.length}.zip"`, "Cache-Control": "private, no-store", "X-Printed": String(printed.length), "X-Skipped": String(ids.length - printed.length), "X-Included": printed.join(",") },
       });
     }
     out.setProducer("Vyora Healthcare OHC");
@@ -90,6 +89,7 @@ export async function printSetPdf(req: Request) {
         "Cache-Control": "private, no-store",
         "X-Printed": String(printed.length),
         "X-Skipped": String(ids.length - printed.length),
+        "X-Included": printed.join(","),
       },
     });
   } catch (err) {

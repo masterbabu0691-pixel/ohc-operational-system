@@ -4,7 +4,7 @@
 // still "print pending". Filters like every report: client, camp or all camps, camp day from–to, search.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers, Download, Undo2, X } from "lucide-react";
-import { getPrintCentreList, getPrintCentreOptions, resetPrintStatus } from "@/actions/print-centre-actions";
+import { getPrintCentreList, getPrintCentreOptions, markReportSetsPrinted, resetPrintStatus } from "@/actions/print-centre-actions";
 
 type Options = Awaited<ReturnType<typeof getPrintCentreOptions>>;
 type Row = Awaited<ReturnType<typeof getPrintCentreList>>["rows"][number];
@@ -90,6 +90,23 @@ export function PrintCentre() {
       document.body.appendChild(frame);
     });
 
+  /** Owner 17-12-2026: a cancelled print dialog / failed download must NOT count as printed – ask first. */
+  const confirmPrinted = async (included: Map<string, string[]>, partList: string[], format: "print" | "pdf" | "zip") => {
+    const total = Array.from(included.values()).reduce((a, x) => a + x.length, 0);
+    if (!total) return;
+    const what = format === "print" ? "printed correctly" : "downloaded and will be printed";
+    if (!window.confirm(`Were these ${total} report set${total === 1 ? "" : "s"} ${what}?\n\nOK = mark ${total} as Printed\nCancel = keep them in "Print pending" (e.g. print was cancelled)`)) {
+      setProgress((p) => (p ? { ...p, note: `${p.note} Not marked as printed – still in Print pending.` } : p));
+      return;
+    }
+    const r = await markReportSetsPrinted(Array.from(included.entries()).map(([campId, employeeIds]) => ({ campId, employeeIds })), partList, format);
+    setProgress((p) => (p ? { ...p, note: r.success ? `${p.note} ${r.marked} marked as printed.` : `${p.note} Not marked: ${r.error}` } : p));
+  };
+  const addIncluded = (m: Map<string, string[]>, camp: string, res: Response) => {
+    const ids = (res.headers.get("X-Included") || "").split(",").filter(Boolean);
+    if (ids.length) m.set(camp, [...(m.get(camp) ?? []), ...ids]);
+  };
+
   /** Owner 17-12-2026: bulk Download = ONE ZIP, one PDF per employee in a folder per agency (camp folder when
    *  several camps are chosen). Built 10 people per request, put together in the browser. */
   const downloadZip = async (list: Row[], partList: string[]) => {
@@ -101,6 +118,7 @@ export function PrintCentre() {
     let done = 0;
     let skipped = 0;
     let files = 0;
+    const included = new Map<string, string[]>();
     const byCamp = new Map<string, Row[]>();
     list.forEach((r) => byCamp.set(r.campId, [...(byCamp.get(r.campId) ?? []), r]));
     for (const [camp, people] of byCamp) {
@@ -108,6 +126,7 @@ export function PrintCentre() {
         const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
         const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}&format=zip`);
         if (res.ok) {
+          addIncluded(included, camp, res);
           const part = await JSZip.loadAsync(await res.arrayBuffer());
           for (const [name, entry] of Object.entries(part.files)) {
             if (entry.dir) continue;
@@ -134,6 +153,7 @@ export function PrintCentre() {
       setTimeout(() => URL.revokeObjectURL(url), 180000);
     }
     setProgress((p) => (p ? { ...p, note: `ZIP with ${files} PDF${files === 1 ? "" : "s"} downloaded${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
+    if (files) await confirmPrinted(included, partList, "zip");
     await load();
   };
 
@@ -148,6 +168,7 @@ export function PrintCentre() {
     setProgress({ done: 0, total: list.length, note: "" });
     let done = 0;
     let skipped = 0;
+    const included = new Map<string, string[]>();
     for (let f = 0; f < list.length; f += PER_FILE) {
       const chunk = list.slice(f, f + PER_FILE);
       const merged = await PDFDocument.create();
@@ -158,6 +179,7 @@ export function PrintCentre() {
           const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
           const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}`);
           if (res.ok) {
+            addIncluded(included, camp, res);
             const doc = await PDFDocument.load(await res.arrayBuffer());
             (await merged.copyPages(doc, doc.getPageIndices())).forEach((p) => merged.addPage(p));
             skipped += Number(res.headers.get("X-Skipped") || 0);
@@ -184,6 +206,7 @@ export function PrintCentre() {
       setTimeout(() => URL.revokeObjectURL(url), 180000);
     }
     setProgress((p) => (p ? { ...p, note: `${files.length} file${files.length === 1 ? "" : "s"} ${mode === "print" ? "sent to the printer" : "downloaded"}${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
+    if (files.length) await confirmPrinted(included, partList, mode === "print" ? "print" : "pdf");
     await load();
   };
 
