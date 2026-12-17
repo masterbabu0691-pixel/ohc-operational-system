@@ -258,11 +258,11 @@ function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhea
   );
 }
 
-/** One A4 page per person: content shrinks evenly (CSS zoom, down to 55 %). If it still cannot fit, the report is
+/** One A4 page per person: content shrinks evenly (CSS zoom, down to 75 %). If it still cannot fit, the report is
  *  split onto TWO A4 pages, both with the letterhead (or its blank space): page 1 keeps the employee details and
  *  whatever else fits, page 2 continues with the rest, then signature and footer. Text is never cut off. */
 const FIT_SCRIPT = `(function(){
-  var MIN = 0.55;
+  var MIN = 0.75; // smallest comfortable size (about 8 px text); below this the report goes onto two pages
   function availOf(page){ var cs = getComputedStyle(page); return page.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom); }
   function reset(inner){ inner.style.zoom = ''; inner.style.width = ''; inner.style.minHeight = '0'; }
   /** Shrinks the page content until it fits; true when it fits. */
