@@ -184,6 +184,24 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     return { values, bloodGroup: parsed.bloodGroup ?? "", missing, notOnReport, pendingNote: pendingResultsNote(text), testsMissing, idMismatch: idc.mismatch, idNote: idc.note };
   };
 
+  /** All camp locations (owner 17-12-2026): the same person can be registered in two camps of the client (same
+   *  employee code, e.g. a repeat camp). Then the report goes to the camp where this person's report is still
+   *  missing; if it is missing in more than one camp, staff choose the camp (never automatic). */
+  const matchAcrossCamps = (fileName: string, text: string): MatchResult => {
+    const m = matchReport(fileName, text, candidates);
+    if (!allCamps || m.status !== "CONFLICT" || m.suggestions.length < 2) return m;
+    const people = m.suggestions.map((id) => candidates.find((c) => c.id === id)).filter((c): c is MatchCandidate => Boolean(c));
+    const code = people[0]?.code;
+    if (!code || people.length !== m.suggestions.length || people.some((p) => p.code !== code)) return m; // really different people
+    const open = people.filter((p) => !alreadyDone(p.id));
+    const others = new Set(people.filter((p) => p.id !== (open[0] ?? people[0]).id).map((p) => p.id));
+    if (open.length <= 1) {
+      const r = matchReport(fileName, text, candidates.filter((c) => !others.has(c.id)));
+      return r.status === "SURE" ? { ...r, rule: `${r.rule} · ${open.length ? "camp where the report is missing" : "already saved in every camp"}` } : r;
+    }
+    return { ...m, status: "CHECK", employeeId: null, rule: "employee code in several camps", reason: `${code} is registered in ${open.map((p) => campName(campOfEmp[p.id])).join(", ")} and the report is missing in each – choose the camp.`, suggestions: open.map((p) => p.id) };
+  };
+
   const patch = (key: string, p: Partial<Item>) => setItems((prev) => prev.map((x) => (x.key === key ? { ...x, ...p } : x)));
 
   const addFiles = (list: FileList | null) => {
@@ -213,7 +231,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
           continue;
         }
         const r = await readLabReportText(it.file, (m) => patch(it.key, { progress: m }));
-        const match = matchReport(it.file.name, r.text, candidates);
+        const match = matchAcrossCamps(it.file.name, r.text);
         const base: Partial<Item> = { sha, text: r.text, printedName: printedPatientNames(r.text)[0] ?? "", match, chosen: match.status === "SURE" ? match.employeeId ?? "" : "", state: "ready", progress: "" };
         if (lab && base.chosen) Object.assign(base, labFor(r.text, base.chosen));
         // Owner 08-12-2026: the remark / impression printed on the report goes into the summary; otherwise a plain note.
@@ -376,7 +394,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
           <span className="text-xs font-bold text-slate-600">2. Camp</span>
           <select value={campId} onChange={(e) => setCampId(e.target.value)} className={sel} disabled={!clientId}>
             <option value="">Choose…</option>
-            {clientCamps.length > 1 && <option value={ALL}>All camp locations ({clientCamps.length}) – employee's camp found automatically</option>}
+            {clientCamps.length > 1 && <option value={ALL}>All camp locations ({clientCamps.length}) – each employee&apos;s camp found automatically</option>}
             {clientCamps.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
