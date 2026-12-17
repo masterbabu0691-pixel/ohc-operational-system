@@ -6,69 +6,33 @@
 // each signature – the list on screen is never trusted.
 "use server";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { employees, stationChecklist, systemSettings } from "@/db/schema";
+import { employees, systemSettings } from "@/db/schema";
 import { assertCampAccess, requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { ValidationError, toActionError } from "@/lib/action-errors";
 import { OVERSIGHT_READ_ROLES, SIGNING_DOCTOR_ROLES } from "@/lib/policy";
 import { buildSummaries, type SummaryData } from "@/lib/summary-report";
-import { pendingSpecialistStations } from "@/lib/specialist-signoff";
-import { pendingReportStations } from "@/lib/diagnostic-files";
-import { SIGNOFF_CONFIG_KEY, STANDARD_FLAGS, checkForOneClick, normalizeSignoffConfig, type SignoffCheck, type SignoffConfig } from "@/lib/signoff-check";
-import { TEMPLATE_DESKS, TEMPLATE_SETTING_KEY, mergeTemplates } from "@/lib/templates";
-import { stationLabeller } from "@/lib/report-scope";
+import { SIGNOFF_CONFIG_KEY, STANDARD_FLAGS, normalizeSignoffConfig, type SignoffConfig } from "@/lib/signoff-check";
+import { campSignoffWaiting, checkEmployees, loadSignoffConfig } from "@/lib/signoff-readiness";
 import { submitOfficeDoctorReview } from "@/actions/clinical-actions";
 
 const VIEW_ROLES = [...SIGNING_DOCTOR_ROLES, ...OVERSIGHT_READ_ROLES, "SUPER_ADMIN", "ADMIN"] as const;
 const MAX_PER_CALL = 15;
 
-async function loadConfig(): Promise<SignoffConfig> {
-  const row = (await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SIGNOFF_CONFIG_KEY)).limit(1))[0];
-  return normalizeSignoffConfig(row?.value);
-}
+const loadConfig = loadSignoffConfig;
+const checkAll = (campId: string, summaries: SummaryData[], config: SignoffConfig) => checkEmployees(campId, summaries, config);
 
-/** Field-exam normal texts: the saved templates AND the defaults (older records kept the default wording). */
-async function normalExamTexts(): Promise<string[]> {
-  const row = (await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, TEMPLATE_SETTING_KEY)).limit(1))[0];
-  const saved = mergeTemplates(row?.value).FIELD_DOCTOR_EXAM ?? {};
-  const defaults = TEMPLATE_DESKS.find((d) => d.desk === "FIELD_DOCTOR_EXAM")?.fields.map((f) => f.text) ?? [];
-  return [...Object.values(saved), ...defaults].filter(Boolean);
-}
-
-async function arrivalsFor(campId: string, ids: string[]): Promise<Map<string, Record<string, string>>> {
-  const out = new Map<string, Record<string, string>>();
-  if (!ids.length) return out;
-  const rows = await db
-    .select({ e: stationChecklist.employeeId, st: stationChecklist.station, a: stationChecklist.arrivalStatus, s: stationChecklist.status })
-    .from(stationChecklist)
-    .where(and(eq(stationChecklist.campId, campId), inArray(stationChecklist.employeeId, ids)));
-  for (const r of rows) {
-    const m = out.get(r.e) ?? {};
-    m[r.st] = r.s === "COMPLETED" ? "COMPLETED" : String(r.a);
-    out.set(r.e, m);
+/** Final sign-off queue (owner 17-12-2026): unsigned people who cannot be signed yet, with what is missing. */
+export async function getSignOffWaiting(campId: string) {
+  try {
+    const user = await requireUser([...VIEW_ROLES]);
+    await assertCampAccess(user, campId);
+    return { success: true as const, waiting: await campSignoffWaiting(campId) };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err), waiting: {} as Record<string, string[]> };
   }
-  return out;
-}
-
-async function checkAll(campId: string, summaries: SummaryData[], config: SignoffConfig): Promise<Map<string, SignoffCheck>> {
-  const [arrivals, normalTexts, labelOf] = await Promise.all([arrivalsFor(campId, summaries.map((s) => s.employeeId)), normalExamTexts(), stationLabeller()]);
-  const out = new Map<string, SignoffCheck>();
-  for (const s of summaries) {
-    const c = checkForOneClick(s, { arrivals: arrivals.get(s.employeeId) ?? {}, minorFlags: config.minorFlags, normalTexts });
-    c.waiting = c.waiting.map((w) => (/^[A-Z_]+$/.test(w) ? `${labelOf(w)} pending` : w));
-    out.set(s.employeeId, c);
-  }
-  // Specialist / report-file rules (same as the manual sign-off) – only for the ones that look ready.
-  for (const [id, c] of out) {
-    if (c.state !== "ready") continue;
-    const [spec, reports] = await Promise.all([pendingSpecialistStations(id, campId), pendingReportStations(id, campId)]);
-    if (spec.length) c.waiting.push(...spec.map((st) => `Specialist sign-off: ${labelOf(st)}`));
-    if (reports.length) c.waiting.push(...reports.map((st) => `${labelOf(st)}: report file pending`));
-    if (c.waiting.length) c.state = "not_ready";
-  }
-  return out;
 }
 
 /** Overview for the camp: one row per checked-in employee with its one-click state and reasons. */

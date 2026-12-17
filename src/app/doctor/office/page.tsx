@@ -8,6 +8,7 @@ import { getSignOffQueue } from "@/actions/doctor-actions";
 import { getMySignature } from "@/actions/signature-actions";
 import { MySignatureDialog } from "@/components/doctor/MySignatureDialog";
 import { OneClickSignPanel } from "@/components/doctor/OneClickSignPanel";
+import { getSignOffWaiting } from "@/actions/signoff-bulk-actions";
 import { submitOfficeDoctorReview, requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
   getEmployeeFullDossier,
@@ -164,7 +165,10 @@ export default function OfficeDoctorPortal() {
 
   // One-screen cockpit (26-11-2026)
   const isDesktop = useIsDesktop();
-  const [queueTab, setQueueTab] = useState<"todo" | "done" | "all">("todo");
+  const [queueTab, setQueueTab] = useState<"todo" | "pending" | "done" | "all">("todo");
+  // Owner 17-12-2026: unsigned people who cannot be signed yet (report not attached, specialist not signed, lab
+  // incomplete, test not done) – kept out of "To sign" so the doctor is never confused. null = still checking.
+  const [waiting, setWaiting] = useState<Record<string, string[]> | null>(null);
   const [showQueue, setShowQueue] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -197,6 +201,19 @@ export default function OfficeDoctorPortal() {
 
   // Live sign-off queue: people becoming ready to sign show up by themselves.
   useLiveRefresh(loadList, { enabled: Boolean(selectedCampId), paused: isSubmitting });
+
+  // What is still missing per person: heavier check, so on camp change, every minute and after signing.
+  const loadWaiting = useCallback(async () => {
+    if (!selectedCampId) return;
+    const r = await getSignOffWaiting(selectedCampId);
+    if (r.success) setWaiting(r.waiting);
+  }, [selectedCampId]);
+  useEffect(() => {
+    setWaiting(null);
+    void loadWaiting();
+    const t = setInterval(() => void loadWaiting(), 60000);
+    return () => clearInterval(t);
+  }, [loadWaiting]);
 
   useEffect(() => {
     loadList();
@@ -331,9 +348,13 @@ export default function OfficeDoctorPortal() {
       e.uhid.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (e.agencyName && e.agencyName.toLowerCase().includes(searchQuery.toLowerCase()))
   );
-  const todoCount = employees.filter((e) => !e.isSigned).length;
-  const doneCount = employees.length - todoCount;
-  const visibleQueue = filtered.filter((e) => (queueTab === "all" ? true : queueTab === "done" ? e.isSigned : !e.isSigned));
+  const isWaiting = (e: { id: string; isSigned: boolean }) => !e.isSigned && Boolean(waiting?.[e.id]?.length);
+  const todoCount = employees.filter((e) => !e.isSigned && !isWaiting(e)).length;
+  const pendingListCount = employees.filter(isWaiting).length;
+  const doneCount = employees.filter((e) => e.isSigned).length;
+  const visibleQueue = filtered.filter((e) =>
+    queueTab === "all" ? true : queueTab === "done" ? e.isSigned : queueTab === "pending" ? isWaiting(e) : !e.isSigned && !isWaiting(e),
+  );
 
   /** Next patient still to sign after the given one (wraps around); stays put when none left. */
   function goNext(afterId?: string) {
@@ -341,7 +362,7 @@ export default function OfficeDoctorPortal() {
     const start = Math.max(0, list.findIndex((q) => q.id === (afterId ?? selectedEmp?.id)));
     for (let i = 1; i <= list.length; i++) {
       const q = list[(start + i) % list.length];
-      if (q && !q.isSigned && q.id !== afterId) {
+      if (q && !q.isSigned && !isWaiting(q) && q.id !== afterId) {
         setSelectedEmp(q);
         return;
       }
@@ -474,7 +495,8 @@ export default function OfficeDoctorPortal() {
     { value: "UNFIT", label: content.fitnessLabels.UNFIT, short: "UNFIT", key: "U", on: "bg-rose-600 text-white border-rose-600" },
   ];
   const specialistPending = (dossier?.specialistSignoffs ?? []).filter((x) => !x.signed);
-  const pendingCount = (dossier?.pendingReports.length ?? 0) > 0 || specialistPending.length > 0;
+  const selectedWaiting = selectedEmp && !selectedEmp.isSigned ? waiting?.[selectedEmp.id] ?? [] : [];
+  const pendingCount = (dossier?.pendingReports.length ?? 0) > 0 || specialistPending.length > 0 || selectedWaiting.length > 0;
   const canSign = Boolean(selectedEmp && dossier && !signer && !pendingCount && !isSubmitting);
   const fx = dossier?.fieldExam;
   const emp = dossier?.employee;
@@ -732,10 +754,13 @@ export default function OfficeDoctorPortal() {
         {pendingCount && (
           <div className="px-2 py-1.5 rounded-lg bg-amber-50 border border-amber-300 font-bold text-amber-900">
             Cannot sign yet:{" "}
-            {[
-              ...dossier!.pendingReports.map((s: string) => `${s.replace(/_/g, " ")} report pending`),
-              ...specialistPending.map((x) => `waiting for ${x.specialty} (${x.station.replace(/_/g, " ")})`),
-            ].join(", ")}
+            {(selectedWaiting.length
+              ? selectedWaiting
+              : [
+                  ...(dossier?.pendingReports ?? []).map((s: string) => `${s.replace(/_/g, " ")} report pending`),
+                  ...specialistPending.map((x) => `waiting for ${x.specialty} (${x.station.replace(/_/g, " ")})`),
+                ]
+            ).join(", ")}
             .
           </div>
         )}
@@ -829,10 +854,22 @@ export default function OfficeDoctorPortal() {
         <Search className="w-3 h-3 absolute left-2 top-2 text-slate-400" />
         <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search name / UHID" className="w-full pl-6 pr-2 py-1 border border-slate-300 rounded-lg text-[11px]" />
       </div>
-      <div className="flex gap-1 mb-1.5 text-[10px] font-bold">
-        {(["todo", "done", "all"] as const).map((t) => (
-          <button key={t} type="button" onClick={() => setQueueTab(t)} className={`flex-1 py-1 rounded ${queueTab === t ? "bg-[#002642] text-white" : "bg-slate-100 text-slate-600"}`}>
-            {t === "todo" ? `To sign ${todoCount}` : t === "done" ? `Signed ${doneCount}` : "All"}
+      <div className="grid grid-cols-2 gap-1 mb-1.5 text-[10px] font-bold">
+        {(["todo", "pending", "done", "all"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setQueueTab(t)}
+            title={t === "pending" ? "Cannot be signed yet: report not attached, specialist not signed, lab incomplete or a test not done" : undefined}
+            className={`py-1 rounded ${queueTab === t ? (t === "pending" ? "bg-amber-600 text-white" : "bg-[#002642] text-white") : t === "pending" ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-600"}`}
+          >
+            {t === "todo"
+              ? `To sign ${waiting ? todoCount : "…"}`
+              : t === "pending"
+                ? `Reports pending ${waiting ? pendingListCount : "…"}`
+                : t === "done"
+                  ? `Signed ${doneCount}`
+                  : "All"}
           </button>
         ))}
       </div>
@@ -852,6 +889,7 @@ export default function OfficeDoctorPortal() {
               <span className={q.isSigned ? "text-emerald-600" : "text-slate-300"}>{q.isSigned ? "✓" : "○"}</span>
             </div>
             <div className="font-mono text-[10px] text-teal-700 truncate">{q.uhid}</div>
+            {isWaiting(q) && <div className="text-[10px] text-amber-800 leading-snug">{waiting![q.id].join(" · ")}</div>}
           </button>
         ))}
         {visibleQueue.length === 0 && <div className="text-[11px] text-slate-400 text-center py-4">No patients</div>}
@@ -960,7 +998,10 @@ export default function OfficeDoctorPortal() {
         <OneClickSignPanel
           campId={selectedCampId}
           onClose={() => setShowOneClick(false)}
-          onSigned={() => void loadList()}
+          onSigned={() => {
+            void loadList();
+            void loadWaiting();
+          }}
           onOpenPatient={(id) => {
             const q = employees.find((x) => x.id === id);
             if (q) setSelectedEmp(q);
