@@ -323,6 +323,7 @@ export default function LaboratoryQueuePage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <a href="/lab/bulk" className="px-3 py-2 rounded-xl bg-[#008C8C] text-white text-xs font-bold" title="Many lab report PDFs at once – matched to each person automatically">Bulk upload reports</a>
+            <a href="/lab/report-handover" className="px-3 py-2 rounded-xl bg-[#002642] text-white text-xs font-bold" title="Scan the kit barcode on paper lab reports – received / pending, sorted by camp location and agency">Report handover (hard copy)</a>
             <StationAttendanceBar campId={selectedCampId} stationName="PATHOLOGY_LAB" />
             <select
               value={selectedCampId}

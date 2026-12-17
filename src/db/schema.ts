@@ -1011,3 +1011,39 @@ export const reportPrints = pgTable(
   },
   (t) => [index("report_prints_camp_idx").on(t.campId, t.employeeId)],
 );
+
+// 0036 (owner 17-12-2026): hard-copy lab report handover – delivery batches and scanned receipts.
+export const labReportBatches = pgTable(
+  "lab_report_batches",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").references(() => clients.id).notNull(),
+    name: text("name").notNull(),
+    status: text("status").default("OPEN").notNull(),
+    note: text("note"),
+    createdById: text("created_by_id").notNull(),
+    createdByName: text("created_by_name").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    closedAt: timestamp("closed_at"),
+  },
+  (t) => [index("lab_report_batches_client_idx").on(t.clientId, t.createdAt)],
+);
+export const labReportReceipts = pgTable(
+  "lab_report_receipts",
+  {
+    id: text("id").primaryKey(),
+    batchId: text("batch_id").references(() => labReportBatches.id).notNull(),
+    clientId: text("client_id").references(() => clients.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    kitBarcode: text("kit_barcode").notNull(),
+    scannedById: text("scanned_by_id").notNull(),
+    scannedByName: text("scanned_by_name").notNull(),
+    scannedAt: timestamp("scanned_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("lab_report_receipts_employee_uq").on(t.employeeId),
+    index("lab_report_receipts_batch_idx").on(t.batchId),
+    index("lab_report_receipts_client_idx").on(t.clientId, t.campId),
+  ],
+);

@@ -268,6 +268,8 @@ export const PRINT_ROLES: readonly Role[] = Array.from(new Set<Role>([...MRD_REA
 
 /** Owner 16-12-2026: print centre (report sets + print status) – Vyora staff only, never client logins. */
 export const PRINT_CENTRE_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "OFFICE_DOCTOR", "MRD_OFFICER", "PRINT_VENDOR"];
+/** Owner 17-12-2026: hard-copy lab report handover (scan reports in, pending list, batches). */
+export const LAB_HANDOVER_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "LAB_TECHNICIAN"];
 /** Print Centre staff actions (e.g. remove from printed) – not the printing vendor. */
 export const PRINT_CENTRE_STAFF_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "OFFICE_DOCTOR", "MRD_OFFICER"];
 
