@@ -8,6 +8,9 @@
 // per result, nothing overwritten): Pathology → upload + saveLabPathologyResult (values read from the report, never
 // invented; missing stay empty); other stations → upload + attachDiagnosticReport on the person's "report pending" result.
 // Nothing is marked fit, signed or completed clinically; the office doctor still reviews and signs.
+// Owner 17-12-2026: Camp = "All camp locations" – the people of every camp location of the client are matched together;
+// each report is saved to the matched employee in THAT employee's own camp (same server checks per camp). A name that
+// fits people in two camp locations is "Same name – verify" (camp shown next to each person; never automatic).
 import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Eye, FileSpreadsheet, Loader2, Search, Upload, XCircle } from "lucide-react";
 import { getCampsList } from "@/actions/camp-actions";
@@ -60,6 +63,8 @@ const isBg = (t: { code: string }) => t.code === "SRV_BLOOD_GROUP" || t.code ===
 const strongIds = (it: { match: MatchResult | null }) => /kit barcode/.test(it.match?.rule ?? "") && /employee code/.test(it.match?.rule ?? "");
 
 const MAX = 4 * 1024 * 1024;
+const ALL = "__ALL__";
+const TAGS = ["bg-sky-100 text-sky-800", "bg-violet-100 text-violet-800", "bg-amber-100 text-amber-800", "bg-emerald-100 text-emerald-800", "bg-rose-100 text-rose-800", "bg-teal-100 text-teal-800", "bg-orange-100 text-orange-800", "bg-indigo-100 text-indigo-800"];
 async function sha256(file: File): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
   return Array.from(new Uint8Array(d)).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -96,7 +101,11 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   const [coverageKey, setCoverageKey] = useState(0);
   // click a count box → only those rows ("total" = all)
   const [show, setShow] = useState<string>("total");
+  const [campFilter, setCampFilter] = useState("");
+  // employee → own camp (one employee belongs to exactly one camp)
+  const [campOfEmp, setCampOfEmp] = useState<Record<string, string>>({});
   const lab = station === "PATHOLOGY_LAB";
+  const allCamps = campId === ALL;
 
   useEffect(() => {
     getCampsList().then((r) => setCamps(((r as Camp[]) ?? []).map((c) => ({ id: c.id, name: c.name, clientId: c.clientId, clientName: c.clientName }))));
@@ -105,19 +114,31 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   }, []);
   const clients = useMemo(() => Array.from(new Map(camps.map((c) => [c.clientId, c.clientName])).entries()).sort((a, b) => a[1].localeCompare(b[1])), [camps]);
   const stations = [...BUILT_IN, ...desks];
+  const clientCamps = useMemo(() => camps.filter((c) => c.clientId === clientId), [camps, clientId]);
+  const campIds = useMemo(() => (allCamps ? clientCamps.map((c) => c.id) : campId ? [campId] : []), [allCamps, clientCamps, campId]);
+  const campName = (id: string | undefined) => camps.find((c) => c.id === id)?.name ?? "";
+  const campTag = (id: string | undefined) => TAGS[Math.max(0, clientCamps.findIndex((c) => c.id === id)) % TAGS.length];
 
   const loadPeople = async () => {
-    if (!campId || !station) return;
+    if (!campIds.length || !station) return;
     setLoadingPeople(true);
-    if (lab) setLabQueue(((await getLabQueue(campId)) as LabRow[]) ?? []);
-    else setPending(((await getBulkCandidates(campId, station as never)) as PendingRow[]) ?? []);
+    const map: Record<string, string> = {};
+    if (lab) {
+      const per = await Promise.all(campIds.map(async (id) => (((await getLabQueue(id).catch(() => [])) as LabRow[]) ?? []).map((r) => ((map[r.employeeId] = id), r))));
+      setLabQueue(per.flat());
+    } else {
+      const per = await Promise.all(campIds.map(async (id) => (((await getBulkCandidates(id, station as never).catch(() => [])) as PendingRow[]) ?? []).map((r) => ((map[r.employeeId] = id), r))));
+      setPending(per.flat());
+    }
+    setCampOfEmp(map);
     setLoadingPeople(false);
   };
   useEffect(() => {
     setItems((prev) => prev.map((x) => (x.state === "saved" ? x : { ...x, state: "selected", match: null, chosen: "", confirmed: false, error: "" })));
+    setCampFilter("");
     loadPeople();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [campId, station]);
+  }, [campId, station, campIds.length]);
 
   // Scope: lab = people with lab tests; other desks = everyone checked in at THIS camp (also people whose result was
   // never saved at the desk – walk-ins / test not in their list; their result is created from the report).
@@ -131,7 +152,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   const personName = (id: string) => {
     const c = candidates.find((x) => x.id === id);
     const st = !lab ? pending.find((p) => p.employeeId === id)?.state : undefined;
-    return c ? `${c.code ?? ""} – ${c.name}${st === "none" ? " · no result saved yet – it will be created from this report" : ""}` : id;
+    return c ? `${c.code ?? ""} – ${c.name}${allCamps ? ` · ${campName(campOfEmp[id])}` : ""}${st === "none" ? " · no result saved yet – it will be created from this report" : ""}` : id;
   };
   const labPerson = (id: string) => labQueue.find((p) => p.employeeId === id);
   const alreadyDone = (id: string) => {
@@ -239,6 +260,11 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
       return [];
     }
     const group = lab ? [it] : [it, ...items.filter((x) => x.key !== it.key && x.chosen === it.chosen && x.state === "ready" && !blocker(x, false))];
+    const campId = campOfEmp[it.chosen];
+    if (!campId) {
+      patch(it.key, { error: "Camp of this employee not found – reload the page." });
+      return [];
+    }
     for (const g of group) patch(g.key, { state: "saving", error: "" });
     try {
       if (lab) {
@@ -313,6 +339,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
         "Name on report": it.printedName,
         "Matched by": it.match?.rule ?? "",
         Employee: it.chosen ? personName(it.chosen) : "",
+        "Camp location": it.chosen ? campName(campOfEmp[it.chosen]) : "",
         Station: stations.find((s) => s.station === station)?.label ?? station,
         Status: statusOf(it, lab, alreadyDone).label,
         Reason: it.error || it.match?.reason || "",
@@ -323,6 +350,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     XLSX.writeFile(wb, `bulk_report_upload_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
+  const inCamp = (it: Item) => !campFilter || (it.chosen ? campOfEmp[it.chosen] === campFilter : campFilter === "none");
   const groups = items.reduce<Record<string, number>>((a, it) => {
     const g = statusOf(it, lab, alreadyDone).group;
     a[g] = (a[g] ?? 0) + 1;
@@ -348,7 +376,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
           <span className="text-xs font-bold text-slate-600">2. Camp</span>
           <select value={campId} onChange={(e) => setCampId(e.target.value)} className={sel} disabled={!clientId}>
             <option value="">Choose…</option>
-            {camps.filter((c) => c.clientId === clientId).map((c) => (
+            {clientCamps.length > 1 && <option value={ALL}>All camp locations ({clientCamps.length}) – employee's camp found automatically</option>}
+            {clientCamps.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}
           </select>
@@ -375,7 +404,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
         )}
       </div>
 
-      {campId && <ReportCoverage campId={campId} refreshKey={coverageKey} />}
+      {campId && !allCamps && <ReportCoverage campId={campId} refreshKey={coverageKey} />}
+      {allCamps && clientCamps.map((c) => <ReportCoverage key={c.id} campId={c.id} refreshKey={coverageKey} title={c.name} defaultOpen={false} />)}
 
       {ready && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row gap-3 sm:items-center">
@@ -416,6 +446,19 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} 6. Approve & Upload Verified Reports ({bulkReady.length})
             </button>
           </div>
+          {allCamps && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-slate-600">Camp location:</span>
+              {[["", "All"], ...clientCamps.map((c) => [c.id, c.name]), ["none", "No employee chosen yet"]].map(([id, n]) => {
+                const cnt = items.filter((it) => (id === "" ? true : id === "none" ? !it.chosen : it.chosen && campOfEmp[it.chosen] === id)).length;
+                return (
+                  <button key={id || "all"} type="button" onClick={() => setCampFilter(id)} className={`px-2 py-1 rounded-full font-bold border ${campFilter === id ? "border-[#002642] ring-2 ring-[#002642]/20" : "border-transparent"} ${id && id !== "none" ? campTag(id) : "bg-slate-100 text-slate-700"}`}>
+                    {n} ({cnt})
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {show !== "total" && (
             <div className="text-xs font-semibold text-slate-600">
               Showing only: <b className="capitalize">{show}</b> ·{" "}
@@ -430,13 +473,14 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                   <th className="py-2 px-2">Name on report</th>
                   <th className="py-2 px-2">Matched by</th>
                   <th className="py-2 px-2">Employee</th>
+                  {allCamps && <th className="py-2 px-2">Camp location</th>}
                   <th className="py-2 px-2">Status</th>
                   <th className="py-2 px-2">Reason / details</th>
                   <th className="py-2 pl-2">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 align-top">
-                {items.filter((it) => show === "total" || statusOf(it, lab, alreadyDone).group === show).map((it) => {
+                {items.filter((it) => inCamp(it) && (show === "total" || statusOf(it, lab, alreadyDone).group === show)).map((it) => {
                   const st = statusOf(it, lab, alreadyDone);
                   const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
                   const opts = Array.from(new Set([...(it.match?.suggestions ?? []), ...(it.match?.employeeId ? [it.match.employeeId] : []), ...(it.chosen ? [it.chosen] : [])]));
@@ -457,6 +501,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                             suggestions={opts}
                             candidates={candidates}
                             label={personName}
+                            sub={allCamps ? (id) => campName(campOfEmp[id]) : undefined}
                             onPick={(id) => choose(it, id)}
                           />
                         ) : it.chosen ? (
@@ -468,6 +513,11 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                           <div className="mt-1 text-[11px] text-amber-700">No result saved at the desk yet – it will be created from this report.</div>
                         )}
                       </td>
+                      {allCamps && (
+                        <td className="py-2 px-2">
+                          {it.chosen ? <span className={`px-2 py-0.5 rounded-full font-bold whitespace-nowrap ${campTag(campOfEmp[it.chosen])}`}>{campName(campOfEmp[it.chosen])}</span> : "–"}
+                        </td>
+                      )}
                       <td className="py-2 px-2">
                         <span className={`px-2 py-0.5 rounded-full font-bold whitespace-nowrap ${st.tone}`}>{st.label}</span>
                         {it.state === "reading" && <div className="text-slate-400 mt-1">{it.progress}</div>}
@@ -516,7 +566,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
 }
 
 /** Employee choice with search (owner 08-12-2026): type part of the code or name; suggestions first. */
-function PersonPicker({ value, suggestions, candidates, label, onPick }: { value: string; suggestions: string[]; candidates: MatchCandidate[]; label: (id: string) => string; onPick: (id: string) => void }) {
+function PersonPicker({ value, suggestions, candidates, label, sub, onPick }: { value: string; suggestions: string[]; candidates: MatchCandidate[]; label: (id: string) => string; sub?: (id: string) => string; onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -545,6 +595,7 @@ function PersonPicker({ value, suggestions, candidates, label, onPick }: { value
           {list.map((c) => (
             <button key={c.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick(c.id); setOpen(false); }} className={`block w-full text-left px-2 py-1.5 hover:bg-teal-50 ${c.id === value ? "bg-teal-50 font-bold" : ""}`}>
               {c.code} – {c.name}
+              {sub && <span className="ml-1 text-[10px] font-bold text-sky-700">· {sub(c.id)}</span>}
               {suggestions.includes(c.id) && <span className="ml-1 text-[10px] text-amber-700">(suggested)</span>}
             </button>
           ))}

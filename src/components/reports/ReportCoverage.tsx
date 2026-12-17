@@ -14,12 +14,12 @@ const TONE: Record<CoverageStatus, string> = {
   na: "bg-slate-50 text-slate-400 border-slate-200",
 };
 
-export function ReportCoverage({ campId, refreshKey }: { campId: string; refreshKey: number }) {
+export function ReportCoverage({ campId, refreshKey, title, defaultOpen = true }: { campId: string; refreshKey: number; title?: string; defaultOpen?: boolean }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(false);
   const [onlyMissing, setOnlyMissing] = useState(true);
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(defaultOpen);
   const [test, setTest] = useState(""); // click a test box → only people who still miss that test (e.g. Zinc)
   const load = async () => {
     if (!campId) return;
@@ -58,7 +58,7 @@ export function ReportCoverage({ campId, refreshKey }: { campId: string; refresh
     <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <button onClick={() => setOpen((o) => !o)} className="font-black text-[#002642] text-sm">
-          {open ? "▾" : "▸"} Report status per employee (tests recommended by the client)
+          {open ? "▾" : "▸"} {title ? `${title} – ` : ""}Report status per employee (tests recommended by the client)
         </button>
         {loading && <Loader2 className="w-4 h-4 animate-spin text-slate-400" />}
         <span className="flex-1" />
