@@ -325,7 +325,9 @@ const CSS = `
     html, body { background: #fff; }
     .print-root { padding: 0; }
     .no-print { display: none !important; }
-    .a4 { margin: 0; box-shadow: none; }
+    .a4 { margin: 0; box-shadow: none; height: 296.5mm; }
+    /* one page per person: no extra blank page after the last one (rounding / forced break) */
+    .a4:last-of-type { page-break-after: auto; break-after: auto; }
   }
   @media screen and (max-width: 860px) {
     .a4 { transform: scale(.46); transform-origin: top center; margin-bottom: calc(-297mm * .54); }
