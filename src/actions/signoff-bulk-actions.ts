@@ -29,9 +29,9 @@ export async function getSignOffWaiting(campId: string) {
   try {
     const user = await requireUser([...VIEW_ROLES]);
     await assertCampAccess(user, campId);
-    return { success: true as const, waiting: await campSignoffWaiting(campId) };
+    return { success: true as const, ...(await campSignoffWaiting(campId)) };
   } catch (err) {
-    return { success: false as const, error: toActionError(err), waiting: {} as Record<string, string[]> };
+    return { success: false as const, error: toActionError(err), waiting: {} as Record<string, string[]>, blanks: {} as Record<string, string[]> };
   }
 }
 

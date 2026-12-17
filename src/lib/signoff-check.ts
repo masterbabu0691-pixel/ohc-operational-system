@@ -43,6 +43,8 @@ export interface SignoffCheck {
   majorFlags: string[];
   /** Why it is not ready yet. */
   waiting: string[];
+  /** Tests not done that are signed as BLANKS (only for clients with "sign even if a test was not done"). */
+  blanks: string[];
 }
 
 /** Stations that are not tests of the employee (the sign-off itself, reception, nurse vitals). */
@@ -72,6 +74,8 @@ export function checkForOneClick(
     minorFlags: string[];
     /** Normal template texts of the field doctor exam (current + default): kept as-is = normal. */
     normalTexts?: string[];
+    /** Client allows signing with tests not done (they print blank). */
+    allowNotDone?: boolean;
   },
 ): SignoffCheck {
   const flags: string[] = [];
@@ -79,19 +83,21 @@ export function checkForOneClick(
     if (!flags.includes(f)) flags.push(f);
   };
   const waiting: string[] = [];
+  const blanks: string[] = [];
 
-  if (s.signed) return { state: "signed", flags: [], majorFlags: [], waiting: [] };
+  if (s.signed) return { state: "signed", flags: [], majorFlags: [], waiting: [], blanks: [] };
 
   // ---- waiting: every test of the person done or not applicable
   for (const st of s.xl.myStations) {
     if (NOT_A_TEST.has(st)) continue;
     const a = opts.arrivals[st];
-    if (a === "PENDING" || a === "ARRIVED") waiting.push(st);
+    if (a === "PENDING" || a === "ARRIVED") (opts.allowNotDone ? blanks : waiting).push(st);
   }
+  const labNotDone = opts.allowNotDone && blanks.includes("PATHOLOGY_LAB");
   for (const d of s.diagnostics) {
     if (d.value === "Report pending") waiting.push(`${d.label}: report pending`);
   }
-  if (s.lab) {
+  if (s.lab && !labNotDone) {
     const missing = s.lab.filter((r) => r.value === "–" || r.value === "Not done");
     // no lab result at all (one "Lab" placeholder row) vs. some values missing
     if (missing.length === 1 && missing[0].label === "Lab") waiting.push("Lab: results not received");
@@ -130,5 +136,5 @@ export function checkForOneClick(
   const minor = new Set(opts.minorFlags.map((x) => x.trim().toLowerCase()));
   const majorFlags = flags.filter((f) => !minor.has(f.toLowerCase()));
   const state: SignoffState = waiting.length ? "not_ready" : majorFlags.length ? "manual" : "ready";
-  return { state, flags, majorFlags, waiting };
+  return { state, flags, majorFlags, waiting, blanks };
 }

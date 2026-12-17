@@ -91,6 +91,7 @@ export async function createClientWithPackage(formData: {
   campMonth?: string;
   /** Phase 3C: hide fitness judgement + doctor remarks on what the client receives. */
   hideJudgementOnReports?: boolean;
+  signWithTestsNotDone?: boolean;
   /** Client demands 26-11-2026: leave these names off the summary + health card. */
   hideClientNameOnReports?: boolean;
   hideAgencyNameOnReports?: boolean;
@@ -168,6 +169,7 @@ export async function createClientWithPackage(formData: {
       totalStrength: formData.totalStrength?.trim() || null,
       campMonth: formData.campMonth?.trim() || null,
       hideJudgementOnReports: Boolean(formData.hideJudgementOnReports),
+      signWithTestsNotDone: Boolean(formData.signWithTestsNotDone),
       hideClientNameOnReports: Boolean(formData.hideClientNameOnReports),
       hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports),
       showFitnessInStamp: Boolean(formData.showFitnessInStamp),
@@ -240,6 +242,7 @@ export async function updateClientWithPackage(formData: {
   campMonth?: string;
   /** Phase 3C: hide fitness judgement + doctor remarks on what the client receives. */
   hideJudgementOnReports?: boolean;
+  signWithTestsNotDone?: boolean;
   /** Client demands 26-11-2026: leave these names off the summary + health card. */
   hideClientNameOnReports?: boolean;
   hideAgencyNameOnReports?: boolean;
@@ -304,6 +307,7 @@ export async function updateClientWithPackage(formData: {
         totalStrength: formData.totalStrength?.trim() || null,
         campMonth: formData.campMonth?.trim() || null,
         ...(formData.hideJudgementOnReports !== undefined ? { hideJudgementOnReports: Boolean(formData.hideJudgementOnReports) } : {}),
+        ...(formData.signWithTestsNotDone !== undefined ? { signWithTestsNotDone: Boolean(formData.signWithTestsNotDone) } : {}),
         ...(formData.hideClientNameOnReports !== undefined ? { hideClientNameOnReports: Boolean(formData.hideClientNameOnReports) } : {}),
         ...(formData.hideAgencyNameOnReports !== undefined ? { hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports) } : {}),
         ...(formData.showFitnessInStamp !== undefined ? { showFitnessInStamp: Boolean(formData.showFitnessInStamp) } : {}),

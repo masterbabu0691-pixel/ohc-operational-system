@@ -69,10 +69,24 @@ function renderSummaries(data: SummaryData[], letterhead: boolean, signedOnly: b
       <PrintToolbar count={data.length} letterhead={letterhead} signedOnly={signedOnly} unsigned={data.filter((d) => !d.signed).length} />
       {data.length === 0 && <div className="empty">No reports to print{signedOnly ? " (no signed reports yet)" : ""}.</div>}
       {data.map((d) => (
-        <SummaryPage key={d.employeeId} d={d} letterhead={letterhead} site={site} stamp={stamp} />
+        <SummaryPage key={d.employeeId} d={blankNotDone(d)} letterhead={letterhead} site={site} stamp={stamp} />
       ))}
+      <script dangerouslySetInnerHTML={{ __html: FIT_SCRIPT }} />
     </div>
   );
+}
+
+/** Owner 17-12-2026: a test that was not done (or whose report is still pending) prints as a BLANK – only the
+ *  person's own tests are listed at all (dynamic summary). */
+const NOT_DONE = /^(not done|report pending|–|-)$/i;
+function blankNotDone(d: SummaryData): SummaryData {
+  const blank = <T extends { value: string; abnormal?: boolean }>(r: T): T => (NOT_DONE.test(String(r.value ?? "").trim()) ? { ...r, value: "", abnormal: false } : r);
+  return {
+    ...d,
+    diagnostics: d.diagnostics.map(blank),
+    desks: d.desks.map(blank),
+    lab: d.lab ? d.lab.map(blank) : d.lab,
+  };
 }
 
 function Pairs({ rows }: { rows: SummaryRow[] }) {
@@ -130,6 +144,7 @@ function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhea
   return (
     <section className="a4">
       {!d.signed && <div className="draft">DRAFT – NOT SIGNED</div>}
+      <div className="a4in">
       {letterhead ? (
         <header className="lh">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -237,18 +252,45 @@ function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhea
       ) : (
         <div className="blank-foot" />
       )}
+      </div>
       <div className="ohc">{d.texts.ohcNote}</div>
     </section>
   );
 }
+
+/** Shrinks each page's content evenly (CSS zoom) until it fits one A4 page; never enlarges. */
+const FIT_SCRIPT = `(function(){
+  function fit(){
+    document.querySelectorAll('.a4').forEach(function(page){
+      var inner = page.querySelector('.a4in'); if(!inner) return;
+      inner.style.zoom = ''; inner.style.width = ''; inner.style.minHeight = '';
+      var cs = getComputedStyle(page);
+      var avail = page.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      for (var i = 0; i < 4; i++) {
+        var z = parseFloat(inner.style.zoom || '1');
+        var need = inner.scrollHeight * z;
+        if (need <= avail + 1) break;
+        var next = Math.max(0.55, z * (avail / need) - 0.005);
+        inner.style.zoom = String(next);
+        inner.style.width = (100 / next) + '%';
+        inner.style.minHeight = (100 / next) + '%';
+      }
+    });
+  }
+  fit();
+  window.addEventListener('load', fit);
+  window.addEventListener('beforeprint', fit);
+})();`;
 
 const CSS = `
   @page { size: A4; margin: 0; }
   html, body { margin: 0; background: #e2e8f0; }
   .print-root { font-family: Arial, Helvetica, sans-serif; color: #0f172a; padding: 12px 0 30px; }
   .empty { margin: 40px auto; max-width: 600px; text-align: center; font-size: 14px; color: #475569; }
-  .a4 { width: 210mm; min-height: 297mm; margin: 12px auto; background: #fff; padding: 10mm 11mm 8mm 13mm; box-shadow: 0 4px 18px rgba(0,0,0,.15);
-        display: flex; flex-direction: column; font-size: 10.5px; position: relative; box-sizing: border-box; page-break-after: always; break-after: page; }
+  .a4 { width: 210mm; height: 297mm; overflow: hidden; margin: 12px auto; background: #fff; padding: 10mm 11mm 8mm 13mm; box-shadow: 0 4px 18px rgba(0,0,0,.15);
+        font-size: 10.5px; position: relative; box-sizing: border-box; page-break-after: always; break-after: page; }
+  /* owner 17-12-2026: one page always – fitSummaryPages() shrinks this block evenly when it is taller than the page */
+  .a4in { display: flex; flex-direction: column; min-height: 100%; width: 100%; }
   .draft { position: absolute; top: 120mm; left: 0; right: 0; text-align: center; font-size: 46px; font-weight: 900; color: rgba(220,38,38,.12); transform: rotate(-24deg); pointer-events: none; }
   .lh { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #002642; padding-bottom: 5px; min-height: 30mm; }
   .lh img { height: 27mm; }

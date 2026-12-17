@@ -5,7 +5,7 @@
 import "server-only";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { diagnosticRecords, employees, services, specialistSignoffs, stationChecklist, systemSettings } from "@/db/schema";
+import { camps, clients, diagnosticRecords, employees, services, specialistSignoffs, stationChecklist, systemSettings } from "@/db/schema";
 import { buildSummaries, type SummaryData } from "@/lib/summary-report";
 import { campSpecialistAssignments } from "@/lib/specialist-signoff";
 import { loadSpecialistConfig } from "@/lib/specialist-config";
@@ -101,17 +101,20 @@ export async function pendingSpecialistByEmployee(campId: string, ids: string[])
 /** The one-click check for many employees at once (summaries + specialists + report files). */
 export async function checkEmployees(campId: string, summaries: SummaryData[], config?: SignoffConfig): Promise<Map<string, SignoffCheck>> {
   const ids = summaries.map((s) => s.employeeId);
-  const [cfg, arrivals, normalTexts, labelOf, spec, reports] = await Promise.all([
+  const [cfg, arrivals, normalTexts, labelOf, spec, reports, client] = await Promise.all([
     config ?? loadSignoffConfig(),
     arrivalsFor(campId, ids),
     normalExamTexts(),
     stationLabeller(),
     pendingSpecialistByEmployee(campId, ids),
     pendingReportsByEmployee(campId, ids),
+    db.select({ allowNotDone: clients.signWithTestsNotDone }).from(camps).innerJoin(clients, eq(clients.id, camps.clientId)).where(eq(camps.id, campId)).limit(1),
   ]);
+  const allowNotDone = Boolean(client[0]?.allowNotDone);
   const out = new Map<string, SignoffCheck>();
   for (const s of summaries) {
-    const c = checkForOneClick(s, { arrivals: arrivals.get(s.employeeId) ?? {}, minorFlags: cfg.minorFlags, normalTexts });
+    const c = checkForOneClick(s, { arrivals: arrivals.get(s.employeeId) ?? {}, minorFlags: cfg.minorFlags, normalTexts, allowNotDone });
+    c.blanks = c.blanks.map((st) => labelOf(st));
     if (c.state !== "signed") {
       c.waiting = c.waiting.map((w) => (/^[A-Z_]+$/.test(w) ? `${labelOf(w)}: test not done` : w));
       const files = (reports.get(s.employeeId) ?? []).map((st) => `${labelOf(st)}: report not attached`);
@@ -125,11 +128,15 @@ export async function checkEmployees(campId: string, summaries: SummaryData[], c
   return out;
 }
 
-/** Unsigned employees of a camp who cannot be signed yet, with what is missing. */
-export async function campSignoffWaiting(campId: string): Promise<Record<string, string[]>> {
+/** Unsigned employees of a camp: who cannot be signed yet (what is missing), and who is signed with blanks. */
+export async function campSignoffWaiting(campId: string): Promise<{ waiting: Record<string, string[]>; blanks: Record<string, string[]> }> {
   const unsigned = (await buildSummaries(campId, {})).filter((s) => !s.signed);
   const checks = await checkEmployees(campId, unsigned);
-  const out: Record<string, string[]> = {};
-  for (const [id, c] of checks) if (c.state === "not_ready") out[id] = c.waiting;
-  return out;
+  const waiting: Record<string, string[]> = {};
+  const blanks: Record<string, string[]> = {};
+  for (const [id, c] of checks) {
+    if (c.state === "not_ready") waiting[id] = c.waiting;
+    if (c.blanks.length) blanks[id] = c.blanks;
+  }
+  return { waiting, blanks };
 }

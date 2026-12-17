@@ -193,7 +193,8 @@ export function OneClickSignPanel({ campId, onClose, onOpenPatient, onSigned }: 
                             {r.flags.map((f) => (
                               <span key={f} className={`px-1.5 py-0.5 rounded-full border ${r.majorFlags.includes(f) ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-slate-50 text-slate-600"}`} title={r.majorFlags.includes(f) ? "Needs the doctor" : "Minor flag (allowed)"}>{f}</span>
                             ))}
-                            {!r.flags.length && <span className="text-slate-400">–</span>}
+                            {!r.flags.length && !r.blanks.length && <span className="text-slate-400">–</span>}
+                            {r.blanks.length > 0 && <span className="text-slate-500" title="Client allows signing with tests not done – these print blank">Blank: {r.blanks.join(", ")}</span>}
                           </span>
                         )}
                       </td>

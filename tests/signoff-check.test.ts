@@ -33,7 +33,7 @@ const check = (s: SummaryData, minorFlags: string[] = [], arr: Record<string, st
 
 describe("one-click sign-off check (owner 16-12-2026)", () => {
   it("all normal, all done → ready (the doctor's own sign-off desk does not count as pending)", () => {
-    expect(check(person())).toEqual({ state: "ready", flags: [], majorFlags: [], waiting: [] });
+    expect(check(person())).toEqual({ state: "ready", flags: [], majorFlags: [], waiting: [], blanks: [] });
   });
   it("already signed → signed", () => {
     expect(check(person({ signed: true })).state).toBe("signed");
@@ -82,5 +82,22 @@ describe("waiting reasons read clearly (owner 17-12-2026)", () => {
   it("no lab result at all → 'Lab: results not received'; some values → named", () => {
     expect(check(person({ lab: [{ label: "Lab", value: "Not done" }] })).waiting).toContain("Lab: results not received");
     expect(check(person({ lab: [{ label: "Zinc", value: "–" }, { label: "CBC", value: "12" }] })).waiting).toContain("Lab: Zinc missing");
+  });
+});
+
+describe("client allows signing with tests not done (owner 17-12-2026)", () => {
+  const notDone = { ...arrivals, CHEST_XRAY: "PENDING", PATHOLOGY_LAB: "ARRIVED" };
+  it("switch OFF: a test not done blocks", () => {
+    expect(check(person({ lab: [{ label: "Lab", value: "Not done" }] }), [], notDone).state).toBe("not_ready");
+  });
+  it("switch ON: tests not done become blanks; lab not done does not also say 'results not received'", () => {
+    const r = checkForOneClick(person({ lab: [{ label: "Lab", value: "Not done" }] }), { arrivals: notDone, minorFlags: [], normalTexts: NORMAL_TEXTS, allowNotDone: true });
+    expect(r.state).toBe("ready");
+    expect(r.blanks.sort()).toEqual(["CHEST_XRAY", "PATHOLOGY_LAB"]);
+    expect(r.waiting).toEqual([]);
+  });
+  it("switch ON still waits for a report not attached and for missing lab values of a lab that WAS done", () => {
+    expect(checkForOneClick(person({ diag: [{ label: "Chest X-Ray", value: "Report pending" }] }), { arrivals, minorFlags: [], normalTexts: NORMAL_TEXTS, allowNotDone: true }).state).toBe("not_ready");
+    expect(checkForOneClick(person({ lab: [{ label: "Zinc", value: "–" }] }), { arrivals, minorFlags: [], normalTexts: NORMAL_TEXTS, allowNotDone: true }).waiting).toContain("Lab: Zinc missing");
   });
 });

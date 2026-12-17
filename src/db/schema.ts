@@ -92,6 +92,8 @@ export const clients = pgTable("clients", {
   // Phase 3C: hide fitness judgement + doctor remarks on what the CLIENT receives
   // (A4 summary, client Excel, PVC card). Doctors still always record them.
   hideJudgementOnReports: boolean("hide_judgement_on_reports").default(false).notNull(),
+  // 0034 (owner 17-12-2026): final sign-off allowed although a test was not done at the camp (blank on the summary).
+  signWithTestsNotDone: boolean("sign_with_tests_not_done").default(false).notNull(),
   // Client demands (26-11-2026): leave the client's name / the agency name off summary + health card,
   // and how long a fitness certificate is valid by default (an employee may have their own period).
   hideClientNameOnReports: boolean("hide_client_name_on_reports").default(false).notNull(),

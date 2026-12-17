@@ -130,6 +130,7 @@ export default function ClientsPage() {
   const [totalStrength, setTotalStrength] = useState("101-250");
   const [campMonth, setCampMonth] = useState(CAMP_MONTHS[new Date().getMonth()]);
   const [hideJudgement, setHideJudgement] = useState(false);
+  const [signNotDone, setSignNotDone] = useState(false);
   const [hideClientName, setHideClientName] = useState(false);
   const [hideAgencyName, setHideAgencyName] = useState(false);
   const [fitnessInStamp, setFitnessInStamp] = useState(false);
@@ -224,6 +225,7 @@ export default function ClientsPage() {
     setTotalStrength("101-250");
     setCampMonth(CAMP_MONTHS[new Date().getMonth()]);
     setHideJudgement(false);
+    setSignNotDone(false);
     setHideClientName(false);
     setHideAgencyName(false);
     setFitnessInStamp(false);
@@ -255,6 +257,7 @@ export default function ClientsPage() {
     setTotalStrength(c.totalStrength || "101-250");
     setCampMonth(c.campMonth || CAMP_MONTHS[new Date().getMonth()]);
     setHideJudgement(Boolean(c.hideJudgementOnReports));
+    setSignNotDone(Boolean((c as { signWithTestsNotDone?: boolean }).signWithTestsNotDone));
     setHideClientName(Boolean(c.hideClientNameOnReports));
     setHideAgencyName(Boolean(c.hideAgencyNameOnReports));
     setFitnessInStamp(Boolean(c.showFitnessInStamp));
@@ -366,6 +369,7 @@ export default function ClientsPage() {
           totalStrength,
           campMonth,
           hideJudgementOnReports: hideJudgement,
+          signWithTestsNotDone: signNotDone,
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
@@ -415,6 +419,7 @@ export default function ClientsPage() {
           totalStrength,
           campMonth,
           hideJudgementOnReports: hideJudgement,
+          signWithTestsNotDone: signNotDone,
           hideClientNameOnReports: hideClientName,
           hideAgencyNameOnReports: hideAgencyName,
           showFitnessInStamp: fitnessInStamp,
@@ -749,6 +754,16 @@ export default function ClientsPage() {
                 <span className="font-semibold text-slate-700">Hide fitness judgement &amp; doctor remarks on client reports</span>
                 <span className="block text-slate-500">
                   Removed from the A4 summary, client Excel and health card for this client. Doctors still record them, and Vyora staff still see them.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2 p-2.5 rounded-md border border-slate-200 bg-slate-50 text-xs cursor-pointer">
+              <input type="checkbox" checked={signNotDone} onChange={(e) => setSignNotDone(e.target.checked)} className="mt-0.5" />
+              <span>
+                <span className="font-semibold text-slate-700">Final sign-off allowed when a test was not done</span>
+                <span className="block text-slate-500">
+                  For employees who missed a test at the camp (absent / left early). The summary shows a blank for that test. A report not attached, lab results incomplete or a specialist not signed still block the sign-off.
                 </span>
               </span>
             </label>

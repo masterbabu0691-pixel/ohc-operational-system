@@ -169,6 +169,8 @@ export default function OfficeDoctorPortal() {
   // Owner 17-12-2026: unsigned people who cannot be signed yet (report not attached, specialist not signed, lab
   // incomplete, test not done) – kept out of "To sign" so the doctor is never confused. null = still checking.
   const [waiting, setWaiting] = useState<Record<string, string[]> | null>(null);
+  // clients that allow signing with tests not done: those tests print blank (shown as a note)
+  const [blanks, setBlanks] = useState<Record<string, string[]>>({});
   const [showQueue, setShowQueue] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -206,7 +208,10 @@ export default function OfficeDoctorPortal() {
   const loadWaiting = useCallback(async () => {
     if (!selectedCampId) return;
     const r = await getSignOffWaiting(selectedCampId);
-    if (r.success) setWaiting(r.waiting);
+    if (r.success) {
+      setWaiting(r.waiting);
+      setBlanks(r.blanks);
+    }
   }, [selectedCampId]);
   useEffect(() => {
     setWaiting(null);
@@ -890,6 +895,7 @@ export default function OfficeDoctorPortal() {
             </div>
             <div className="font-mono text-[10px] text-teal-700 truncate">{q.uhid}</div>
             {isWaiting(q) && <div className="text-[10px] text-amber-800 leading-snug">{waiting![q.id].join(" · ")}</div>}
+            {!q.isSigned && !isWaiting(q) && blanks[q.id]?.length ? <div className="text-[10px] text-slate-500 leading-snug">Signing with blanks: {blanks[q.id].join(", ")}</div> : null}
           </button>
         ))}
         {visibleQueue.length === 0 && <div className="text-[11px] text-slate-400 text-center py-4">No patients</div>}
