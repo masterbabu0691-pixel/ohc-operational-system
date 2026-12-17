@@ -1,13 +1,14 @@
 "use client";
-// Owner 17-12-2026: the summary keeps its normal size and design ("let it be as it is"). When it does not fit one
-// A4 page it continues on a SECOND A4 page with the letterhead (or its blank space), the employee details from above
+// Owner 17-12-2026: one A4 page with sign + stamp whenever it fits (slightly long reports shrink down to 85 %). When
+// it still does not fit it continues on a SECOND A4 page with the letterhead (or its blank space), the employee details from above
 // the report heading (exam date, client, agency, serial no, UHID + name and emp code) and the footer; page 1 keeps
 // the employee details and whatever else fits, page 2 continues with the rest, then the signature. Never cut off. Runs AFTER React has taken over the page (changing it earlier breaks hydration);
 // sets <html data-fit-done="1"> so the PDF maker waits for it.
 import { useEffect } from "react";
 
-/** No shrinking (owner: normal size; a second page is fine). Kept as a setting: 0.75 would allow down to 75 %. */
-const MIN = 1;
+/** Owner 17-12-2026: a report a little too long for one page is made slightly smaller (down to 85 %, still easy to
+ *  read) so it stays ONE page with sign + stamp; only if it still does not fit does it go onto a second page. */
+const MIN = 0.85;
 
 function availOf(page: HTMLElement) {
   const cs = getComputedStyle(page);
