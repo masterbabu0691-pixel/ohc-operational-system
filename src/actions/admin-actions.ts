@@ -188,6 +188,7 @@ export async function getAdminUsers() {
         extraPermissions: users.extraPermissions,
         isActive: users.isActive,
         assignedClientId: users.assignedClientId,
+        printClientIds: users.printClientIds,
         clientName: clients.name,
         qualification: users.qualification,
         registrationNumber: users.registrationNumber,
@@ -309,6 +310,8 @@ export async function createOrUpdateUser(data: {
   password?: string;
   role: (typeof roleEnum.enumValues)[number];
   assignedClientId?: string;
+  /** 0035: Print Vendor – the clients it may print for. */
+  printClientIds?: string[];
   assignedStation?: Station | null;
   /** Technicians: more desks besides the main one (undefined = keep as saved). */
   extraStations?: string[];
@@ -363,6 +366,13 @@ export async function createOrUpdateUser(data: {
     if (assignedClientId) {
       const c = await db.select({ id: clients.id }).from(clients).where(eq(clients.id, assignedClientId)).limit(1);
       if (c.length === 0) throw new ValidationError("Selected client does not exist.");
+    }
+    // 0035 (owner 17-12-2026): a printing vendor prints only for the clients ticked here
+    const printClientIds = data.role === "PRINT_VENDOR" ? Array.from(new Set((data.printClientIds ?? []).map((x) => String(x).trim()).filter(Boolean))) : [];
+    if (data.role === "PRINT_VENDOR") {
+      if (!printClientIds.length) throw new ValidationError("Tick the clients this printing vendor may print for.");
+      const found = await db.select({ id: clients.id }).from(clients).where(inArray(clients.id, printClientIds));
+      if (found.length !== printClientIds.length) throw new ValidationError("One of the ticked clients does not exist.");
     }
 
     const password = (data.password || "").trim();
@@ -424,6 +434,7 @@ export async function createOrUpdateUser(data: {
           role: data.role,
           passwordHash: passwordHash!,
           assignedClientId,
+          printClientIds,
           assignedStation,
           ...(extraStations !== undefined ? { extraStations } : {}),
           isActive,
@@ -441,6 +452,7 @@ export async function createOrUpdateUser(data: {
         role: data.role,
         passwordHash: passwordHash!,
         assignedClientId,
+        printClientIds,
         assignedStation,
         extraStations: extraStations ?? [],
         isActive,
@@ -470,6 +482,7 @@ export async function createOrUpdateUser(data: {
         role: data.role,
         isActive,
         assignedClientId,
+        printClientIds,
         assignedStation,
         ...clinician,
         passwordChanged,

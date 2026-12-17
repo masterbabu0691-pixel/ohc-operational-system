@@ -30,6 +30,7 @@ export const ALL_ROLES: readonly Role[] = [
   "AUDITOR",
   "SPECIALIST_DOCTOR",
   "DESK_STAFF",
+  "PRINT_VENDOR",
 ];
 
 export const ADMIN_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN"];
@@ -80,7 +81,7 @@ export function canApproveUnlock(role: string, station: Station): boolean {
 }
 /** Every Vyora-side operational role (excludes client-side and auditor). */
 export const CAMP_STAFF_ROLES: readonly Role[] = ALL_ROLES.filter(
-  (r) => !CLIENT_SCOPED_ROLES.includes(r) && r !== "AUDITOR"
+  (r) => !CLIENT_SCOPED_ROLES.includes(r) && r !== "AUDITOR" && r !== "PRINT_VENDOR"
 );
 
 const DOCTOR_STATIONS: readonly Station[] = [
@@ -155,10 +156,12 @@ export function isClientScoped(role: string): boolean {
 
 /** Tenant isolation rule: client-side users only see their assigned client. */
 export function canAccessClient(
-  user: { role: string; assignedClientId: string | null | undefined },
+  user: { role: string; assignedClientId: string | null | undefined; printClientIds?: string[] | null },
   clientId: string | null | undefined
 ): boolean {
   if (!clientId) return false;
+  // 0035: a printing vendor reaches only the clients the Super Admin assigned to it
+  if (user.role === "PRINT_VENDOR") return (user.printClientIds ?? []).includes(clientId);
   if (!isClientScoped(user.role)) return true;
   return Boolean(user.assignedClientId) && user.assignedClientId === clientId;
 }
@@ -264,7 +267,9 @@ export const EXCEL_ROLES: readonly Role[] = ["SUPER_ADMIN", "MRD_OFFICER", "CAMP
 export const PRINT_ROLES: readonly Role[] = Array.from(new Set<Role>([...MRD_READ_ROLES, ...SIGNING_DOCTOR_ROLES]));
 
 /** Owner 16-12-2026: print centre (report sets + print status) – Vyora staff only, never client logins. */
-export const PRINT_CENTRE_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "OFFICE_DOCTOR", "MRD_OFFICER"];
+export const PRINT_CENTRE_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "OFFICE_DOCTOR", "MRD_OFFICER", "PRINT_VENDOR"];
+/** Print Centre staff actions (e.g. remove from printed) – not the printing vendor. */
+export const PRINT_CENTRE_STAFF_ROLES: readonly Role[] = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "OFFICE_DOCTOR", "MRD_OFFICER"];
 
 /** Phase 3C (owner decision 26-11-2026): who may edit the standard "normal" templates. */
 export const TEMPLATE_EDIT_ROLES: readonly Role[] = ["SUPER_ADMIN", "OFFICE_DOCTOR"];
@@ -331,6 +336,8 @@ export const ROUTE_PERMISSIONS: Record<Role, readonly string[]> = {
   CLIENT_COORDINATOR: ["/hr", "/mrd", "/print", "/shifts", "/camps/converter", "/reports"],
   AUDITOR: ["/admin", "/mrd", "/print", "/shifts", "/camps/converter"],
   SPECIALIST_DOCTOR: ["/specialist", "/shifts", "/camps/converter"],
+  // 0035: printing press – Print Centre only
+  PRINT_VENDOR: ["/print-centre"],
   // A desk added in settings with its own new role: only that desk (server pins the desk).
   // 0027: staff may also open the desk pages of desks the Coordinator gave them (the server checks the desk).
   DESK_STAFF: ["/desk", "/shifts", "/camps/converter", "/nurse", "/diagnostics", "/phlebotomy", "/lab", "/exit"],

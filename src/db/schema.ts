@@ -38,6 +38,8 @@ export const roleEnum = pgEnum("role", [
   // Dynamic desks (0017): staff of a desk added from settings (e.g. "Dental Technician");
   // the shown role name and the single desk they may open come from the desk settings.
   "DESK_STAFF",
+  // 0035 (owner 17-12-2026): printing press / vendor – Print Centre only, assigned clients only.
+  "PRINT_VENDOR",
 ]);
 
 export const fitnessStatusEnum = pgEnum("fitness_status", [
@@ -692,6 +694,8 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   role: roleEnum("role").default("RECEPTIONIST").notNull(),
   assignedClientId: text("assigned_client_id").references(() => clients.id),
+  // 0035: clients a PRINT_VENDOR may print for.
+  printClientIds: jsonb("print_client_ids").$type<string[]>().default([]).notNull(),
   assignedStation: text("assigned_station").$type<StationCode>(),
   // 0020: more desks this technician may work (besides assignedStation).
   extraStations: jsonb("extra_stations").$type<string[]>().default([]).notNull(),

@@ -37,6 +37,8 @@ export interface AuthUser {
   email: string;
   role: Role;
   assignedClientId: string | null;
+  /** 0035: clients a PRINT_VENDOR may print for. */
+  printClientIds: string[];
   assignedStation: Station | null;
   extraStations: string[];
   /** 0027: given by the Super Admin on top of the role (e.g. "converter", "shift_view"). */
@@ -58,6 +60,7 @@ type UserRow = {
   email: string;
   role: Role;
   assignedClientId: string | null;
+  printClientIds: string[] | null;
   assignedStation: Station | null;
   extraStations: string[] | null;
   extraPermissions: string[] | null;
@@ -105,6 +108,7 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
     email: row.email,
     role: row.role,
     assignedClientId: row.assignedClientId,
+    printClientIds: Array.isArray(row.printClientIds) ? row.printClientIds : [],
     assignedStation: row.assignedStation,
     extraStations: Array.isArray(row.extraStations) ? row.extraStations : [],
     extraPermissions: Array.isArray(row.extraPermissions) ? row.extraPermissions : [],
@@ -122,6 +126,7 @@ async function loadUserRow(userId: string): Promise<UserRow | null> {
       email: users.email,
       role: users.role,
       assignedClientId: users.assignedClientId,
+      printClientIds: users.printClientIds,
       assignedStation: users.assignedStation,
       extraStations: users.extraStations,
       extraPermissions: users.extraPermissions,

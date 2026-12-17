@@ -90,11 +90,59 @@ export function PrintCentre() {
       document.body.appendChild(frame);
     });
 
+  /** Owner 17-12-2026: bulk Download = ONE ZIP, one PDF per employee in a folder per agency (camp folder when
+   *  several camps are chosen). Built 10 people per request, put together in the browser. */
+  const downloadZip = async (list: Row[], partList: string[]) => {
+    const JSZip = (await import("jszip")).default;
+    const all = new JSZip();
+    const multi = new Set(list.map((r) => r.campId)).size > 1;
+    const campFolder = (r: Row) => (multi ? `${r.camp.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "")}/` : "");
+    setProgress({ done: 0, total: list.length, note: "" });
+    let done = 0;
+    let skipped = 0;
+    let files = 0;
+    const byCamp = new Map<string, Row[]>();
+    list.forEach((r) => byCamp.set(r.campId, [...(byCamp.get(r.campId) ?? []), r]));
+    for (const [camp, people] of byCamp) {
+      for (let i = 0; i < people.length; i += PER_REQUEST) {
+        const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
+        const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}&format=zip`);
+        if (res.ok) {
+          const part = await JSZip.loadAsync(await res.arrayBuffer());
+          for (const [name, entry] of Object.entries(part.files)) {
+            if (entry.dir) continue;
+            all.file(campFolder(people[0]) + name, await entry.async("uint8array"));
+            files++;
+          }
+          skipped += Number(res.headers.get("X-Skipped") || 0);
+        } else {
+          skipped += ids.length;
+          const msg = await res.json().catch(() => ({ error: "Could not build the files." }));
+          setProgress((p) => (p ? { ...p, note: msg.error } : p));
+        }
+        done += ids.length;
+        setProgress((p) => (p ? { ...p, done } : p));
+      }
+    }
+    if (files) {
+      const blob = await all.generateAsync({ type: "blob", compression: "STORE" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Vyora_reports_${files}_${new Date().toISOString().slice(0, 10)}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 180000);
+    }
+    setProgress((p) => (p ? { ...p, note: `ZIP with ${files} PDF${files === 1 ? "" : "s"} downloaded${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
+    await load();
+  };
+
   /** Builds the PDF(s) for these employees: requests of 10 per camp, merged in the browser, files of 50. */
   const printRows = async (list: Row[], mode: "print" | "download") => {
     if (!list.length) return;
     const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
     if (!partList.length) return alert("Choose at least one part to print.");
+    if (mode === "download") return downloadZip(list, partList);
     const { PDFDocument } = await import("pdf-lib");
     const files: { name: string; bytes: Uint8Array }[] = [];
     setProgress({ done: 0, total: list.length, note: "" });
@@ -212,9 +260,9 @@ export function PrintCentre() {
             <Printer className="w-4 h-4" /> Print ({chosen.length})
           </button>
           <button onClick={() => printRows(chosen, "download")} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Save as PDF (soft copy)">
-            <Download className="w-4 h-4" /> Download ({chosen.length})
+            <Download className="w-4 h-4" /> Download ZIP ({chosen.length})
           </button>
-          {chosenPrinted.length > 0 && (
+          {chosenPrinted.length > 0 && !opts?.isVendor && (
             <button onClick={() => { setResetFor(chosenPrinted); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-amber-300 text-amber-800 text-sm font-bold inline-flex items-center gap-1.5" title="Back to print pending – asks the reason">
               <Undo2 className="w-4 h-4" /> Remove from printed ({chosenPrinted.length})
             </button>
@@ -281,7 +329,7 @@ export function PrintCentre() {
                         <button onClick={() => printRows([r], "download")} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Download PDF" aria-label="Download">
                           <Download className="w-3 h-3" />
                         </button>
-                        {r.status === "printed" && (
+                        {r.status === "printed" && !opts?.isVendor && (
                           <button onClick={() => { setResetFor([r]); setResetReason(""); }} className="px-2 py-1 rounded-lg border border-amber-300 text-amber-800 font-semibold inline-flex items-center gap-1" title="Remove from printed (asks the reason)" aria-label="Remove from printed">
                             <Undo2 className="w-3 h-3" />
                           </button>

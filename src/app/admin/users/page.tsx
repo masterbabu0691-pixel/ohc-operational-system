@@ -77,6 +77,8 @@ export default function AdminUsersPage() {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<any>("NURSE");
   const [assignedClientId, setAssignedClientId] = useState("");
+  // 0035: Print Vendor – clients it may print for
+  const [printClientIds, setPrintClientIds] = useState<string[]>([]);
   const [assignedStation, setAssignedStation] = useState("SPIROMETRY_PFT");
   // More desks for one technician (e.g. PFT + Audiometry), besides the main desk.
   const [extraStations, setExtraStations] = useState<string[]>([]);
@@ -160,6 +162,7 @@ export default function AdminUsersPage() {
       password: password || undefined,
       role,
       assignedClientId: isClientRole ? assignedClientId : undefined,
+      printClientIds: role === "PRINT_VENDOR" ? printClientIds : undefined,
       assignedStation: role === "DIAGNOSTIC_TECHNICIAN" || role === "DESK_STAFF" ? (assignedStation as any) : null,
       extraStations: role === "DIAGNOSTIC_TECHNICIAN" ? extraStations.filter((d) => d !== assignedStation) : [],
       isActive,
@@ -193,6 +196,7 @@ export default function AdminUsersPage() {
     setPassword("");
     setRole(u.role);
     setAssignedClientId(u.assignedClientId || "");
+    setPrintClientIds(Array.isArray(u.printClientIds) ? u.printClientIds : []);
     if (u.assignedStation) setAssignedStation(u.assignedStation);
     setExtraStations(Array.isArray(u.extraStations) ? u.extraStations : []);
     setIsActive(Boolean(u.isActive));
@@ -325,6 +329,7 @@ export default function AdminUsersPage() {
                 <option value="CLIENT_HR">Client HR (Restricted)</option>
                 <option value="CLIENT_COORDINATOR">Client Coordinator (Restricted)</option>
                 <option value="AUDITOR">Auditor (Read-only oversight)</option>
+                <option value="PRINT_VENDOR">Print Vendor (printing press – Print Centre only)</option>
                 <option value="ADMIN">Admin</option>
                 <option value="SUPER_ADMIN">Super Admin</option>
               </select>
@@ -426,6 +431,25 @@ export default function AdminUsersPage() {
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
+              </div>
+            )}
+
+            {role === "PRINT_VENDOR" && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Prints for these clients</label>
+                <p className="text-[11px] text-slate-500 mb-1">Sees only the Print Centre for these clients (signed reports). Every page is watermarked “For printing only – vendor name”; downloads are logged and mark people Printed.</p>
+                <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1">
+                  {clients.map((c) => (
+                    <label key={c.id} className="flex items-center gap-2 text-xs text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={printClientIds.includes(c.id)}
+                        onChange={(e) => setPrintClientIds((list) => (e.target.checked ? [...list, c.id] : list.filter((x) => x !== c.id)))}
+                      />
+                      {c.name}
+                    </label>
+                  ))}
+                </div>
               </div>
             )}
 

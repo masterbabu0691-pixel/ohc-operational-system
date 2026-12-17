@@ -9,16 +9,16 @@ import { writeAudit } from "@/lib/audit";
 import { db, withTransaction } from "@/db";
 import { requireUser } from "@/lib/authz";
 import { ValidationError, toActionError } from "@/lib/action-errors";
-import { PRINT_CENTRE_ROLES } from "@/lib/policy";
+import { PRINT_CENTRE_ROLES, PRINT_CENTRE_STAFF_ROLES } from "@/lib/policy";
 import { employeeFilterSql, scopeCamps, visibleReportCamps, type ReportFilters } from "@/lib/report-scope";
 
 export async function getPrintCentreOptions() {
   try {
     const user = await requireUser(PRINT_CENTRE_ROLES);
     const camps = await visibleReportCamps(user);
-    return { success: true as const, camps };
+    return { success: true as const, camps, isVendor: user.role === "PRINT_VENDOR" };
   } catch (err) {
-    return { success: false as const, error: toActionError(err), camps: [] };
+    return { success: false as const, error: toActionError(err), camps: [], isVendor: false };
   }
 }
 
@@ -78,7 +78,7 @@ export async function getPrintCentreList(f: ReportFilters) {
  */
 export async function resetPrintStatus(people: { employeeId: string; campId: string }[], reason: string) {
   try {
-    const user = await requireUser(PRINT_CENTRE_ROLES);
+    const user = await requireUser(PRINT_CENTRE_STAFF_ROLES); // not the printing vendor
     const why = String(reason ?? "").trim();
     if (why.length < 3) throw new ValidationError("Please write the reason (why they must be printed again).");
     const list = people.filter((p) => p?.employeeId && p?.campId).slice(0, 2000);
