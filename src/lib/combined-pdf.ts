@@ -5,6 +5,7 @@
 // The summary is rendered from the real print page by a headless Edge/Chrome on this computer
 // (CHROME_PATH can point to it); the merge is done with pdf-lib.
 import fs from "fs";
+import { readablePdfBytes } from "@/lib/pdf-decrypt";
 import { and, desc, eq } from "drizzle-orm";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { Browser } from "puppeteer-core";
@@ -127,7 +128,8 @@ async function appendFile(target: PDFDocument, fileId: string) {
   if (!f) return;
   const bytes = await getStorage().get(f.key);
   if (f.mime === "application/pdf") {
-    const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    // protected lab PDFs are decrypted first – otherwise their pages come out blank (17-12-2026)
+    const src = await PDFDocument.load(await readablePdfBytes(bytes), { ignoreEncryption: true });
     const pages = await target.copyPages(src, src.getPageIndices());
     pages.forEach((p) => target.addPage(p));
   } else if (f.mime === "image/png" || f.mime === "image/jpeg") {

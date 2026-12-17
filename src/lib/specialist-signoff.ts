@@ -6,6 +6,7 @@
 //    specialty, company, date, and Vyora's stamp per Super Admin setting) onto a COPY of the
 //    report file. The original upload is never changed.
 import { and, desc, eq } from "drizzle-orm";
+import { readablePdfBytes } from "@/lib/pdf-decrypt";
 import { PDFDocument, StandardFonts, rgb, type PDFImage, type PDFPage } from "pdf-lib";
 import { db } from "@/db";
 import { camps, clients, diagnosticRecords, employees, files, services, specialistSignoffs } from "@/db/schema";
@@ -188,7 +189,7 @@ async function drawBlock(doc: PDFDocument, page: PDFPage, b: SignBlock, position
 export async function stampReport(source: { bytes: Buffer; mime: string }, block: SignBlock, position: SignPosition): Promise<Buffer> {
   let doc: PDFDocument;
   if (source.mime === "application/pdf") {
-    doc = await PDFDocument.load(source.bytes, { ignoreEncryption: true });
+    doc = await PDFDocument.load(await readablePdfBytes(source.bytes), { ignoreEncryption: true });
   } else if (source.mime === "image/png" || source.mime === "image/jpeg") {
     doc = await PDFDocument.create();
     const img = source.mime === "image/png" ? await doc.embedPng(source.bytes) : await doc.embedJpg(source.bytes);
@@ -274,7 +275,7 @@ export async function deskReportPdf(
   for (const a of attachments) {
     try {
       if (a.mime === "application/pdf") {
-        const src = await PDFDocument.load(a.bytes, { ignoreEncryption: true });
+        const src = await PDFDocument.load(await readablePdfBytes(a.bytes), { ignoreEncryption: true });
         for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
       } else if (a.mime === "image/png" || a.mime === "image/jpeg") {
         const img = a.mime === "image/png" ? await doc.embedPng(a.bytes) : await doc.embedJpg(a.bytes);
