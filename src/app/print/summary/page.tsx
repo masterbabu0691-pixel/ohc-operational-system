@@ -274,7 +274,7 @@ const FIT_SCRIPT = `(function(){
     for (var i = 0; i < 5; i++) {
       inner.style.zoom = String(z); inner.style.width = (100 / z) + '%';
       var hz = inner.getBoundingClientRect().height;            // height after shrinking, on screen
-      if (hz <= avail + 1) { inner.style.minHeight = (100 / z) + '%'; return; }
+      if (hz <= avail + 1) { inner.style.minHeight = Math.floor(avail / z) + 'px'; return; } // px inside the zoom = exactly the page
       if (z <= MIN) break;
       z = Math.max(MIN, z * (avail / hz) - 0.005);
     }
