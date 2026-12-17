@@ -258,12 +258,14 @@ function SummaryPage({ d, letterhead, site, stamp }: { d: SummaryData; letterhea
   );
 }
 
-/** Shrinks each page's content evenly (CSS zoom) until it fits one A4 page; never enlarges. */
+/** Shrinks each page's content evenly (CSS zoom) until it fits one A4 page; never enlarges. If even the smallest
+ *  readable size (55 %) cannot hold it, the page is allowed to run onto a second page – text is NEVER cut off. */
 const FIT_SCRIPT = `(function(){
   function fit(){
     document.querySelectorAll('.a4').forEach(function(page){
       var inner = page.querySelector('.a4in'); if(!inner) return;
       inner.style.zoom = ''; inner.style.width = ''; inner.style.minHeight = '';
+      page.style.height = ''; page.style.overflow = ''; page.classList.remove('a4-long');
       var cs = getComputedStyle(page);
       var avail = page.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
       for (var i = 0; i < 4; i++) {
@@ -274,6 +276,12 @@ const FIT_SCRIPT = `(function(){
         inner.style.zoom = String(next);
         inner.style.width = (100 / next) + '%';
         inner.style.minHeight = (100 / next) + '%';
+      }
+      var z2 = parseFloat(inner.style.zoom || '1');
+      if (inner.scrollHeight * z2 > avail + 1) {
+        // too much for one page even at the smallest size: keep it readable and let it continue on page 2
+        inner.style.zoom = '0.8'; inner.style.width = '125%'; inner.style.minHeight = '';
+        page.style.height = 'auto'; page.style.overflow = 'visible'; page.classList.add('a4-long');
       }
     });
   }

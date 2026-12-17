@@ -6,7 +6,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { reportPrints } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
-import { db } from "@/db";
+import { db, withTransaction } from "@/db";
 import { requireUser } from "@/lib/authz";
 import { ValidationError, toActionError } from "@/lib/action-errors";
 import { PRINT_CENTRE_ROLES } from "@/lib/policy";
@@ -85,7 +85,7 @@ export async function resetPrintStatus(people: { employeeId: string; campId: str
     if (!list.length) throw new ValidationError("Nobody selected.");
     const camps = new Set((await visibleReportCamps(user)).map((c) => c.id));
     if (list.some((p) => !camps.has(p.campId))) throw new ValidationError("One of these camps is not yours.");
-    const removed = await db.transaction(async (tx) => {
+    const removed = await withTransaction(async (tx) => {
       let n = 0;
       const before: unknown[] = [];
       for (const p of list) {
