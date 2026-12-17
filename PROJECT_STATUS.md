@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 17-12-2026 20:55 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` (17-12 20:55 push) · database at migration **0036** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 17-12-2026 21:00 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `c577f3c` (Vercel deploy confirmed 17-12 21:00) · database at migration **0036** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -229,8 +229,10 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Audit report: D:/Vyora-Audits/FINAL_REVIEW_CONCURRENCY_AUDIT.md – root cause = devices collide on the same "next" patient (5 devices sign no more than 1), heavy dashboard open (105 statements, pending check ×3), no index on diagnostic_records (536 M rows scanned on live), 8-s polling keeps Neon awake (CU-hours 85 %). Fixes proposed, waiting for owner approval + Neon screenshots. Local perf DB: camp-data-perf (port 5545).
 - Lab report handover (hard copy): Laboratory → "Report handover (hard copy)" – scan kit barcode on paper report (phone camera or typed), RECEIVED / ALREADY / NOT FOUND / OTHER CLIENT, pile tag camp location → agency, piles with counts, Pending / Received (Excel), batches (close, print), undo with reason. Migration **0036** (2 new tables). Demo 16/16, unit 589.
 
-## 17-12 20:55 – Bulk upload all camps + print-cancel fix + lab handover LIVE (owner PUSH)
+## 17-12 20:55 – Bulk upload all camps + print-cancel fix + lab handover LIVE (owner PUSH, `c577f3c`, deploy confirmed)
 - Bulk Report Upload (all desks): Camp = **All camp locations** – people of every camp of the client matched together; each report saved to the employee in their OWN camp (same server checks per camp; a camp in zero-internet camp mode is refused per row). Camp column (colour tag) + camp filter + Excel column; picker shows the camp next to each person; name only in two camps = "Same name – verify" (never automatic); same employee code in two camps (repeat camp) → the camp where the report is still missing, missing in both → staff choose. Report status box per camp.
 - Print Centre bug: building the PDF / ZIP marked people printed even when the print dialog was cancelled. Now the file is built without marking; after print / download the screen asks "Printed OK?" – only OK marks them (vendor too, audit REPORT_SETS_PRINTED with confirmed). Server only marks signed reports of the user's own camps.
 - Backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T15-14-08.ndjson.gz (43,364 rows) → 0036 applied on live → merged + pushed. Tests: unit 598, demo all-camps 16/17 (the 1 = demo camp in camp-server mode, correctly refused), print-confirm 6/6, lab handover 16/16. Full regression NOT run (uses Neon CI hours).
 - Guide: D:/Vyora-Guides/LAB_REPORT_HANDOVER.md
+- Live backup tool: use LIVE_DATABASE_URL from .env.golive via a temporary scratchpad settings file (deleted after) – .env.local login is refused now.
+- Demo D:/ohc-manual-test on `50faf14` (= live code), demo DB has 0036. Next: owner approval of audit fixes; header & footer settings per document.
