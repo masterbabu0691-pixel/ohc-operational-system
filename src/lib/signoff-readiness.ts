@@ -3,9 +3,9 @@
 // sign-off so the doctor is never confused). Waiting = report file not attached · specialist not signed · lab
 // results incomplete · a test not done at the camp. Same rules as the one-click check (signoff-check.ts).
 import "server-only";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { camps, clients, diagnosticRecords, employees, services, specialistSignoffs, stationChecklist, systemSettings } from "@/db/schema";
+import { camps, clients, diagnosticRecords, doctorReviews, employees, services, specialistSignoffs, stationChecklist, systemSettings } from "@/db/schema";
 import { buildSummaries, type SummaryData } from "@/lib/summary-report";
 import { campSpecialistAssignments } from "@/lib/specialist-signoff";
 import { loadSpecialistConfig } from "@/lib/specialist-config";
@@ -130,7 +130,14 @@ export async function checkEmployees(campId: string, summaries: SummaryData[], c
 
 /** Unsigned employees of a camp: who cannot be signed yet (what is missing), and who is signed with blanks. */
 export async function campSignoffWaiting(campId: string): Promise<{ waiting: Record<string, string[]>; blanks: Record<string, string[]> }> {
-  const unsigned = (await buildSummaries(campId, {})).filter((s) => !s.signed);
+  // only the UNSIGNED people (signed ones never wait) – much less work on big camps
+  const rows = await db
+    .select({ id: employees.id })
+    .from(employees)
+    .leftJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
+    .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN"), sql`coalesce(${doctorReviews.isSigned}, false) = false`));
+  if (!rows.length) return { waiting: {}, blanks: {} };
+  const unsigned = (await buildSummaries(campId, { employeeIds: rows.map((r) => r.id) })).filter((s) => !s.signed);
   const checks = await checkEmployees(campId, unsigned);
   const waiting: Record<string, string[]> = {};
   const blanks: Record<string, string[]> = {};

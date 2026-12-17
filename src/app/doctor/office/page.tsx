@@ -204,7 +204,8 @@ export default function OfficeDoctorPortal() {
   // Live sign-off queue: people becoming ready to sign show up by themselves.
   useLiveRefresh(loadList, { enabled: Boolean(selectedCampId), paused: isSubmitting });
 
-  // What is still missing per person: heavier check, so on camp change, every minute and after signing.
+  // What is still missing per person: heavier check, so on camp change, every 3 minutes while the page is on
+  // screen, and after one-click signing (owner 17-12-2026: every minute on a 500-person camp slowed live).
   const loadWaiting = useCallback(async () => {
     if (!selectedCampId) return;
     const r = await getSignOffWaiting(selectedCampId);
@@ -216,7 +217,9 @@ export default function OfficeDoctorPortal() {
   useEffect(() => {
     setWaiting(null);
     void loadWaiting();
-    const t = setInterval(() => void loadWaiting(), 60000);
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void loadWaiting();
+    }, 180000);
     return () => clearInterval(t);
   }, [loadWaiting]);
 

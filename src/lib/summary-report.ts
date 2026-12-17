@@ -116,8 +116,18 @@ const DIAG = [
   { station: "AUDIOMETRY", label: "Audiometry" },
 ];
 
-async function signatureDataUrl(fileId: string | null | undefined): Promise<string | null> {
+/** Owner 17-12-2026 (live was slow): the same doctor's signature was downloaded again for EVERY signed person
+ *  (177 downloads per Atladra call). Now each signature file is read once per call and reused. */
+async function signatureDataUrl(fileId: string | null | undefined, cache?: Map<string, Promise<string | null>>): Promise<string | null> {
   if (!fileId) return null;
+  if (cache) {
+    let p = cache.get(fileId);
+    if (!p) {
+      p = signatureDataUrl(fileId);
+      cache.set(fileId, p);
+    }
+    return p;
+  }
   const f = (await db.select({ key: files.storageKey, mime: files.mimeType }).from(files).where(eq(files.id, fileId)).limit(1))[0];
   if (!f) return null;
   try {
@@ -191,6 +201,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
       .where(and(eq(stationChecklist.campId, campId), inArray(stationChecklist.employeeId, ids))),
     loadDesksConfig(),
   ]);
+  const sigCache = new Map<string, Promise<string | null>>();
   const content = await loadCms();
   const fitnessLabel = (f: string | null | undefined) => fitnessText(content, f);
   const nm = (station: string, kind: "label" | "short" = "label") => stationName(content, station, kind);
@@ -436,7 +447,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
               name: doc?.name || review.doctorName,
               qualification: doc?.qualification || "",
               regNo: review.doctorRegNo,
-              signatureDataUrl: await signatureDataUrl(review.signatureFileId),
+              signatureDataUrl: await signatureDataUrl(review.signatureFileId, sigCache),
             }
           : null,
       stampWord:
