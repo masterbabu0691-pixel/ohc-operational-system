@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 17-12-2026 17:22 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `7b37782` · database at migration **0034** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 17-12-2026 18:14 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `1067120` · database at migration **0035** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -219,3 +219,8 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 
 ## 17-12 17:22 – Live slowness fixed (LIVE 7b37782)
 - Cause: sign-off "Reports pending" check ran buildSummaries for the whole camp every minute; buildSummaries downloaded the doctor's signature once PER SIGNED PERSON (Atladra 506 people: 20 s per check). Fix: signature read once per call, check only unsigned people, refresh every 3 min while visible. Atladra: 20.2 s → 2.4 s (summaries 19.8 → 3.1 s). Regression 391/391.
+
+## 17-12 18:14 – Print Centre ZIP + Print Vendor login (LIVE 1067120)
+- Download ZIP: one PDF per employee, folder per agency (and per camp when several), named UHID_EmpCode_Name.
+- Role **PRINT_VENDOR** (migration 0035: enum value + users.print_client_ids): Print Centre only, ticked clients only, pages watermarked "For printing only – <vendor> – date", marks "Printed by … (print vendor)", cannot remove from printed. Super Admin creates it in Staff & Security.
+- Backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T12-41-15.ndjson.gz → 0035 applied → pushed. Tests: unit 586, regression 391/391, demo 9/9.
