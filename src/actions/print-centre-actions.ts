@@ -33,6 +33,8 @@ export async function getPrintCentreList(f: ReportFilters) {
     const camps = await scopeCamps(user, f);
     if (!camps.length) return { success: true as const, rows: [] };
     const campName = new Map(camps.map((c) => [c.id, `${c.client} · ${c.name}`]));
+    // owner 18-12-2026: ZIP folder = camp name – location
+    const campFolder = new Map(camps.map((c) => [c.id, [c.name, c.location].filter((x, i, a) => x && a.indexOf(x) === i).join(" - ")]));
     const res = await db.execute(sql`
       select e.id, e.camp_id, e.uhid, e.emp_code, e.full_name, a.name as agency,
         to_char((coalesce(e.checked_in_at, e.samples_collected_at) at time zone 'UTC' at time zone 'Asia/Kolkata')::date, 'DD-MM-YYYY') as day,
@@ -56,6 +58,7 @@ export async function getPrintCentreList(f: ReportFilters) {
       employeeId: r.id,
       campId: r.camp_id,
       camp: campName.get(r.camp_id) ?? "",
+      campFolder: campFolder.get(r.camp_id) ?? "",
       uhid: r.uhid,
       empCode: r.emp_code,
       name: r.full_name,

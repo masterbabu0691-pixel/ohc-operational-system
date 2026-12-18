@@ -21,14 +21,14 @@ export interface ReportFilters {
   search?: string | null;
 }
 
-export interface ScopeCamp { id: string; name: string; clientId: string; client: string; startDate: string; endDate: string }
+export interface ScopeCamp { id: string; name: string; location?: string; clientId: string; client: string; startDate: string; endDate: string }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Camps the person may report on (all clients for admins; own company for HR; assigned camps for coordinators). */
 export async function visibleReportCamps(user: AuthUser): Promise<ScopeCamp[]> {
   const hidden = sql`${camps.status} not in (${sql.join(HIDDEN_CAMP_STATUSES.map((s) => sql`${s}`), sql`, `)})`;
-  const q = db.select({ id: camps.id, name: camps.name, clientId: camps.clientId, client: clients.name, startDate: camps.startDate, endDate: camps.endDate })
+  const q = db.select({ id: camps.id, name: camps.name, location: camps.location, clientId: camps.clientId, client: clients.name, startDate: camps.startDate, endDate: camps.endDate })
     .from(camps).innerJoin(clients, eq(clients.id, camps.clientId));
   const list = isClientScoped(user.role)
     ? await q.where(and(eq(camps.clientId, user.assignedClientId!), hidden)).orderBy(desc(camps.startDate))

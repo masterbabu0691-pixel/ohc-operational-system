@@ -20,7 +20,12 @@ const PARTS: { key: string; label: string }[] = [
   { key: "vision", label: "Vision" },
   { key: "other", label: "Other desks" },
 ];
-const PER_REQUEST = 10; // server builds 10 sets per request
+const PER_REQUEST = 10; // server builds 10 sets per request (print)
+// owner 18-12-2026: ZIP stopped after 10–20 files (one slow / dropped request aborted everything). ZIP = small
+// requests, a few at the same time, each retried; whatever finished is always saved.
+const ZIP_PER_REQUEST = 4;
+const ZIP_PARALLEL = 3;
+const RETRIES = 2;
 const PER_FILE = 50; // one PDF holds up to 50 employees' sets
 
 export function PrintCentre() {
@@ -107,52 +112,79 @@ export function PrintCentre() {
     if (ids.length) m.set(camp, [...(m.get(camp) ?? []), ...ids]);
   };
 
-  /** Owner 17-12-2026: bulk Download = ONE ZIP, one PDF per employee in a folder per agency (camp folder when
-   *  several camps are chosen). Built 10 people per request, put together in the browser. */
+  /** One print-set request; a dropped connection / server error is retried (never stops the whole job). */
+  const fetchSet = async (camp: string, ids: string[], partList: string[], zip: boolean): Promise<{ res: Response | null; error: string }> => {
+    let error = "";
+    for (let attempt = 0; attempt <= RETRIES; attempt++) {
+      try {
+        const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}${zip ? "&format=zip" : ""}`);
+        if (res.ok) return { res, error: "" };
+        const msg = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
+        error = msg.error || `Server error ${res.status}`;
+        if (res.status === 400 || res.status === 401 || res.status === 403) break; // not worth retrying
+      } catch {
+        error = "Connection dropped";
+      }
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+    }
+    return { res: null, error };
+  };
+
+  /** Owner 18-12-2026: ONE master ZIP – folder per camp (camp name – location), inside it a folder per agency,
+   *  one PDF per employee. Built a few people per request, several requests at once, each retried; whatever
+   *  finished is always saved, and anyone missing is listed in _NOT_INCLUDED.txt (they stay in Print pending). */
   const downloadZip = async (list: Row[], partList: string[]) => {
     const JSZip = (await import("jszip")).default;
     const all = new JSZip();
-    const multi = new Set(list.map((r) => r.campId)).size > 1;
-    const campFolder = (r: Row) => (multi ? `${r.camp.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "")}/` : "");
+    const clean = (t: string) => t.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || "Camp";
     setProgress({ done: 0, total: list.length, note: "" });
     let done = 0;
-    let skipped = 0;
     let files = 0;
+    let nothing = 0;
     const included = new Map<string, string[]>();
+    const missing: { r: Row; why: string }[] = [];
+    const jobs: { camp: string; people: Row[] }[] = [];
     const byCamp = new Map<string, Row[]>();
     list.forEach((r) => byCamp.set(r.campId, [...(byCamp.get(r.campId) ?? []), r]));
-    for (const [camp, people] of byCamp) {
-      for (let i = 0; i < people.length; i += PER_REQUEST) {
-        const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
-        const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}&format=zip`);
-        if (res.ok) {
-          addIncluded(included, camp, res);
-          const part = await JSZip.loadAsync(await res.arrayBuffer());
-          for (const [name, entry] of Object.entries(part.files)) {
-            if (entry.dir) continue;
-            all.file(campFolder(people[0]) + name, await entry.async("uint8array"));
-            files++;
+    for (const [camp, people] of byCamp) for (let i = 0; i < people.length; i += ZIP_PER_REQUEST) jobs.push({ camp, people: people.slice(i, i + ZIP_PER_REQUEST) });
+    const work = async () => {
+      for (let job = jobs.shift(); job; job = jobs.shift()) {
+        const { camp, people } = job;
+        const folder = clean(people[0].campFolder || people[0].camp) + "/";
+        const { res, error } = await fetchSet(camp, people.map((r) => r.employeeId), partList, true);
+        let got: string[] = [];
+        if (res) {
+          try {
+            const part = await JSZip.loadAsync(await res.arrayBuffer());
+            for (const [name, entry] of Object.entries(part.files)) {
+              if (entry.dir) continue;
+              all.file(folder + name, await entry.async("uint8array"));
+              files++;
+            }
+            got = (res.headers.get("X-Included") || "").split(",").filter(Boolean);
+            if (got.length) included.set(camp, [...(included.get(camp) ?? []), ...got]);
+            nothing += people.length - got.length;
+          } catch {
+            people.forEach((r) => missing.push({ r, why: "File was damaged on the way – download again" }));
           }
-          skipped += Number(res.headers.get("X-Skipped") || 0);
-        } else {
-          skipped += ids.length;
-          const msg = await res.json().catch(() => ({ error: "Could not build the files." }));
-          setProgress((p) => (p ? { ...p, note: msg.error } : p));
-        }
-        done += ids.length;
-        setProgress((p) => (p ? { ...p, done } : p));
+        } else people.forEach((r) => missing.push({ r, why: error }));
+        done += people.length;
+        setProgress((p) => (p ? { ...p, done, note: `${files} PDF${files === 1 ? "" : "s"} ready${missing.length ? ` · ${missing.length} failed (will be listed)` : ""}` } : p));
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(ZIP_PARALLEL, jobs.length) }, work));
+    if (missing.length) all.file("_NOT_INCLUDED.txt", `These ${missing.length} report sets could not be built – they stay in "Print pending". Select them and download again.\r\n\r\n` + missing.map(({ r, why }) => [r.campFolder || r.camp, r.agency || "Direct Payroll", r.uhid, r.empCode, r.name, why].join(" | ")).join("\r\n"));
     if (files) {
       const blob = await all.generateAsync({ type: "blob", compression: "STORE" });
       const url = URL.createObjectURL(blob);
+      const camps = Array.from(new Set(list.map((r) => r.campFolder || r.camp)));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Vyora_reports_${files}_${new Date().toISOString().slice(0, 10)}.zip`;
+      a.download = `Vyora_${(camps.length === 1 ? clean(camps[0]) : `${camps.length}_camps`).replace(/\s+/g, "_")}_${files}_reports_${new Date().toISOString().slice(0, 10)}.zip`;
       a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 180000);
+      setTimeout(() => URL.revokeObjectURL(url), 600000);
     }
-    setProgress((p) => (p ? { ...p, note: `ZIP with ${files} PDF${files === 1 ? "" : "s"} downloaded${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
+    setProgress((p) => (p ? { ...p, note: `Master ZIP with ${files} PDF${files === 1 ? "" : "s"} downloaded (camp → agency folders)${nothing ? ` · ${nothing} had nothing to print for the chosen parts` : ""}${missing.length ? ` · ${missing.length} could not be built – listed in _NOT_INCLUDED.txt, still in Print pending` : ""}.` } : p));
     if (files) await confirmPrinted(included, partList, "zip");
     await load();
   };
@@ -177,16 +209,16 @@ export function PrintCentre() {
       for (const [camp, people] of byCamp) {
         for (let i = 0; i < people.length; i += PER_REQUEST) {
           const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
-          const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}`);
-          if (res.ok) {
-            addIncluded(included, camp, res);
+          const { res, error } = await fetchSet(camp, ids, partList, false);
+          try {
+            if (!res) throw new Error(error || "Could not build the PDF.");
             const doc = await PDFDocument.load(await res.arrayBuffer());
             (await merged.copyPages(doc, doc.getPageIndices())).forEach((p) => merged.addPage(p));
+            addIncluded(included, camp, res);
             skipped += Number(res.headers.get("X-Skipped") || 0);
-          } else {
+          } catch (e) {
             skipped += ids.length;
-            const msg = await res.json().catch(() => ({ error: "Could not build the PDF." }));
-            setProgress((p) => (p ? { ...p, note: msg.error } : p));
+            setProgress((p) => (p ? { ...p, note: e instanceof Error ? e.message : "Could not build the PDF." } : p));
           }
           done += ids.length;
           setProgress((p) => (p ? { ...p, done } : p));
