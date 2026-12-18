@@ -4,7 +4,7 @@
 // Read-only. Used by Bulk Report Upload so staff see at once who still needs which report.
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { agencies, diagnosticRecords, employees, stationChecklist } from "@/db/schema";
+import { agencies, diagnosticRecords, employees, labNotProcessed, stationChecklist } from "@/db/schema";
 import { assertCampAccess, requireUser } from "@/lib/authz";
 import { toActionError } from "@/lib/action-errors";
 import { getCampServiceConfig } from "@/lib/camp-config";
@@ -18,7 +18,7 @@ import { visitTests } from "@/lib/visit-tests";
 const VIEW_ROLES = ["SUPER_ADMIN", "ADMIN", "CAMP_COORDINATOR", "LAB_TECHNICIAN", "DIAGNOSTIC_TECHNICIAN", "OFFICE_DOCTOR"] as const;
 const REPORT_STATIONS = new Set(["CHEST_XRAY", "ECG", "SPIROMETRY_PFT", "AUDIOMETRY"]);
 
-export type CoverageStatus = "done" | "missing" | "report_missing" | "not_done" | "na";
+export type CoverageStatus = "done" | "missing" | "report_missing" | "not_done" | "na" | "not_processed";
 export type CoverageItem = { label: string; station: string; status: CoverageStatus };
 
 export async function getReportCoverage(campId: string) {
@@ -38,6 +38,9 @@ export async function getReportCoverage(campId: string) {
       .where(eq(employees.campId, campId))
       .orderBy(employees.empCode);
     const ids = people.map((p) => p.id);
+    // owner 18-12-2026: lab tests marked "Not processed" (sample could not be run)
+    const npRows = ids.length ? await db.select({ e: labNotProcessed.employeeId, k: labNotProcessed.testKey }).from(labNotProcessed).where(eq(labNotProcessed.campId, campId)) : [];
+    const notProcessed = new Set(npRows.map((r) => `${r.e}|${r.k}`));
     const [rows, recs] = ids.length
       ? await Promise.all([
           db.select({ e: stationChecklist.employeeId, st: stationChecklist.station, a: stationChecklist.arrivalStatus }).from(stationChecklist).where(and(eq(stationChecklist.campId, campId), inArray(stationChecklist.employeeId, ids))),
@@ -62,12 +65,12 @@ export async function getReportCoverage(campId: string) {
       const vals = ((sd.labValues as Record<string, unknown>) ?? sd) as Record<string, unknown>;
       for (const s of tests.filter((t) => t.station === "PATHOLOGY_LAB")) {
         if (isBloodGroupTest(s.code)) {
-          items.push({ label: "Blood group", station: "PATHOLOGY_LAB", status: p.bloodGroup ? "done" : labRec ? "missing" : "not_done" });
+          items.push({ label: "Blood group", station: "PATHOLOGY_LAB", status: p.bloodGroup ? "done" : notProcessed.has(`${p.id}|BLOOD_GROUP`) ? "not_processed" : labRec ? "missing" : "not_done" });
           continue;
         }
         const keys = toLabTest(s, known).keys;
         const has = keys.some((k) => String(vals[k] ?? "").trim() !== "");
-        items.push({ label: s.name, station: "PATHOLOGY_LAB", status: has ? "done" : labRec ? "missing" : "not_done" });
+        items.push({ label: s.name, station: "PATHOLOGY_LAB", status: has ? "done" : notProcessed.has(`${p.id}|${s.id}`) ? "not_processed" : labRec ? "missing" : "not_done" });
       }
       // X-ray / PFT / Audio / ECG / desks that take reports
       const stations = Array.from(new Set(tests.map((t) => String(t.station)).filter(isReportStation)));

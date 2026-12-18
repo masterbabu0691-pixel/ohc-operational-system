@@ -67,7 +67,8 @@ export async function requiredSignoffs(employeeId: string, campId: string): Prom
   for (const rule of config.rules) {
     const specialistId = assign[rule.station];
     if (!specialistId) continue;
-    if (!inPackage.has(rule.station) && !doneStations.has(rule.station)) continue;
+    // owner 18-12-2026: a specialist signs a test that was DONE – in the package but not attended = nothing to sign
+    if (rule.station === "VISION_SCREENING" ? !inPackage.has(rule.station) && !doneStations.has(rule.station) : !doneStations.has(rule.station)) continue;
     // owner 16-12-2026: nurse (manual) vision needs the specialist only when the nurse recorded vision values
     if (rule.station === "VISION_SCREENING" && ![emp[0]?.v1, emp[0]?.v2, emp[0]?.v3, emp[0]?.v4, emp[0]?.v5].some((x) => String(x ?? "").trim() !== "")) continue;
     const s = done.find((d) => d.station === rule.station);

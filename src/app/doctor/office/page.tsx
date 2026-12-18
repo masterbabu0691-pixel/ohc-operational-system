@@ -9,6 +9,7 @@ import { getMySignature } from "@/actions/signature-actions";
 import { MySignatureDialog } from "@/components/doctor/MySignatureDialog";
 import { OneClickSignPanel } from "@/components/doctor/OneClickSignPanel";
 import { ReportFollowsButton } from "@/components/doctor/ReportFollowsPanel";
+import { LabNotProcessedButton } from "@/components/lab/LabNotProcessedButton";
 import { getSignOffWaiting } from "@/actions/signoff-bulk-actions";
 import { submitOfficeDoctorReview, requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
@@ -771,6 +772,11 @@ export default function OfficeDoctorPortal() {
                 ]
             ).join(", ")}
             .
+            {selectedEmp && selectedCampId && (
+              <div className="mt-1">
+                <LabNotProcessedButton key={selectedEmp.id} employeeId={selectedEmp.id} campId={selectedCampId} compact onChanged={() => void loadWaiting()} />
+              </div>
+            )}
           </div>
         )}
         {signer ? (

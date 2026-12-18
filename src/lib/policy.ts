@@ -220,6 +220,7 @@ export const EXTRA_PERMISSIONS = [
   { key: "converter", label: "Excel converter", help: "Convert client Excel files and import them into a camp" },
   { key: "shift_view", label: "Shift monitoring", help: "See the shift-wise view (not attended / pending / absconded per shift)" },
   { key: "staff_access", label: "Staff access approval", help: "Assign staff to camps, end duty, allow sign-in again" },
+  { key: "lab_not_processed", label: "Mark lab not processed", help: "Sample collected but a lab test could not be run (insufficient / haemolysed …) – per test, with a reason" },
 ] as const;
 export type ExtraPermission = (typeof EXTRA_PERMISSIONS)[number]["key"];
 /** Roles that see the shift monitoring view without a special permission (owner 03-12-2026). */

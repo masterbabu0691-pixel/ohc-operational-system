@@ -5,13 +5,14 @@ import { FileSpreadsheet, Loader2, RefreshCw } from "lucide-react";
 import { getReportCoverage, type CoverageStatus } from "@/actions/report-coverage-actions";
 
 type Row = Awaited<ReturnType<typeof getReportCoverage>>["rows"][number];
-const TXT: Record<CoverageStatus, string> = { done: "✓", missing: "✗ not on report", report_missing: "✗ report missing", not_done: "✗ not received", na: "n/a" };
+const TXT: Record<CoverageStatus, string> = { done: "✓", missing: "✗ not on report", report_missing: "✗ report missing", not_done: "✗ not received", na: "n/a", not_processed: "not processed" };
 const TONE: Record<CoverageStatus, string> = {
   done: "bg-emerald-50 text-emerald-800 border-emerald-200",
   missing: "bg-rose-50 text-rose-800 border-rose-200",
   report_missing: "bg-amber-50 text-amber-800 border-amber-200",
   not_done: "bg-slate-50 text-slate-600 border-slate-200",
   na: "bg-slate-50 text-slate-400 border-slate-200",
+  not_processed: "bg-slate-50 text-slate-500 border-slate-300",
 };
 
 export function ReportCoverage({ campId, refreshKey, title, defaultOpen = true }: { campId: string; refreshKey: number; title?: string; defaultOpen?: boolean }) {
@@ -36,12 +37,12 @@ export function ReportCoverage({ campId, refreshKey, title, defaultOpen = true }
   const checkedIn = rows.filter((r) => r.checkedIn);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return checkedIn.filter((r) => (!test || r.items.some((i) => i.label === test && i.status !== "done" && i.status !== "na")) && (!onlyMissing || r.items.some((i) => i.status !== "done" && i.status !== "na")) && (!s || `${r.code} ${r.name} ${r.agency}`.toLowerCase().includes(s)));
+    return checkedIn.filter((r) => (!test || r.items.some((i) => i.label === test && i.status !== "done" && i.status !== "na" && i.status !== "not_processed")) && (!onlyMissing || r.items.some((i) => i.status !== "done" && i.status !== "na" && i.status !== "not_processed")) && (!s || `${r.code} ${r.name} ${r.agency}`.toLowerCase().includes(s)));
   }, [checkedIn, onlyMissing, q, test]);
   // per test: how many need it / have it
   const totals = useMemo(() => {
     const t = new Map<string, { need: number; done: number }>();
-    for (const r of checkedIn) for (const i of r.items) if (i.status !== "na") { const x = t.get(i.label) ?? { need: 0, done: 0 }; x.need++; if (i.status === "done") x.done++; t.set(i.label, x); }
+    for (const r of checkedIn) for (const i of r.items) if (i.status !== "na" && i.status !== "not_processed") { const x = t.get(i.label) ?? { need: 0, done: 0 }; x.need++; if (i.status === "done") x.done++; t.set(i.label, x); }
     return Array.from(t.entries());
   }, [checkedIn]);
 

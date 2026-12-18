@@ -14,6 +14,7 @@ import { ValidationError, cleanText, toActionError } from "@/lib/action-errors";
 import { SIGNED_REPORT_LOCKED_MESSAGE, isSignedReportReopenedSince } from "@/lib/signed-records";
 import { diagnosticListColumns } from "@/lib/diagnostic-files";
 import { pendingReportStations } from "@/lib/diagnostic-files";
+import { labPendingText, labTestStates } from "@/lib/lab-pending";
 
 /**
  * Office Doctor sign-off queue (one-screen cockpit, 26-11-2026): checked-in patients with whether
@@ -127,6 +128,12 @@ export async function saveDoctorReview(formData: {
     }
     if (formData.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && !formData.followUpDate) {
       throw new ValidationError("A follow-up date is required for Temporarily Unfit.");
+    }
+    // owner 18-12-2026: blood / urine collected = lab done → every lab test needs a result or "Not processed"
+    {
+      const lab = (await labTestStates(formData.campId, [formData.employeeId])).get(formData.employeeId);
+      const text = labPendingText(lab);
+      if (text) throw new ValidationError(`${text}. Upload the lab result, or mark the test "Not processed" (with a reason) before signing.`);
     }
     // Phase 3A: every report file must be attached before the final sign-off.
     const pendingReports = await pendingReportStations(formData.employeeId, formData.campId);

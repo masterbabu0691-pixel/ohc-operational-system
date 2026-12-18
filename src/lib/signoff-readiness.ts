@@ -15,6 +15,7 @@ import { SIGNOFF_CONFIG_KEY, checkForOneClick, normalizeSignoffConfig, type Sign
 import { TEMPLATE_DESKS, TEMPLATE_SETTING_KEY, mergeTemplates } from "@/lib/templates";
 import { stationLabeller } from "@/lib/report-scope";
 import { reportFollowsStations } from "@/lib/report-follows";
+import { labPendingText, labTestStates } from "@/lib/lab-pending";
 
 export async function loadSignoffConfig(): Promise<SignoffConfig> {
   const row = (await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SIGNOFF_CONFIG_KEY)).limit(1))[0];
@@ -91,7 +92,8 @@ export async function pendingSpecialistByEmployee(campId: string, ids: string[])
     const nurseVision = [e.v1, e.v2, e.v3, e.v4, e.v5].some((x) => String(x ?? "").trim() !== "");
     const waiting: string[] = [];
     for (const rule of rules) {
-      if (!inPackage.has(rule.station) && !did.has(`${e.id}|${rule.station}`)) continue;
+      // owner 18-12-2026: only tests that were DONE need the specialist (not attended = nothing to sign)
+      if (rule.station === "VISION_SCREENING" ? !inPackage.has(rule.station) && !did.has(`${e.id}|${rule.station}`) : !did.has(`${e.id}|${rule.station}`)) continue;
       if (rule.station === "VISION_SCREENING" && !nurseVision) continue;
       if (!signed.has(`${e.id}|${rule.station}`)) waiting.push(rule.station);
     }
@@ -103,7 +105,7 @@ export async function pendingSpecialistByEmployee(campId: string, ids: string[])
 /** The one-click check for many employees at once (summaries + specialists + report files). */
 export async function checkEmployees(campId: string, summaries: SummaryData[], config?: SignoffConfig): Promise<Map<string, SignoffCheck>> {
   const ids = summaries.map((s) => s.employeeId);
-  const [cfg, arrivals, normalTexts, labelOf, spec, reports, client] = await Promise.all([
+  const [cfg, arrivals, normalTexts, labelOf, spec, reports, client, labStates] = await Promise.all([
     config ?? loadSignoffConfig(),
     arrivalsFor(campId, ids),
     normalExamTexts(),
@@ -111,11 +113,23 @@ export async function checkEmployees(campId: string, summaries: SummaryData[], c
     pendingSpecialistByEmployee(campId, ids),
     pendingReportsByEmployee(campId, ids),
     db.select({ allowNotDone: clients.signWithTestsNotDone }).from(camps).innerJoin(clients, eq(clients.id, camps.clientId)).where(eq(camps.id, campId)).limit(1),
+    labTestStates(campId, ids),
   ]);
   const allowNotDone = Boolean(client[0]?.allowNotDone);
   const out = new Map<string, SignoffCheck>();
   for (const s of summaries) {
     const c = checkForOneClick(s, { arrivals: arrivals.get(s.employeeId) ?? {}, minorFlags: cfg.minorFlags, normalTexts, allowNotDone });
+    // owner 18-12-2026: lab decided per test – collected = done (needs a result or "Not processed"), not collected =
+    // not attended (blank when the client allows; else "test not done" as before)
+    if (c.state !== "signed") {
+      const lab = labStates.get(s.employeeId) ?? [];
+      const pendingText = labPendingText(lab);
+      c.waiting = c.waiting.filter((w) => !/^Lab: /.test(w) && !(pendingText && w === "PATHOLOGY_LAB"));
+      if (pendingText) {
+        c.waiting.push(pendingText);
+        c.blanks = c.blanks.filter((b) => b !== "PATHOLOGY_LAB");
+      }
+    }
     c.blanks = c.blanks.map((st) => labelOf(st));
     if (c.state !== "signed") {
       c.waiting = c.waiting.map((w) => (/^[A-Z_]+$/.test(w) ? `${labelOf(w)}: test not done` : w));

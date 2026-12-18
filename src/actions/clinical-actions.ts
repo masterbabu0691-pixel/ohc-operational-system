@@ -29,6 +29,7 @@ import { writeAudit } from "@/lib/audit";
 import { generateNextUhid } from "@/lib/uhid";
 import { getCampServiceConfig, resolveServices } from "@/lib/camp-config";
 import { pendingReportStations } from "@/lib/diagnostic-files";
+import { labPendingText, labTestStates } from "@/lib/lab-pending";
 import { pendingSpecialistStations } from "@/lib/specialist-signoff";
 import { stationLabeller } from "@/lib/specialist-config";
 import { stationsForServiceStations } from "@/lib/station-routing";
@@ -1448,6 +1449,12 @@ export async function submitOfficeDoctorReview(params: {
     }
     if (params.fitnessStatus === "TEMPORARILY_UNFIT_FOLLOW_UP" && !params.followUpDate) {
       throw new ValidationError("A follow-up date is required for Temporarily Unfit.");
+    }
+    // owner 18-12-2026: blood / urine collected = lab done → every lab test needs a result or "Not processed"
+    {
+      const lab = (await labTestStates(params.campId, [params.employeeId])).get(params.employeeId);
+      const text = labPendingText(lab);
+      if (text) throw new ValidationError(`${text}. Upload the lab result, or mark the test "Not processed" (with a reason) before signing.`);
     }
     // Phase 3A: every report file must be attached before the final sign-off.
     // Specialist sign-off (27-11-2026): required specialists must sign before the final sign-off.

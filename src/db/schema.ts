@@ -1012,6 +1012,24 @@ export const reportPrints = pgTable(
   (t) => [index("report_prints_camp_idx").on(t.campId, t.employeeId)],
 );
 
+// 0038 (owner 18-12-2026): lab sample collected but a test could not be run – "Not processed" per test with a reason.
+export const labNotProcessed = pgTable(
+  "lab_not_processed",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    testKey: text("test_key").notNull(), // lab service id, or BLOOD_GROUP
+    testName: text("test_name").notNull(),
+    reason: text("reason").notNull(),
+    note: text("note"),
+    byId: text("by_id").notNull(),
+    byName: text("by_name").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("lab_not_processed_emp_test_uq").on(t.employeeId, t.testKey), index("lab_not_processed_camp_idx").on(t.campId, t.employeeId)],
+);
+
 // 0037 (owner 18-12-2026): Print Centre downloaded (for the vendor) / failed history → "Downloaded" and "Failed" tabs.
 export const reportPrintAttempts = pgTable(
   "report_print_attempts",

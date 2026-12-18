@@ -2,6 +2,7 @@
 // src/app/lab/page.tsx
 "use client";
 
+import { LabNotProcessedButton } from "@/components/lab/LabNotProcessedButton";
 import { PersonStrip } from "@/components/shared/PersonStrip";
 import { IdentityCheckBanner } from "@/components/shared/IdentityCheckBanner";
 import { recheckArrival, DONE_LOCKED_MSG } from "@/lib/desk-recheck";
@@ -455,6 +456,11 @@ export default function LaboratoryQueuePage() {
                   </div>
                 )}
 
+                {selectedCampId && (
+                  <div className="flex justify-end">
+                    <LabNotProcessedButton key={selectedEmp.employeeId} employeeId={selectedEmp.employeeId} campId={selectedCampId} />
+                  </div>
+                )}
                 {selectedEmp.isLocked && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <span className="flex items-center space-x-2 font-bold text-amber-900">
