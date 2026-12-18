@@ -4,7 +4,7 @@
 // still "print pending". Filters like every report: client, camp or all camps, camp day from–to, search.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers, Download, Undo2, X, PackageCheck, AlertTriangle } from "lucide-react";
-import { getPrintCentreList, getPrintCentreOptions, markReportSetsPrinted, recordReportDownloads, resetPrintStatus } from "@/actions/print-centre-actions";
+import { getPrintCentreList, getPrintCentreOptions, markReportSetsPrinted, recordReportDownloads, resetPrintStatus, undoDownloadStatus } from "@/actions/print-centre-actions";
 
 type Options = Awaited<ReturnType<typeof getPrintCentreOptions>>;
 type Row = Awaited<ReturnType<typeof getPrintCentreList>>["rows"][number];
@@ -46,6 +46,8 @@ export function PrintCentre() {
   const [resetFor, setResetFor] = useState<Row[] | null>(null);
   const [resetReason, setResetReason] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
+  // owner 18-12-2026: the same reason box undoes "Downloaded" / "Failed" (back to Print pending)
+  const [resetMode, setResetMode] = useState<"printed" | "download">("printed");
 
   useEffect(() => {
     getPrintCentreOptions().then(setOpts);
@@ -75,6 +77,7 @@ export function PrintCentre() {
   const chosen = all.filter((r) => picked.has(r.employeeId) && r.status !== "not_signed");
   const chosenPrinted = chosen.filter((r) => r.status === "printed");
   const chosenDownloaded = chosen.filter((r) => r.status === "downloaded");
+  const chosenUndo = chosen.filter((r) => r.status === "downloaded" || r.status === "failed");
   const multiCamp = new Set(all.map((r) => r.campId)).size > 1;
 
   const apply = () => setApplied({ clientId, campId, from, to, search });
@@ -360,8 +363,13 @@ export function PrintCentre() {
               <CheckCircle2 className="w-4 h-4" /> Mark as printed ({chosenDownloaded.length})
             </button>
           )}
+          {chosenUndo.length > 0 && !opts?.isVendor && (
+            <button onClick={() => { setResetMode("download"); setResetFor(chosenUndo); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-slate-400 text-slate-700 text-sm font-bold inline-flex items-center gap-1.5" title="Back to Print pending – asks the reason">
+              <Undo2 className="w-4 h-4" /> Undo → Print pending ({chosenUndo.length})
+            </button>
+          )}
           {chosenPrinted.length > 0 && !opts?.isVendor && (
-            <button onClick={() => { setResetFor(chosenPrinted); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-amber-300 text-amber-800 text-sm font-bold inline-flex items-center gap-1.5" title="Back to print pending – asks the reason">
+            <button onClick={() => { setResetMode("printed"); setResetFor(chosenPrinted); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-amber-300 text-amber-800 text-sm font-bold inline-flex items-center gap-1.5" title="Back to print pending – asks the reason">
               <Undo2 className="w-4 h-4" /> Remove from printed ({chosenPrinted.length})
             </button>
           )}
@@ -432,7 +440,7 @@ export function PrintCentre() {
                           <Download className="w-3 h-3" />
                         </button>
                         {r.status === "printed" && !opts?.isVendor && (
-                          <button onClick={() => { setResetFor([r]); setResetReason(""); }} className="px-2 py-1 rounded-lg border border-amber-300 text-amber-800 font-semibold inline-flex items-center gap-1" title="Remove from printed (asks the reason)" aria-label="Remove from printed">
+                          <button onClick={() => { setResetMode("printed"); setResetFor([r]); setResetReason(""); }} className="px-2 py-1 rounded-lg border border-amber-300 text-amber-800 font-semibold inline-flex items-center gap-1" title="Remove from printed (asks the reason)" aria-label="Remove from printed">
                             <Undo2 className="w-3 h-3" />
                           </button>
                         )}
@@ -455,15 +463,15 @@ export function PrintCentre() {
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !resetBusy && setResetFor(null)}>
           <div className="bg-white rounded-2xl w-full max-w-md p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h3 className="font-black text-[#002642]">Remove from printed ({resetFor.length})</h3>
+              <h3 className="font-black text-[#002642]">{resetMode === "download" ? "Undo downloaded / failed" : "Remove from printed"} ({resetFor.length})</h3>
               <button onClick={() => setResetFor(null)} aria-label="Close" className="p-1 rounded-lg hover:bg-slate-100"><X className="w-4 h-4" /></button>
             </div>
             <p className="text-xs text-slate-600">
-              {resetFor.length === 1 ? `${resetFor[0].name} (${resetFor[0].uhid})` : `${resetFor.length} people`} will show as <b>Print pending</b> again. Their print history is kept in the audit log.
+              {resetFor.length === 1 ? `${resetFor[0].name} (${resetFor[0].uhid})` : `${resetFor.length} people`} will show as <b>Print pending</b> again. {resetMode === "download" ? "Their download history" : "Their print history"} is kept in the audit log.
             </p>
             <label className="block space-y-1">
               <span className="text-xs font-bold text-slate-700">Reason *</span>
-              <textarea value={resetReason} onChange={(e) => setResetReason(e.target.value)} rows={3} placeholder="e.g. printer jammed, wrong paper, report corrected" className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
+              <textarea value={resetReason} onChange={(e) => setResetReason(e.target.value)} rows={3} placeholder={resetMode === "download" ? "e.g. ZIP not sent to the vendor, downloaded by mistake" : "e.g. printer jammed, wrong paper, report corrected"} className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm" />
             </label>
             <div className="flex justify-end gap-2">
               <button onClick={() => setResetFor(null)} className="px-3 py-2 rounded-xl border border-slate-300 text-sm font-semibold">Cancel</button>
@@ -471,15 +479,17 @@ export function PrintCentre() {
                 disabled={resetReason.trim().length < 3 || resetBusy}
                 onClick={async () => {
                   setResetBusy(true);
-                  const r = await resetPrintStatus(resetFor.map((x) => ({ employeeId: x.employeeId, campId: x.campId })), resetReason);
+                  const who = resetFor.map((x) => ({ employeeId: x.employeeId, campId: x.campId }));
+                  const r = resetMode === "download" ? await undoDownloadStatus(who, resetReason) : await resetPrintStatus(who, resetReason);
                   setResetBusy(false);
                   if (!r.success) return alert(r.error);
                   setResetFor(null);
+                  setPicked(new Set());
                   await load();
                 }}
                 className="px-4 py-2 rounded-xl bg-amber-600 text-white text-sm font-bold disabled:opacity-40"
               >
-                {resetBusy ? "Removing…" : "Remove from printed"}
+                {resetBusy ? "Saving…" : resetMode === "download" ? "Undo → Print pending" : "Remove from printed"}
               </button>
             </div>
           </div>

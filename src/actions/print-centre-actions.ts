@@ -143,6 +143,32 @@ export async function recordReportDownloads(results: { campId: string; employeeI
   }
 }
 
+/** Owner 18-12-2026: Undo in the Downloaded / Failed tabs – back to "Print pending" (reason asked, history kept in
+ *  the audit log). Printed records are never touched here. */
+export async function undoDownloadStatus(people: { employeeId: string; campId: string }[], reason: string) {
+  try {
+    const user = await requireUser(PRINT_CENTRE_STAFF_ROLES); // not the printing vendor
+    const why = String(reason ?? "").trim();
+    if (why.length < 3) throw new ValidationError("Please write the reason.");
+    const list = people.filter((p) => p?.employeeId && p?.campId).slice(0, 5000);
+    if (!list.length) throw new ValidationError("Nobody selected.");
+    const camps = new Set((await visibleReportCamps(user)).map((c) => c.id));
+    if (list.some((p) => !camps.has(p.campId))) throw new ValidationError("One of these camps is not yours.");
+    const removed = await withTransaction(async (tx) => {
+      const before: unknown[] = [];
+      for (const p of list) {
+        const rows = await tx.delete(reportPrintAttempts).where(and(eq(reportPrintAttempts.employeeId, p.employeeId), eq(reportPrintAttempts.campId, p.campId))).returning();
+        before.push(...rows.map((r) => ({ employeeId: r.employeeId, campId: r.campId, status: r.status, by: r.byName, at: r.createdAt, reason: r.reason })));
+      }
+      return before;
+    });
+    await writeAudit(user, { action: "PRINT_DOWNLOAD_UNDONE", entityType: "REPORT_PRINTS", entityId: list.map((p) => p.employeeId).slice(0, 20).join(","), previousState: { attempts: removed }, newState: { reason: why, people: list.length } });
+    return { success: true as const, people: list.length };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err) };
+  }
+}
+
 export async function resetPrintStatus(people: { employeeId: string; campId: string }[], reason: string) {
   try {
     const user = await requireUser(PRINT_CENTRE_STAFF_ROLES); // not the printing vendor
