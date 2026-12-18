@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 11:55 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 12:40 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -250,3 +250,7 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 ## 18-12 11:55 – Undo → Print pending (Downloaded / Failed tabs) + Atladra fill removed (owner)
 - Owner: undo the Atladra fill → backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-18T05-52-30.ndjson.gz (two earlier half-files 05-47-50 / 05-51-00 = connection dropped, NOT valid backups) → the 251 fill rows (rpa_bf…) removed → all back to Print pending.
 - New button **Undo → Print pending (N)** in the Downloaded / Failed tabs (staff only, not the vendor): reason asked, download history kept in the audit log (PRINT_DOWNLOAD_UNDONE). Demo 6/6, unit 599.
+
+## 18-12 12:40 – LIVE NEON QUOTA EXHAUSTED → resource audit (no code change)
+- Live Neon: "project has exceeded the quota" → logins / data down. Vercel still serving (near limits, Usage screenshot needed).
+- Owner ordered audit only: D:/Vyora-Audits/RESOURCE_CONSUMPTION_AUDIT.md – causes: 8-s polling with no idle stop, camp-server notice polls hidden tabs every 60 s, camp laptop logins every 5 min / splits every 1 min, print sets re-render every summary via cloud Chrome (no cache, lost answers rebuilt), no index on diagnostic_records. P0–P3 plan waiting for approval; no paid upgrade before optimization.

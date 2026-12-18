@@ -1,8 +1,9 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 18-12-2026 11:55 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 18-12-2026 12:40 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
+- **URGENT 18-12:** live Neon quota exhausted (site down for data). Audit D:/Vyora-Audits/RESOURCE_CONSUMPTION_AUDIT.md awaits owner approval (P0 = polling idle stop etc.). Restore option decision pending (§9 of the audit).
 - **Live backup:** `node scripts/ops/db-backup.mjs <temp file with DATABASE_URL = LIVE_DATABASE_URL from .env.golive> D:Vyora-Backups --allow-live` (temp file in scratchpad, delete after; .env.local login is refused).
 - **Open:** Final Review concurrency audit fixes await owner approval (D:/Vyora-Audits/FINAL_REVIEW_CONCURRENCY_AUDIT.md); header & footer settings per document not started.
 - **LIVE** = `main` (18-12 11:55: Undo → Print pending in Downloaded / Failed; 11:05: Print Centre Downloaded / Failed tabs + Mark as printed, live DB **0037**, backup `vyora-backup-neondb-2026-12-18T05-27-35`; 18-12 10:15: master ZIP camp → agency, retries; 17-12 20:55 `c577f3c`: lab report handover (0036), bulk upload All camp locations, print-cancel not counted – live DB **0036**, backup `D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T15-14-08.ndjson.gz`; before: 17-12 evening: Print Centre ZIP + Print Vendor login, live DB **0035**; 17-12 night: live slowness fix – signature read once, pending check unsigned-only every 3 min; 17-12 late: summary one-page rule – shrink to max 85 %, page 2 only if needed; 17-12: Reports pending list, client switch sign-with-tests-not-done, protected lab PDFs decrypted in print sets, print centre Print/Download/remove-with-reason, 2-page summary with letterhead + employee details, card PFR value). Live DB 0035. Last backup `D:/Vyora-Backups/vyora-backup-neondb-2026-12-17T10-11-22.ndjson.gz`. Vyora Print for Windows installed on owner PC (Startup). CRM live. Lab tracker ON HOLD.
