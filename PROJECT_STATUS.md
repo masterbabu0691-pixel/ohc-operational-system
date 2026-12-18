@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 11:15 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 11:55 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -246,3 +246,7 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Why ZIPs failed (Atladra 18-12 morning, from the live audit): every group was built on the server, but 13 of 63 answers (4 people, several MB) were lost on the way back to the browser; retry rescued 12, one group failed 3× = the 4 missing.
 - New: tabs Print pending · **Downloaded (at vendor)** · **Failed – retry** · Printed · Not signed · All (migration **0037** report_print_attempts). Download ZIP no longer asks "Printed OK?" → people go to Downloaded, failures to Failed with the reason; **Mark as printed** one click when the vendor confirms; a group that keeps failing is built one person at a time; Remove from printed → back to Print pending (download history cleared, audit kept). Print button still asks "Printed OK?".
 - Backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-18T05-27-35.ndjson.gz → 0037 live → pushed. Live data fill (owner): Silox Atladra morning ZIP → 247 Downloaded, 4 Failed (from audit REPORT_SET_FILE_BUILT; scratchpad atladra-backfill.mjs). Tests: unit 599, demo 15/15.
+
+## 18-12 11:55 – Undo → Print pending (Downloaded / Failed tabs) + Atladra fill removed (owner)
+- Owner: undo the Atladra fill → backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-18T05-52-30.ndjson.gz (two earlier half-files 05-47-50 / 05-51-00 = connection dropped, NOT valid backups) → the 251 fill rows (rpa_bf…) removed → all back to Print pending.
+- New button **Undo → Print pending (N)** in the Downloaded / Failed tabs (staff only, not the vendor): reason asked, download history kept in the audit log (PRINT_DOWNLOAD_UNDONE). Demo 6/6, unit 599.
