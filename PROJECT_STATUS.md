@@ -282,6 +282,7 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 
 ## 18-12 19:50 – System map + open items (end of day)
 - System map with health per module + cost hotspots + plan: D:/Vyora-Reports/Vyora_OHC_system_map_2026-12-18.png
+- End-to-end process map (swimlanes: client, office, reception, phlebo, nurse/doctor, desks, lab/vendors, specialists, office doctor, print, systems × 5 phases): D:/Vyora-Reports/Vyora_OHC_process_map_2026-12-18.png
 - Today's local reports (real names – internal): D:/Vyora-Reports/Atladra_tests_vs_done_2026-12-18.xlsx, Atladra_lab_pending_handover_2026-12-18.xlsx.
 - Atladra now: PFT clean (63, all report + CIH); X-ray "Reports as attached" ON (48 with vendor); ~26 lab "sample collected, result pending" → upload or Not processed; 6 bulk-upload conflicts.
 - OPEN (need owner OK): P0 cost fixes (RESOURCE_CONSUMPTION_AUDIT.md), rebuild camp laptop package (still v1.1.0-41), full 391-step regression on today's code, P1 sign-off speed (indexes, load once, claim patient), PDF cache, automatic daily backup + usage alerts, header & footer settings.
