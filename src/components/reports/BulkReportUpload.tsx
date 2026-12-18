@@ -15,7 +15,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Eye, FileSpreadsheet, Loader2, Search, Upload, XCircle } from "lucide-react";
 import { getCampsList } from "@/actions/camp-actions";
 import { listDesks } from "@/actions/desk-actions";
-import { attachDiagnosticReport, getBulkCandidates, getLabParameterAliases, getLabQueue, markDiagnosticArrived, saveLabPathologyResult, saveReportForUnrecordedTest } from "@/actions/diagnostic-actions";
+import { attachDiagnosticReport, getAlreadyUploadedFiles, getBulkCandidates, getLabParameterAliases, getLabQueue, markDiagnosticArrived, saveLabPathologyResult, saveReportForUnrecordedTest } from "@/actions/diagnostic-actions";
 import { readLabReportText, parseLabTextWithAliases, checkPdfIdentityMatch, pendingResultsNote, printedPatientNames } from "@/lib/lab-reader";
 import { isParamAbnormal, type LabParameter } from "@/lib/lab-params";
 import { matchReport, reportImpression, type MatchCandidate, type MatchResult } from "@/lib/report-match";
@@ -32,7 +32,7 @@ type Item = {
   file: File;
   url: string;
   sha: string;
-  state: "selected" | "reading" | "ready" | "saving" | "saved" | "failed" | "duplicate";
+  state: "selected" | "reading" | "ready" | "saving" | "saved" | "failed" | "duplicate" | "already";
   progress: string;
   text: string;
   printedName: string;
@@ -74,6 +74,7 @@ async function sha256(file: File): Promise<string> {
 function statusOf(it: Item, lab: boolean, done?: (id: string) => boolean): { label: string; tone: string; group: "matched" | "unmatched" | "conflict" | "duplicate" | "failed" | "uploaded" | "waiting" | "already" } {
   if (it.state === "saved") return { label: "Uploaded", tone: "bg-emerald-600 text-white", group: "uploaded" };
   if (it.state === "duplicate") return { label: "Duplicate", tone: "bg-slate-300 text-slate-800", group: "duplicate" };
+  if (it.state === "already") return { label: "Already uploaded – skipped", tone: "bg-slate-200 text-slate-700", group: "already" };
   if (it.state === "failed") return { label: "Failed", tone: "bg-rose-600 text-white", group: "failed" };
   if (it.state === "selected" || it.state === "reading") return { label: it.state === "reading" ? "Reading…" : "Not analyzed", tone: "bg-slate-100 text-slate-600", group: "waiting" };
   if (it.state === "ready" && it.match?.employeeId && done?.(it.match.employeeId)) return { label: "Already saved", tone: "bg-slate-200 text-slate-700", group: "already" };
@@ -217,7 +218,26 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     if (!todo.length) return;
     setBusy(true);
     const seen = new Set(items.filter((x) => x.sha && x.state !== "selected").map((x) => x.sha));
+    // owner 18-12-2026: the same folder again → files already uploaded (and that person's report saved) are skipped
+    // before reading – fingerprints only, checked on the server in one call.
+    const shaOf = new Map<string, string>();
     for (const it of todo) {
+      try {
+        shaOf.set(it.key, it.sha || (await sha256(it.file)));
+      } catch {
+        /* read below shows the error */
+      }
+    }
+    const known = new Map((await getAlreadyUploadedFiles(campIds, station, Array.from(new Set(shaOf.values())))).map((r) => [r.sha, r.employeeId]));
+    for (const it of todo) {
+      const kSha = shaOf.get(it.key);
+      const who = kSha ? known.get(kSha) : undefined;
+      if (kSha && who && alreadyDone(who) && !seen.has(kSha)) {
+        seen.add(kSha);
+        patch(it.key, { sha: kSha, state: "already", chosen: who, progress: "", error: "" });
+        continue;
+      }
+      if (kSha && !it.sha) it.sha = kSha;
       try {
         patch(it.key, { state: "reading", progress: "Reading…", error: "" });
         const sha = it.sha || (await sha256(it.file));
@@ -432,6 +452,12 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
             <div className="font-bold text-[#002642] text-sm">4. Select reports (PDF / JPG / PNG, max 4 MB each)</div>
             <div className="text-[11px] text-slate-500">{items.length ? `${items.length} selected` : "Nothing is uploaded until you approve."}</div>
             <input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+          </label>
+          <label className="sm:w-48 border-2 border-dashed border-[#008C8C]/50 rounded-xl p-4 text-center cursor-pointer hover:bg-teal-50/40" title="Pick a whole folder – files already uploaded are skipped">
+            <Upload className="w-5 h-5 mx-auto text-[#008C8C]" />
+            <div className="font-bold text-[#002642] text-sm">…or select a folder</div>
+            <div className="text-[11px] text-slate-500">already uploaded = skipped</div>
+            <input type="file" multiple className="hidden" {...({ webkitdirectory: "", directory: "" } as Record<string, string>)} onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
           </label>
           <button onClick={analyze} disabled={busy || !toAnalyze || loadingPeople} className="px-5 py-3 rounded-xl bg-[#002642] text-white font-bold disabled:opacity-40 inline-flex items-center justify-center gap-2">
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />} 5. Analyze Reports{toAnalyze ? ` (${toAnalyze})` : ""}

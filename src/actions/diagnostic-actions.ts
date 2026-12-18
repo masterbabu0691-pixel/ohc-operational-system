@@ -1060,6 +1060,28 @@ export async function getBulkCandidates(campId: string, station: Station) {
 }
 
 /**
+ * Owner 18-12-2026: the same folder selected again → files already uploaded (same SHA-256 fingerprint, same station,
+ * these camps) are found BEFORE reading them. Returns fingerprint → employee only (no names); the screen skips a file
+ * only when that employee's report is also already saved (an interrupted upload is read and sent again).
+ */
+export async function getAlreadyUploadedFiles(campIds: string[], station: string, hashes: string[]) {
+  try {
+    const stn = await assertStation(station);
+    const camps = Array.from(new Set((campIds ?? []).map(String))).slice(0, 50);
+    const shas = Array.from(new Set((hashes ?? []).map(String).filter((h) => /^[0-9a-f]{64}$/.test(h)))).slice(0, 5000);
+    if (!camps.length || !shas.length) return [] as { sha: string; employeeId: string }[];
+    for (const c of camps) await requireStationRead(stn, c);
+    const rows = await db
+      .select({ sha: files.sha256, employeeId: files.employeeId })
+      .from(files)
+      .where(and(inArray(files.campId, camps), inArray(files.sha256, shas), eq(files.station, stn), eq(files.status, "ACTIVE"), inArray(files.kind, ["LAB_REPORT", "DIAGNOSTIC_REPORT"])));
+    return rows.filter((r): r is { sha: string; employeeId: string } => Boolean(r.employeeId));
+  } catch {
+    return [] as { sha: string; employeeId: string }[];
+  }
+}
+
+/**
  * Report for a test done on camp day whose result was never saved at the desk (owner 16-12-2026): creates the
  * result from the report (findings from the report or "As per attached report"), marks the desk done and, when
  * the test was not in the person's list, adds it as an extra test with the reason logged. Same desk permission
