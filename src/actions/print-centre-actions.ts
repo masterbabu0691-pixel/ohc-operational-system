@@ -5,7 +5,7 @@
 
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { doctorReviews, employees, reportPrints } from "@/db/schema";
+import { doctorReviews, employees, reportPrintAttempts, reportPrints } from "@/db/schema";
 import { clinicianDisplayName } from "@/lib/authz";
 import { PRINT_PARTS, type PrintPart } from "@/lib/combined-pdf";
 import { writeAudit } from "@/lib/audit";
@@ -25,7 +25,7 @@ export async function getPrintCentreOptions() {
   }
 }
 
-export type PrintStatus = "not_signed" | "pending" | "printed";
+export type PrintStatus = "not_signed" | "pending" | "downloaded" | "failed" | "printed";
 
 export async function getPrintCentreList(f: ReportFilters) {
   try {
@@ -39,7 +39,8 @@ export async function getPrintCentreList(f: ReportFilters) {
       select e.id, e.camp_id, e.uhid, e.emp_code, e.full_name, a.name as agency,
         to_char((coalesce(e.checked_in_at, e.samples_collected_at) at time zone 'UTC' at time zone 'Asia/Kolkata')::date, 'DD-MM-YYYY') as day,
         coalesce(r.is_signed, false) as signed, r.fitness_status, to_char(r.signed_at at time zone 'UTC' at time zone 'Asia/Kolkata', 'DD-MM-YYYY HH24:MI') as signed_at,
-        p.cnt, p.last_at, p.last_by, p.last_parts
+        p.cnt, p.last_at, p.last_by, p.last_parts,
+        d.status as dl_status, to_char(d.created_at at time zone 'UTC' at time zone 'Asia/Kolkata', 'DD-MM-YYYY HH24:MI') as dl_at, d.by_name as dl_by, d.reason as dl_reason
       from employees e
       left join agencies a on a.id = e.agency_id
       left join doctor_reviews r on r.employee_id = e.id
@@ -50,10 +51,14 @@ export async function getPrintCentreList(f: ReportFilters) {
           (select rp3.parts from report_prints rp3 where rp3.employee_id = e.id and rp3.camp_id = e.camp_id order by rp3.printed_at desc limit 1) as last_parts
         from report_prints rp where rp.employee_id = e.id and rp.camp_id = e.camp_id
       ) p on true
+      left join lateral (
+        select a.status, a.created_at, a.by_name, a.reason from report_print_attempts a
+        where a.employee_id = e.id and a.camp_id = e.camp_id order by a.created_at desc limit 1
+      ) d on true
       where ${employeeFilterSql(camps.map((c) => c.id), f)}
       order by e.camp_id, e.uhid
       limit 5000`);
-    type Raw = { id: string; camp_id: string; uhid: string; emp_code: string; full_name: string; agency: string | null; day: string | null; signed: boolean; fitness_status: string | null; signed_at: string | null; cnt: number | null; last_at: string | null; last_by: string | null; last_parts: string[] | null };
+    type Raw = { id: string; camp_id: string; uhid: string; emp_code: string; full_name: string; agency: string | null; day: string | null; signed: boolean; fitness_status: string | null; signed_at: string | null; cnt: number | null; last_at: string | null; last_by: string | null; last_parts: string[] | null; dl_status: string | null; dl_at: string | null; dl_by: string | null; dl_reason: string | null };
     const rows = (((res as unknown as { rows?: Raw[] }).rows ?? (res as unknown as Raw[])) as Raw[]).map((r) => ({
       employeeId: r.id,
       campId: r.camp_id,
@@ -70,7 +75,10 @@ export async function getPrintCentreList(f: ReportFilters) {
       lastPrintedAt: r.last_at ?? "",
       lastPrintedBy: r.last_by ?? "",
       lastParts: r.last_parts ?? [],
-      status: (!r.signed ? "not_signed" : Number(r.cnt ?? 0) > 0 ? "printed" : "pending") as PrintStatus,
+      downloadedAt: r.dl_at ?? "",
+      downloadedBy: r.dl_by ?? "",
+      failReason: r.dl_status === "FAILED" ? r.dl_reason ?? "" : "",
+      status: (!r.signed ? "not_signed" : Number(r.cnt ?? 0) > 0 ? "printed" : r.dl_status === "DOWNLOADED" ? "downloaded" : r.dl_status === "FAILED" ? "failed" : "pending") as PrintStatus,
     }));
     return { success: true as const, rows };
   } catch (err) {
@@ -113,6 +121,28 @@ export async function markReportSetsPrinted(sets: { campId: string; employeeIds:
   }
 }
 
+/** Owner 18-12-2026: remembers who went into a download (ZIP for the vendor) and who could not be built, so the
+ *  "Downloaded" (waiting for the vendor) and "Failed" (retry) tabs work. Nothing is marked printed here. */
+export async function recordReportDownloads(results: { campId: string; employeeId: string; ok: boolean; reason?: string }[], parts: string[], format: "zip" | "print" | "pdf") {
+  try {
+    const user = await requireUser(PRINT_CENTRE_ROLES);
+    const okParts = (parts ?? []).filter((p): p is PrintPart => (PRINT_PARTS as readonly string[]).includes(p));
+    const list = (results ?? []).filter((r) => r?.campId && r?.employeeId).slice(0, 5000);
+    if (!list.length) return { success: true as const, saved: 0 };
+    const camps = new Set((await visibleReportCamps(user)).map((c) => c.id));
+    if (list.some((r) => !camps.has(r.campId))) throw new ValidationError("One of these camps is not yours.");
+    const name = user.role === "PRINT_VENDOR" ? `${clinicianDisplayName(user)} (print vendor)` : clinicianDisplayName(user);
+    for (let i = 0; i < list.length; i += 500) {
+      await db.insert(reportPrintAttempts).values(list.slice(i, i + 500).map((r) => ({ id: `rpa_${nanoid(12)}`, employeeId: String(r.employeeId), campId: String(r.campId), status: r.ok ? "DOWNLOADED" : "FAILED", parts: okParts, format, reason: r.ok ? null : String(r.reason ?? "").slice(0, 300) || "Could not be built", byId: user.id, byName: name })));
+    }
+    const failed = list.filter((r) => !r.ok).length;
+    await writeAudit(user, { action: "REPORT_SETS_DOWNLOADED", entityType: "REPORT_PRINTS", entityId: Array.from(new Set(list.map((r) => r.campId))).join(","), newState: { downloaded: list.length - failed, failed, parts: okParts, format } });
+    return { success: true as const, saved: list.length };
+  } catch (err) {
+    return { success: false as const, error: toActionError(err) };
+  }
+}
+
 export async function resetPrintStatus(people: { employeeId: string; campId: string }[], reason: string) {
   try {
     const user = await requireUser(PRINT_CENTRE_STAFF_ROLES); // not the printing vendor
@@ -127,6 +157,8 @@ export async function resetPrintStatus(people: { employeeId: string; campId: str
       const before: unknown[] = [];
       for (const p of list) {
         const rows = await tx.delete(reportPrints).where(and(eq(reportPrints.employeeId, p.employeeId), eq(reportPrints.campId, p.campId))).returning();
+        // back to "Print pending" (not "Downloaded"): the download history goes too (kept in the audit log)
+        await tx.delete(reportPrintAttempts).where(and(eq(reportPrintAttempts.employeeId, p.employeeId), eq(reportPrintAttempts.campId, p.campId)));
         n += rows.length;
         before.push(...rows.map((r) => ({ employeeId: r.employeeId, campId: r.campId, parts: r.parts, by: r.printedByName, at: r.printedAt })));
       }

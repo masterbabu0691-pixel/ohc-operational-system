@@ -3,12 +3,12 @@
 // ECG → Vision → other desks) or only chosen parts (single page), many employees in one PDF; status shows who is
 // still "print pending". Filters like every report: client, camp or all camps, camp day from–to, search.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers, Download, Undo2, X } from "lucide-react";
-import { getPrintCentreList, getPrintCentreOptions, markReportSetsPrinted, resetPrintStatus } from "@/actions/print-centre-actions";
+import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers, Download, Undo2, X, PackageCheck, AlertTriangle } from "lucide-react";
+import { getPrintCentreList, getPrintCentreOptions, markReportSetsPrinted, recordReportDownloads, resetPrintStatus } from "@/actions/print-centre-actions";
 
 type Options = Awaited<ReturnType<typeof getPrintCentreOptions>>;
 type Row = Awaited<ReturnType<typeof getPrintCentreList>>["rows"][number];
-type Tab = "all" | "pending" | "printed" | "not_signed";
+type Tab = "all" | "pending" | "downloaded" | "failed" | "printed" | "not_signed";
 
 const PARTS: { key: string; label: string }[] = [
   { key: "summary", label: "Summary" },
@@ -65,11 +65,16 @@ export function PrintCentre() {
   const camps = useMemo(() => opts?.camps ?? [], [opts]);
   const clients = useMemo(() => Array.from(new Map(camps.map((c) => [c.clientId, c.client])).entries()).sort((a, b) => a[1].localeCompare(b[1])), [camps]);
   const all = useMemo(() => rows ?? [], [rows]);
-  const counts = useMemo(() => ({ all: all.length, pending: all.filter((r) => r.status === "pending").length, printed: all.filter((r) => r.status === "printed").length, not_signed: all.filter((r) => r.status === "not_signed").length }), [all]);
+  const counts = useMemo(() => {
+    const c: Record<Tab, number> = { all: all.length, pending: 0, downloaded: 0, failed: 0, printed: 0, not_signed: 0 };
+    for (const r of all) c[r.status as Tab]++;
+    return c;
+  }, [all]);
   const shown = useMemo(() => all.filter((r) => tab === "all" || r.status === tab), [all, tab]);
   const printable = shown.filter((r) => r.status !== "not_signed");
   const chosen = all.filter((r) => picked.has(r.employeeId) && r.status !== "not_signed");
   const chosenPrinted = chosen.filter((r) => r.status === "printed");
+  const chosenDownloaded = chosen.filter((r) => r.status === "downloaded");
   const multiCamp = new Set(all.map((r) => r.campId)).size > 1;
 
   const apply = () => setApplied({ clientId, campId, from, to, search });
@@ -167,13 +172,22 @@ export function PrintCentre() {
           } catch {
             people.forEach((r) => missing.push({ r, why: "File was damaged on the way – download again" }));
           }
+        } else if (people.length > 1) {
+          // owner 18-12-2026: a group that keeps failing is built one person at a time (small answers)
+          people.forEach((r) => jobs.push({ camp, people: [r] }));
+          continue;
         } else people.forEach((r) => missing.push({ r, why: error }));
         done += people.length;
         setProgress((p) => (p ? { ...p, done, note: `${files} PDF${files === 1 ? "" : "s"} ready${missing.length ? ` · ${missing.length} failed (will be listed)` : ""}` } : p));
       }
     };
-    await Promise.all(Array.from({ length: Math.min(ZIP_PARALLEL, jobs.length) }, work));
-    if (missing.length) all.file("_NOT_INCLUDED.txt", `These ${missing.length} report sets could not be built – they stay in "Print pending". Select them and download again.\r\n\r\n` + missing.map(({ r, why }) => [r.campFolder || r.camp, r.agency || "Direct Payroll", r.uhid, r.empCode, r.name, why].join(" | ")).join("\r\n"));
+    // workers keep going while split-up jobs are added; a finished worker restarts if new jobs appeared
+    let running: Promise<void>[] = [];
+    do {
+      running = Array.from({ length: Math.min(ZIP_PARALLEL, jobs.length) }, work);
+      await Promise.all(running);
+    } while (jobs.length);
+    if (missing.length) all.file("_NOT_INCLUDED.txt", `These ${missing.length} report sets could not be built – they are in the "Failed" tab of the Print Centre. Select them there and download again.\r\n\r\n` + missing.map(({ r, why }) => [r.campFolder || r.camp, r.agency || "Direct Payroll", r.uhid, r.empCode, r.name, why].join(" | ")).join("\r\n"));
     if (files) {
       const blob = await all.generateAsync({ type: "blob", compression: "STORE" });
       const url = URL.createObjectURL(blob);
@@ -184,8 +198,17 @@ export function PrintCentre() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 600000);
     }
-    setProgress((p) => (p ? { ...p, note: `Master ZIP with ${files} PDF${files === 1 ? "" : "s"} downloaded (camp → agency folders)${nothing ? ` · ${nothing} had nothing to print for the chosen parts` : ""}${missing.length ? ` · ${missing.length} could not be built – listed in _NOT_INCLUDED.txt, still in Print pending` : ""}.` } : p));
-    if (files) await confirmPrinted(included, partList, "zip");
+    setProgress((p) => (p ? { ...p, note: `Master ZIP with ${files} PDF${files === 1 ? "" : "s"} downloaded (camp → agency folders) – they are in the "Downloaded" tab; when the vendor has printed, select them → "Mark as printed"${nothing ? ` · ${nothing} had nothing to print for the chosen parts` : ""}${missing.length ? ` · ${missing.length} could not be built – see the "Failed" tab (select → Download ZIP again)` : ""}.` } : p));
+    // owner 18-12-2026: a ZIP is for the printing vendor – nothing is printed yet, so no "Printed OK?" question. The
+    // people go to "Downloaded" (one click "Mark as printed" when the vendor confirms) and failures to "Failed".
+    const results = [
+      ...Array.from(included.entries()).flatMap(([campId, ids]) => ids.map((employeeId) => ({ campId, employeeId, ok: true }))),
+      ...missing.map(({ r, why }) => ({ campId: r.campId, employeeId: r.employeeId, ok: false, reason: why })),
+    ];
+    if (results.length) {
+      const rr = await recordReportDownloads(results, partList, "zip");
+      if (!rr.success) setProgress((p) => (p ? { ...p, note: `${p.note} (Downloaded / Failed lists not saved: ${rr.error})` } : p));
+    }
     await load();
   };
 
@@ -242,9 +265,24 @@ export function PrintCentre() {
     await load();
   };
 
+  /** Owner 18-12-2026: the vendor confirmed the downloaded sets are printed → one click moves them to Printed. */
+  const markDownloadedPrinted = async () => {
+    if (!chosenDownloaded.length) return;
+    if (!window.confirm(`Has the printing vendor printed these ${chosenDownloaded.length} report set${chosenDownloaded.length === 1 ? "" : "s"}?\n\nOK = move them to "Printed" (your name and the time are recorded).`)) return;
+    const byCamp = new Map<string, string[]>();
+    chosenDownloaded.forEach((r) => byCamp.set(r.campId, [...(byCamp.get(r.campId) ?? []), r.employeeId]));
+    const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
+    const r = await markReportSetsPrinted(Array.from(byCamp.entries()).map(([campId, employeeIds]) => ({ campId, employeeIds })), partList.length ? partList : PARTS.map((p) => p.key), "zip");
+    setProgress({ done: 0, total: 0, note: r.success ? `${r.marked} moved to Printed.` : `Not marked: ${r.error}` });
+    if (r.success) setPicked(new Set());
+    await load();
+  };
+
   const sel = "px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm";
   const tabs: { key: Tab; label: string; icon: React.ReactNode; tone: string }[] = [
     { key: "pending", label: "Print pending", icon: <Clock className="w-4 h-4" />, tone: "text-amber-700 border-amber-300 bg-amber-50" },
+    { key: "downloaded", label: "Downloaded (at vendor)", icon: <PackageCheck className="w-4 h-4" />, tone: "text-sky-700 border-sky-300 bg-sky-50" },
+    { key: "failed", label: "Failed – retry", icon: <AlertTriangle className="w-4 h-4" />, tone: "text-rose-700 border-rose-300 bg-rose-50" },
     { key: "printed", label: "Printed", icon: <CheckCircle2 className="w-4 h-4" />, tone: "text-emerald-700 border-emerald-300 bg-emerald-50" },
     { key: "not_signed", label: "Not signed yet", icon: <FileWarning className="w-4 h-4" />, tone: "text-slate-700 border-slate-300 bg-slate-50" },
     { key: "all", label: "All", icon: <Layers className="w-4 h-4" />, tone: "text-[#002642] border-slate-300 bg-white" },
@@ -289,7 +327,7 @@ export function PrintCentre() {
         <button onClick={apply} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Apply</button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         {tabs.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`text-left border rounded-xl px-3 py-2 ${t.tone} ${tab === t.key ? "ring-2 ring-[#002642]/30" : "opacity-80 hover:opacity-100"}`}>
             <div className="flex items-center gap-1.5 text-xs font-bold">{t.icon}{t.label}</div>
@@ -317,6 +355,11 @@ export function PrintCentre() {
           <button onClick={() => printRows(chosen, "download")} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Save as PDF (soft copy)">
             <Download className="w-4 h-4" /> Download ZIP ({chosen.length})
           </button>
+          {chosenDownloaded.length > 0 && (
+            <button onClick={markDownloadedPrinted} className="px-4 py-2 rounded-xl bg-sky-700 text-white text-sm font-bold inline-flex items-center gap-1.5" title="The vendor has printed them – move to Printed">
+              <CheckCircle2 className="w-4 h-4" /> Mark as printed ({chosenDownloaded.length})
+            </button>
+          )}
           {chosenPrinted.length > 0 && !opts?.isVendor && (
             <button onClick={() => { setResetFor(chosenPrinted); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-amber-300 text-amber-800 text-sm font-bold inline-flex items-center gap-1.5" title="Back to print pending – asks the reason">
               <Undo2 className="w-4 h-4" /> Remove from printed ({chosenPrinted.length})
@@ -369,6 +412,10 @@ export function PrintCentre() {
                   <td>
                     {r.status === "printed" ? (
                       <span className="text-emerald-700" title={`Last: ${r.lastParts.join(", ")}`}>Printed{r.printCount > 1 ? ` ×${r.printCount}` : ""} · {r.lastPrintedAt} · {r.lastPrintedBy}</span>
+                    ) : r.status === "downloaded" ? (
+                      <span className="text-sky-700 font-semibold">Downloaded · {r.downloadedAt} · {r.downloadedBy}</span>
+                    ) : r.status === "failed" ? (
+                      <span className="text-rose-700 font-semibold" title={r.failReason}>Failed · {r.failReason}</span>
                     ) : r.status === "pending" ? (
                       <span className="text-amber-700 font-semibold">Print pending</span>
                     ) : (

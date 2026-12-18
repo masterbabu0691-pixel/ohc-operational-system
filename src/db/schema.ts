@@ -1012,6 +1012,24 @@ export const reportPrints = pgTable(
   (t) => [index("report_prints_camp_idx").on(t.campId, t.employeeId)],
 );
 
+// 0037 (owner 18-12-2026): Print Centre downloaded (for the vendor) / failed history → "Downloaded" and "Failed" tabs.
+export const reportPrintAttempts = pgTable(
+  "report_print_attempts",
+  {
+    id: text("id").primaryKey(),
+    employeeId: text("employee_id").references(() => employees.id).notNull(),
+    campId: text("camp_id").references(() => camps.id).notNull(),
+    status: text("status").notNull(), // DOWNLOADED | FAILED
+    parts: jsonb("parts").$type<string[]>().default([]).notNull(),
+    format: text("format"),
+    reason: text("reason"),
+    byId: text("by_id").notNull(),
+    byName: text("by_name").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [index("report_print_attempts_camp_idx").on(t.campId, t.employeeId, t.createdAt)],
+);
+
 // 0036 (owner 17-12-2026): hard-copy lab report handover – delivery batches and scanned receipts.
 export const labReportBatches = pgTable(
   "lab_report_batches",
