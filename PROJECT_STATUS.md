@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 17-12-2026 21:00 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `c577f3c` (Vercel deploy confirmed 17-12 21:00) · database at migration **0036** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 10:15 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` (18-12 10:15 push: master ZIP) · database at migration **0036** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -236,3 +236,8 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - Guide: D:/Vyora-Guides/LAB_REPORT_HANDOVER.md
 - Live backup tool: use LIVE_DATABASE_URL from .env.golive via a temporary scratchpad settings file (deleted after) – .env.local login is refused now.
 - Demo D:/ohc-manual-test on `50faf14` (= live code), demo DB has 0036. Next: owner approval of audit fixes; header & footer settings per document.
+
+## 18-12 10:15 – Print Centre master ZIP (owner PUSH)
+- ZIP stopped after 10–20 files: one slow / dropped request (10 people each, one after another) aborted the whole download and lost everything. Now 4 people per request, 3 at once, each retried twice; whatever finished is saved; failures listed in _NOT_INCLUDED.txt (stay Print pending). Print mode retried too.
+- One master ZIP: folder "camp name - location" → folder per agency → one PDF per employee; file named after the camp (or N_camps). After download "Printed OK?" → Printed tab as before.
+- Backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-18T04-40-35.ndjson.gz (no DB change). Tests: unit 598, demo ZIP 10/10 (40 people, 2 camps, one request dropped on purpose → retried).
