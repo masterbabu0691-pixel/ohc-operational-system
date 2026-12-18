@@ -1,8 +1,9 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 18-12-2026 19:25 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 18-12-2026 19:50 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
+- **18-12 end of day:** LIVE `889f1a6`, DB **0038** (lab not processed, specialist only for done tests, Reports as attached – X-ray Atladra, sign-not-done ON all clients, print Downloaded/Failed/Undo, bulk skip/folder). System map: D:/Vyora-Reports/Vyora_OHC_system_map_2026-12-18.png. Waiting for owner: P0 cost fixes, camp laptop rebuild, full regression, P1 sign-off speed.
 - 18-12: Neon quota hit → owner bought **Neon Launch + Vercel Pro**, live back. Audit D:/Vyora-Audits/RESOURCE_CONSUMPTION_AUDIT.md P0 fixes still await approval (keeps the bill small). Bulk upload skips already-uploaded files (LIVE 18-12 16:20).
 - **Live backup:** `node scripts/ops/db-backup.mjs <temp file with DATABASE_URL = LIVE_DATABASE_URL from .env.golive> D:Vyora-Backups --allow-live` (temp file in scratchpad, delete after; .env.local login is refused).
 - **Open:** Final Review concurrency audit fixes await owner approval (D:/Vyora-Audits/FINAL_REVIEW_CONCURRENCY_AUDIT.md); header & footer settings per document not started.

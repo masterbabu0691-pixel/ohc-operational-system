@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 19:25 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 19:50 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `889f1a6` (deploy confirmed) · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -279,3 +279,10 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - All camps: blood / urine collected (phlebotomy tick) = lab done → each lab test needs its result or "Not processed" (per test / whole lab, reason; Super Admin + users given right "Mark lab not processed"; prints blank; audit LAB_NOT_PROCESSED_MARKED / CLEARED). Not collected = not attended → blank. Also catches partly missing labs (e.g. Zinc). Buttons: "Lab pending (n)" on Office Doctor Sign-Off + lab desk. Coverage box shows "not processed".
 - Specialist sign-off required only for tests that were DONE (PFT in package but not attended no longer waits for CIH – owner screenshot UHID 000791).
 - Migration **0038** lab_not_processed. Backup vyora-backup-neondb-2026-12-18T13-49-34 → 0038 live → pushed. Demo 8/8, unit 614.
+
+## 18-12 19:50 – System map + open items (end of day)
+- System map with health per module + cost hotspots + plan: D:/Vyora-Reports/Vyora_OHC_system_map_2026-12-18.png
+- Today's local reports (real names – internal): D:/Vyora-Reports/Atladra_tests_vs_done_2026-12-18.xlsx, Atladra_lab_pending_handover_2026-12-18.xlsx.
+- Atladra now: PFT clean (63, all report + CIH); X-ray "Reports as attached" ON (48 with vendor); ~26 lab "sample collected, result pending" → upload or Not processed; 6 bulk-upload conflicts.
+- OPEN (need owner OK): P0 cost fixes (RESOURCE_CONSUMPTION_AUDIT.md), rebuild camp laptop package (still v1.1.0-41), full 391-step regression on today's code, P1 sign-off speed (indexes, load once, claim patient), PDF cache, automatic daily backup + usage alerts, header & footer settings.
+- Backups today (all in D:/Vyora-Backups): 04-40-35, 05-27-35, 05-52-30 (05-47-50 / 05-51-00 are broken half-files), 10-46-34, 11-20-31, 11-28-03, 12-31-22, 12-47-54, 13-49-34.
