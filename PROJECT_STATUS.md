@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 17:15 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 18:20 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -268,3 +268,9 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 ## 18-12 17:15 – "Sign with tests not done" ON for all clients (owner)
 - Real-world rule: checked-in people who skip stations are still signed; skipped tests print blank. Live: switch ON for all 4 clients (backup vyora-backup-neondb-2026-12-18T11-28-03, audit CLIENT_SIGN_NOT_DONE_ALL_ON). New clients ON by default: branch feature/sign-not-done-default (e592fac) – push pending.
 - Never-checked-in people are not signed – "Not attended" list (Coordinator / HR). Still blocking (correct): report file missing, specialist not signed, sample taken but no lab result.
+
+## 18-12 18:20 – Atladra PFT clean-up + "Reports as attached" (owner PUSH)
+- PFT at Atladra: the combined PFR+PFT desk (05-12 06:35–09:23, PFR desk split 09:31) saved PFT results for PFR-only people. Owner: all PFT reports we have are uploaded, the rest not done → 41 PFT results without spirometry values removed (backup 12-31-22, audit DIAGNOSTIC_RESULT_REMOVED). Now 63 PFT, all with report + CIH signed (41 recommended + 22 extras kept for the client).
+- "Reports as attached": Super Admin switch per camp + test on Office Doctor Sign-Off (X-ray / PFT / Audio / ECG). The doctor signs while the vendor report is pending; summary says "Reports as attached" (unchanged after the report arrives); reports attached later via bulk upload / desk; not-normal late reports flagged → doctor "Reviewed". Settings key signoff.report_follows.v1 (no schema change). Demo 10/11 (1 = test assumption), unit 609.
+- New clients: "sign with tests not done" ON by default.
+- Backup vyora-backup-neondb-2026-12-18T12-47-54 → pushed → Atladra X-ray switched ON.
