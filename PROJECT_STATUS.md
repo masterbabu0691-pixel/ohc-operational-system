@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 17:00 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 17:15 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -264,3 +264,7 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 ## 18-12 17:00 – Atladra sign-off blockers (LIVE data fix, owner option 2)
 - 232 "Reports pending" = checked-in unsigned. Silox client switch "Final sign-off allowed when a test was not done" is OFF (owner to turn ON in Clients). After that ~105 still real: 86 X-ray/PFT report files not attached (bulk upload was Pathology only), 43 PFT waiting for CIH, 26 lab sample taken but no lab result.
 - 2 stray PFT results (template text only, no file, PFT not in package; saved by the PFT technician 05-12) → removed on live (UHID 000004, 000044); full rows in audit_logs DIAGNOSTIC_RESULT_REMOVED. Backup vyora-backup-neondb-2026-12-18T11-20-31 first.
+
+## 18-12 17:15 – "Sign with tests not done" ON for all clients (owner)
+- Real-world rule: checked-in people who skip stations are still signed; skipped tests print blank. Live: switch ON for all 4 clients (backup vyora-backup-neondb-2026-12-18T11-28-03, audit CLIENT_SIGN_NOT_DONE_ALL_ON). New clients ON by default: branch feature/sign-not-done-default (e592fac) – push pending.
+- Never-checked-in people are not signed – "Not attended" list (Coordinator / HR). Still blocking (correct): report file missing, specialist not signed, sample taken but no lab result.
