@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 12:40 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 16:20 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -254,3 +254,9 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 ## 18-12 12:40 – LIVE NEON QUOTA EXHAUSTED → resource audit (no code change)
 - Live Neon: "project has exceeded the quota" → logins / data down. Vercel still serving (near limits, Usage screenshot needed).
 - Owner ordered audit only: D:/Vyora-Audits/RESOURCE_CONSUMPTION_AUDIT.md – causes: 8-s polling with no idle stop, camp-server notice polls hidden tabs every 60 s, camp laptop logins every 5 min / splits every 1 min, print sets re-render every summary via cloud Chrome (no cache, lost answers rebuilt), no index on diagnostic_records. P0–P3 plan waiting for approval; no paid upgrade before optimization.
+
+## 18-12 16:20 – Neon Launch + Vercel Pro bought; bulk upload skips already-uploaded (owner PUSH)
+- Owner bought Neon Launch + Vercel Pro (~15:00): live DB answers again, same database, no data lost (1,794 employees, 268 signed). Atladra re-download after the fix: 251/251 Downloaded, 0 failed. Owner to set Neon scale-to-zero 5 min + 0.25–1 CU, Vercel spend limit.
+- Bulk Report Upload: "…or select a folder"; files already uploaded (same SHA-256, same station, these camps) whose report is saved → "Already uploaded – skipped" before reading; interrupted uploads are read and sent again. Demo 8/8, unit 601.
+- Backup D:/Vyora-Backups/vyora-backup-neondb-2026-12-18T10-46-34.ndjson.gz (no DB change) → pushed.
+- Still waiting: approval of RESOURCE_CONSUMPTION_AUDIT.md P0 fixes (polling idle stop etc.).
