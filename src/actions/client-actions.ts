@@ -169,7 +169,8 @@ export async function createClientWithPackage(formData: {
       totalStrength: formData.totalStrength?.trim() || null,
       campMonth: formData.campMonth?.trim() || null,
       hideJudgementOnReports: Boolean(formData.hideJudgementOnReports),
-      signWithTestsNotDone: Boolean(formData.signWithTestsNotDone),
+      // owner 18-12-2026: ON unless the Super Admin switches it off for this client
+      signWithTestsNotDone: formData.signWithTestsNotDone === undefined ? true : Boolean(formData.signWithTestsNotDone),
       hideClientNameOnReports: Boolean(formData.hideClientNameOnReports),
       hideAgencyNameOnReports: Boolean(formData.hideAgencyNameOnReports),
       showFitnessInStamp: Boolean(formData.showFitnessInStamp),

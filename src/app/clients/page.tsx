@@ -130,7 +130,8 @@ export default function ClientsPage() {
   const [totalStrength, setTotalStrength] = useState("101-250");
   const [campMonth, setCampMonth] = useState(CAMP_MONTHS[new Date().getMonth()]);
   const [hideJudgement, setHideJudgement] = useState(false);
-  const [signNotDone, setSignNotDone] = useState(false);
+  // owner 18-12-2026: ON by default – people who skip a station are still signed (that test prints blank)
+  const [signNotDone, setSignNotDone] = useState(true);
   const [hideClientName, setHideClientName] = useState(false);
   const [hideAgencyName, setHideAgencyName] = useState(false);
   const [fitnessInStamp, setFitnessInStamp] = useState(false);
@@ -225,7 +226,7 @@ export default function ClientsPage() {
     setTotalStrength("101-250");
     setCampMonth(CAMP_MONTHS[new Date().getMonth()]);
     setHideJudgement(false);
-    setSignNotDone(false);
+    setSignNotDone(true);
     setHideClientName(false);
     setHideAgencyName(false);
     setFitnessInStamp(false);
