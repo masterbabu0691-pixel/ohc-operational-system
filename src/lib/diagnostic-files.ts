@@ -9,6 +9,7 @@ import { db, type Tx } from "@/db";
 import { diagnosticRecords, doctorReviews, files } from "@/db/schema";
 import { ValidationError } from "@/lib/action-errors";
 import { isSignedReportReopenedSince } from "@/lib/signed-records";
+import { reportFollowsStations } from "@/lib/report-follows";
 
 /** True when the employee's final review is signed and has not been reopened by a Super Admin. */
 export async function isFinalReviewLocked(employeeId: string): Promise<boolean> {
@@ -32,8 +33,10 @@ export async function pendingReportStations(employeeId: string, campId: string):
     .orderBy(desc(diagnosticRecords.createdAt));
   const latest = new Map<string, string>();
   for (const r of rows) if (!latest.has(r.station)) latest.set(r.station, r.reportStatus);
+  // owner 18-12-2026: a report the Super Admin allowed to follow after sign-off ("Reports as attached") is not pending
+  const follows = await reportFollowsStations(campId);
   return Array.from(latest.entries())
-    .filter(([, s]) => s === "REPORT_PENDING")
+    .filter(([st, s]) => s === "REPORT_PENDING" && !follows.has(st))
     .map(([st]) => st);
 }
 

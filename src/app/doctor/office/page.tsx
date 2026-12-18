@@ -8,6 +8,7 @@ import { getSignOffQueue } from "@/actions/doctor-actions";
 import { getMySignature } from "@/actions/signature-actions";
 import { MySignatureDialog } from "@/components/doctor/MySignatureDialog";
 import { OneClickSignPanel } from "@/components/doctor/OneClickSignPanel";
+import { ReportFollowsButton } from "@/components/doctor/ReportFollowsPanel";
 import { getSignOffWaiting } from "@/actions/signoff-bulk-actions";
 import { submitOfficeDoctorReview, requestCorrectionUnlock } from "@/actions/clinical-actions";
 import {
@@ -924,6 +925,7 @@ export default function OfficeDoctorPortal() {
               Sign normal reports
             </button>
           )}
+          {selectedCampId && isDesktop && <ReportFollowsButton key={selectedCampId} campId={selectedCampId} />}
         </div>
         <div className="flex items-center gap-1.5 text-[11px]">
           <button type="button" onClick={() => goStep(-1)} className="px-2 py-1 border rounded-lg" title="Previous patient (↑)">◀</button>
