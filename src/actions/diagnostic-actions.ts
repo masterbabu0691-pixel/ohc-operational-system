@@ -2,6 +2,7 @@
 "use server";
 
 import { markOnlineEdits } from "@/lib/online-edits";
+import { looksAbnormal, reportFollowsStations } from "@/lib/report-follows";
 import { assertKnownStation, loadDesk } from "@/lib/desk-store";
 import { evaluateDeskValues } from "@/lib/desks";
 import { db, withTransaction } from "@/db";
@@ -1195,17 +1196,22 @@ export async function getStationRecord(
   }
 }
 
-async function loadRecordForChange(recordId: string) {
+async function loadRecordForChange(recordId: string, opts?: { attachPending?: boolean }) {
   const rec = (await db.select().from(diagnosticRecords).where(eq(diagnosticRecords.id, recordId)).limit(1))[0];
   if (!rec) throw new ValidationError("Result not found.");
   const stn = await assertDiagnosticDesk(rec.station);
   // Same desk role or coordinator (owner decision 25-11-2026).
   const { user } = await requireStationWrite(stn, rec.campId);
   await assertEmployeeInCamp(user, rec.employeeId, rec.campId);
+  let afterSignoff = false;
   if (await isFinalReviewLocked(rec.employeeId)) {
-    throw new ValidationError("The final report is already signed. A Super Admin must reopen it before files can change.");
+    // owner 18-12-2026: the vendor report the Super Admin allowed to follow ("Reports as attached") may still be
+    // attached to its pending result after the sign-off – nothing else changes.
+    const follows = opts?.attachPending && rec.reportStatus === "REPORT_PENDING" ? await reportFollowsStations(rec.campId) : new Set<string>();
+    if (!follows.has(rec.station)) throw new ValidationError("The final report is already signed. A Super Admin must reopen it before files can change.");
+    afterSignoff = true;
   }
-  return { rec, user, stn };
+  return { rec, user, stn, afterSignoff };
 }
 
 /** Attach the report file(s) and findings to a test that was marked "done, report later". */
@@ -1222,7 +1228,7 @@ export async function attachDiagnosticReport(params: {
   identityConfirmed?: boolean;
 }) {
   try {
-    const { rec, user, stn } = await loadRecordForChange(params.recordId);
+    const { rec, user, stn, afterSignoff } = await loadRecordForChange(params.recordId, { attachPending: true });
     if (rec.reportStatus !== "REPORT_PENDING") throw new ValidationError("This result already has its report.");
     const identityNote = identityNoteAfterCheck(user, params.identityMismatch, params.identityMismatchNote, params.identityConfirmed);
     if (!params.fileIds?.length) throw new ValidationError("Attach at least one report file or photo.");
@@ -1242,13 +1248,18 @@ export async function attachDiagnosticReport(params: {
           capturedAfterCamp: true,
           templateFields: TEMPLATE_STATIONS.has(stn) ? cleanTemplateFields(stn as TemplateDesk, params.templateFields) : [],
           ...(params.identityMismatch ? { identityMismatch: true, identityMismatchNote: identityNote } : {}),
+          // attached after the sign-off: the summary keeps "Reports as attached"; a report that does not look normal
+          // is flagged for the Office Doctor to review
+          ...(afterSignoff
+            ? { structuredData: { ...((rec.structuredData ?? {}) as Record<string, unknown>), attachedAfterSignoff: true, attachedAfterSignoffAt: new Date().toISOString(), needsDoctorReview: Boolean(params.isAbnormal) || looksAbnormal(findings) } }
+            : {}),
           updatedAt: new Date(),
         })
         .where(eq(diagnosticRecords.id, rec.id));
     });
 
     await writeAudit(user, {
-      action: "DIAGNOSTIC_REPORT_ATTACHED",
+      action: afterSignoff ? "REPORT_ATTACHED_AFTER_SIGNOFF" : "DIAGNOSTIC_REPORT_ATTACHED",
       entityType: "DIAGNOSTIC_RECORD",
       entityId: rec.id,
       previousState: { reportStatus: rec.reportStatus, findingsSummary: rec.findingsSummary },

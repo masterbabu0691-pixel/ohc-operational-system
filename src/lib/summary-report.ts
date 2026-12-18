@@ -19,6 +19,7 @@ import { getStorage } from "@/lib/storage";
 import { files } from "@/db/schema";
 
 import { visitTests } from "@/lib/visit-tests";
+import { REPORT_FOLLOWS_TEXT, reportFollowsStations } from "@/lib/report-follows";
 export interface SummaryRow {
   label: string;
   value: string;
@@ -144,6 +145,7 @@ async function signatureDataUrl(fileId: string | null | undefined, cache?: Map<s
  * The caller must already have checked camp access.
  */
 export async function buildSummaries(campId: string, opts: { employeeIds?: string[]; signedOnly?: boolean }): Promise<SummaryData[]> {
+  const follows = await reportFollowsStations(campId);
   const camp = (
     await db
       .select({
@@ -378,7 +380,14 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         const r = latest.get(d.station);
         return {
           label: nm(d.station),
-          value: !r ? "Not done" : r.reportStatus === "REPORT_PENDING" ? "Report pending" : r.findingsSummary || "–",
+          // owner 18-12-2026: report allowed to follow after sign-off → "Reports as attached" (stays the same after it arrives)
+          value: !r
+            ? "Not done"
+            : (r.reportStatus === "REPORT_PENDING" && follows.has(d.station)) || (r.structuredData as Record<string, unknown> | null)?.attachedAfterSignoff === true
+              ? REPORT_FOLLOWS_TEXT
+              : r.reportStatus === "REPORT_PENDING"
+                ? "Report pending"
+                : r.findingsSummary || "–",
           abnormal: Boolean(r?.isAbnormal),
         };
       }).concat(deskRows.map((x) => ({ label: x.desk.name, value: x.value, abnormal: x.abnormal }))),

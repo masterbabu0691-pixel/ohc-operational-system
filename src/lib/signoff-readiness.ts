@@ -14,6 +14,7 @@ import { visitTests } from "@/lib/visit-tests";
 import { SIGNOFF_CONFIG_KEY, checkForOneClick, normalizeSignoffConfig, type SignoffCheck, type SignoffConfig } from "@/lib/signoff-check";
 import { TEMPLATE_DESKS, TEMPLATE_SETTING_KEY, mergeTemplates } from "@/lib/templates";
 import { stationLabeller } from "@/lib/report-scope";
+import { reportFollowsStations } from "@/lib/report-follows";
 
 export async function loadSignoffConfig(): Promise<SignoffConfig> {
   const row = (await db.select({ value: systemSettings.value }).from(systemSettings).where(eq(systemSettings.key, SIGNOFF_CONFIG_KEY)).limit(1))[0];
@@ -53,11 +54,12 @@ export async function pendingReportsByEmployee(campId: string, ids: string[]): P
     .where(and(eq(diagnosticRecords.campId, campId), inArray(diagnosticRecords.employeeId, ids)))
     .orderBy(desc(diagnosticRecords.createdAt));
   const seen = new Set<string>();
+  const follows = await reportFollowsStations(campId);
   for (const r of rows) {
     const k = `${r.e}|${r.st}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    if (r.rs === "REPORT_PENDING") out.set(r.e, [...(out.get(r.e) ?? []), r.st as string]);
+    if (r.rs === "REPORT_PENDING" && !follows.has(r.st as string)) out.set(r.e, [...(out.get(r.e) ?? []), r.st as string]);
   }
   return out;
 }
