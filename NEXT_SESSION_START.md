@@ -1,6 +1,6 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 18-12-2026 16:20 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 18-12-2026 19:25 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
 - 18-12: Neon quota hit → owner bought **Neon Launch + Vercel Pro**, live back. Audit D:/Vyora-Audits/RESOURCE_CONSUMPTION_AUDIT.md P0 fixes still await approval (keeps the bill small). Bulk upload skips already-uploaded files (LIVE 18-12 16:20).

@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 18:20 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0037** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 18-12-2026 19:25 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `d5b85a0` (18-12 11:05, deploy confirmed) · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
@@ -274,3 +274,8 @@ Branches: OHC `feature/crm-billing-link` (not pushed). CRM `D:yora-careos` comm
 - "Reports as attached": Super Admin switch per camp + test on Office Doctor Sign-Off (X-ray / PFT / Audio / ECG). The doctor signs while the vendor report is pending; summary says "Reports as attached" (unchanged after the report arrives); reports attached later via bulk upload / desk; not-normal late reports flagged → doctor "Reviewed". Settings key signoff.report_follows.v1 (no schema change). Demo 10/11 (1 = test assumption), unit 609.
 - New clients: "sign with tests not done" ON by default.
 - Backup vyora-backup-neondb-2026-12-18T12-47-54 → pushed → Atladra X-ray switched ON.
+
+## 18-12 19:25 – Lab "sample collected = done" + Not processed + specialist only for done tests (owner PUSH)
+- All camps: blood / urine collected (phlebotomy tick) = lab done → each lab test needs its result or "Not processed" (per test / whole lab, reason; Super Admin + users given right "Mark lab not processed"; prints blank; audit LAB_NOT_PROCESSED_MARKED / CLEARED). Not collected = not attended → blank. Also catches partly missing labs (e.g. Zinc). Buttons: "Lab pending (n)" on Office Doctor Sign-Off + lab desk. Coverage box shows "not processed".
+- Specialist sign-off required only for tests that were DONE (PFT in package but not attended no longer waits for CIH – owner screenshot UHID 000791).
+- Migration **0038** lab_not_processed. Backup vyora-backup-neondb-2026-12-18T13-49-34 → 0038 live → pushed. Demo 8/8, unit 614.
