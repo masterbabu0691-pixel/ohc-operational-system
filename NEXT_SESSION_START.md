@@ -1,8 +1,12 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 18-12-2026 19:50 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 19-12-2026 18:45 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
+- **19-12 end of day:** LIVE OHC `main` @ `69ad589` (code 87c64aa), DB **0038**. CRM live `027108a` + CRM migration 20261219000000 (CRM backup `D:/Vyora-Backups/vyora-crm-backup-2026-12-19T12-46-02.json.gz`). P0 cost fixes LIVE (7672d9b, backup 09-59-28).
+- **Quotation billing LIVE 19-12:** one invoice per camp in the company name with agency sections + "Paid by <company>" section (e.g. Zinc); done = charged, not done = not charged; package full rate if any part done, Admin/SA waiver per person with reason; list rate / discount / quoted; optional camp-own quotation; "Re-work with current rates" on drafts. Billing setup = Super Admin + Admin only. **Owner will enter the real company quotation later** (CRM → Clients → company → Billing) – no invoices until then. Never store quotation rates in memory.
+- **Open from 19-12:** Lab "Not processed" – 15 kit numbers from owner: only 397518474(FL) = AMAE015 found, 14 not in the system → waiting for emp codes/UHIDs (first 4 Insufficient, next 4 Clotted, rest Insufficient). Nothing marked; backup before marking.
+- Live CRM DB tools (scratchpad, .env parsed never sourced, refuse unless ep-sweet-queen): crm-neon-backup.mjs, crm-neon-check.mjs, crm-migrate-deploy.mjs [status|deploy]. CRM integration tests only on local PG :5499.
 - **18-12 end of day:** LIVE `889f1a6`, DB **0038** (lab not processed, specialist only for done tests, Reports as attached – X-ray Atladra, sign-not-done ON all clients, print Downloaded/Failed/Undo, bulk skip/folder). System map: D:/Vyora-Reports/Vyora_OHC_system_map_2026-12-18.png. Waiting for owner: P0 cost fixes, camp laptop rebuild, full regression, P1 sign-off speed.
 - 18-12: Neon quota hit → owner bought **Neon Launch + Vercel Pro**, live back. Audit D:/Vyora-Audits/RESOURCE_CONSUMPTION_AUDIT.md P0 fixes still await approval (keeps the bill small). Bulk upload skips already-uploaded files (LIVE 18-12 16:20).
 - **Live backup:** `node scripts/ops/db-backup.mjs <temp file with DATABASE_URL = LIVE_DATABASE_URL from .env.golive> D:Vyora-Backups --allow-live` (temp file in scratchpad, delete after; .env.local login is refused).
@@ -25,6 +29,7 @@ Local run: embedded PG :5499 (scratchpad crmdb), `node crm.mjs start` (:3100, ad
 - **Print centre** (/print-centre): sets Summary → Lab → PFT → Audio → X-ray → ECG → Vision → other desks or single parts, many in one PDF; Print pending / Printed / Not signed; staff only.
 
 ## First thing next session
+- (19-12) Ask: real quotation entered in CRM Billing? Help check the first camp invoice (preview → "Check before issuing" → draft). Ask for the 14 lab kit emp codes.
 0. Build header & footer settings per document (image or text+logo; one design for all clients) – owner asked 17-12.
 1. Ask how the live check went: one-click sign-off counts, minor flags chosen, print centre (print pending), phone/PC slip printing with Print directly ON.
 2. Atladra: decision on the 100 held vision records; specialist sign-offs, then one-click office sign-off and print sets.
