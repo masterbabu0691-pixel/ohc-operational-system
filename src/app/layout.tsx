@@ -5,6 +5,7 @@ import localFont from "next/font/local";
 import "@/app/globals.css";
 import { SessionChip } from "@/components/layout/SessionChip";
 import { SaveQueueBar } from "@/components/layout/SaveQueueBar";
+import { LivePausedBanner } from "@/components/layout/LivePausedBanner";
 import { LabReadingProvider } from "@/components/lab/LabReadingProvider";
 
 const geistSans = localFont({
@@ -43,7 +44,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    // owner 19-12-2026: pages served by the camp laptop are marked – their live lists never pause (no cloud cost)
+    <html lang="en" data-camp-server={process.env.CAMP_SERVER === "1" ? "1" : undefined}>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased bg-slate-50`}>
         {/* Upper bar removed - only your left sidebar is active */}
         {/* Lab report reading continues on every page (and resumes after reopening the app). */}
@@ -52,6 +54,7 @@ export default function RootLayout({
           <SessionChip />
           {children}
           <SaveQueueBar />
+          <LivePausedBanner />
         </LabReadingProvider>
       </body>
     </html>

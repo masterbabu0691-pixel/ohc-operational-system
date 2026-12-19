@@ -90,7 +90,7 @@ export async function sendCampDataNow() {
   try {
     onlyCampServer();
     await requireUser(COORD);
-    const r = await syncNow();
+    const r = await syncNow({ forceLogins: true }); // owner 19-12-2026: "Send now" also refreshes staff logins at once
     return r.ok ? { success: true as const, sent: r.sent } : { success: false as const, error: r.error || "Not sent.", sent: r.sent };
   } catch (err) {
     return { success: false as const, error: toActionError(err) };

@@ -8,6 +8,7 @@ import * as XLSX from "xlsx";
 import { Activity, Download, RefreshCw } from "lucide-react";
 import { getLiveStationBoard, type BoardPerson } from "@/actions/exit-actions";
 import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { KeepLiveToggle, useKeepLive } from "@/components/shared/KeepLiveToggle";
 
 type Board = NonNullable<Awaited<ReturnType<typeof getLiveStationBoard>>>;
 type View = "escaped" | "inQueue" | "notArrived";
@@ -31,7 +32,9 @@ export function LiveStationBoard({ campId }: { campId: string }) {
   useEffect(() => {
     load();
   }, [load]);
-  useLiveRefresh(load, { enabled: Boolean(campId) });
+  const [keepLive, setKeepLive] = useKeepLive();
+  // owner 19-12-2026: "Keep live" for a wall screen → every 15 s, never paused (this browser only)
+  useLiveRefresh(load, { enabled: Boolean(campId), keepLive, ms: keepLive ? 15000 : undefined });
 
   const departments = useMemo(() => {
     const set = new Set<string>();
@@ -73,6 +76,7 @@ export function LiveStationBoard({ campId }: { campId: string }) {
           <Activity className="w-4 h-4 text-[#008C8C]" />
           Live station status
         </h2>
+        <KeepLiveToggle on={keepLive} onChange={setKeepLive} />
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <select
             value={department}

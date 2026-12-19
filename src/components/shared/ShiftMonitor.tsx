@@ -8,6 +8,7 @@ import { Clock3, Moon, Search, Sun, Users } from "lucide-react";
 import { getShiftMonitor, setShiftMonitoring } from "@/actions/shift-actions";
 import { NO_SHIFT, SHIFT_STATUS_LABEL, type ShiftStatus } from "@/lib/shifts";
 import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { KeepLiveToggle, useKeepLive } from "@/components/shared/KeepLiveToggle";
 
 type Data = Exclude<Awaited<ReturnType<typeof getShiftMonitor>>, { error: string }>;
 const STATUS_STYLE: Record<ShiftStatus, string> = {
@@ -38,7 +39,8 @@ export function ShiftMonitor({ campId, compact = false }: { campId: string; comp
     setData(null);
     load();
   }, [load]);
-  useLiveRefresh(load, { enabled: Boolean(campId), ms: 15000 });
+  const [keepLive, setKeepLive] = useKeepLive();
+  useLiveRefresh(load, { enabled: Boolean(campId), ms: 15000, keepLive });
 
   const list = useMemo(() => {
     if (!data) return [];
@@ -69,6 +71,7 @@ export function ShiftMonitor({ campId, compact = false }: { campId: string; comp
         <div className="flex-1 min-w-0">
           <div className="text-sm font-black text-[#002642] flex items-center gap-2">
             <Users className="w-4 h-4 text-[#008C8C]" /> Shift-wise monitoring
+            <KeepLiveToggle on={keepLive} onChange={setKeepLive} />
           </div>
           <div className="text-[11px] text-slate-500">
             {data.shiftMonitoring ? "On for this client – reception picks each person's duty shift." : "Off for this client – reception does not ask for the shift (shifts from the client's file still show)."}

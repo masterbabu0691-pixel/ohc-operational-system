@@ -31,6 +31,8 @@ export type CampServerConfig = {
   lastError?: string | null;
   /** Last time the staff logins were refreshed from the main system (owner 10-12-2026). */
   lastLoginsAt?: string | null;
+  /** owner 19-12-2026: splits are sent only when they change (was every minute) */
+  lastSplitsSent?: string | null;
   /** Rows the main system refused (data conflict) – held here for a human, everything else is sent (owner 09-12-2026). */
   held?: HeldRow[];
 };
@@ -221,9 +223,9 @@ const g = globalThis as typeof globalThis & {
  * Sends everything that changed. Never runs twice at the same time; safe to repeat after a drop.
  * If a send is already running, one more round follows it, so work saved meanwhile is included.
  */
-export function syncNow(): Promise<SyncResult> {
+export function syncNow(opts?: { forceLogins?: boolean }): Promise<SyncResult> {
   const start = (): Promise<SyncResult> => {
-    g.__ohcCampSync = doSync().finally(() => (g.__ohcCampSync = null));
+    g.__ohcCampSync = doSync(opts).finally(() => (g.__ohcCampSync = null));
     return g.__ohcCampSync;
   };
   if (!g.__ohcCampSync) return start();
@@ -279,7 +281,7 @@ async function sendBatch(c: CampServerConfig, t: string, batch: Change[], held: 
   return (await sendBatch(c, t, batch.slice(0, mid), held)) + (await sendBatch(c, t, batch.slice(mid), held));
 }
 
-async function doSync(): Promise<SyncResult> {
+async function doSync(opts?: { forceLogins?: boolean }): Promise<SyncResult> {
   const at = new Date().toISOString();
   const c = await getConfig();
   if (!c) return { ok: false, sent: {}, error: "No camp on this camp server.", at };
@@ -298,11 +300,18 @@ async function doSync(): Promise<SyncResult> {
     // 1b. Tests moved to their own desk on this laptop (owner 09-12-2026): the main system's camp list follows.
     const snapRow = (await rows<{ s: { campPowers?: { active?: { from: string; to: string }[] } } }>(sql`select config_snapshot as s from camps where id = ${c.campId}`))[0];
     const active = (snapRow?.s?.campPowers?.active ?? []).map((a) => ({ from: a.from, to: a.to }));
-    if (active.length) await callMain(c.mainUrl, "upload", { tables: {}, campSplits: active }, c.token, 60_000);
+    // owner 19-12-2026 (cost): only when the splits changed – re-sending the same list every minute kept the cloud
+    // database awake for the whole camp
+    const splitsKey = JSON.stringify(active);
+    if (active.length && splitsKey !== c.lastSplitsSent) {
+      await callMain(c.mainUrl, "upload", { tables: {}, campSplits: active }, c.token, 60_000);
+      c.lastSplitsSent = splitsKey;
+    }
 
     // 1c. Staff logins from the main system (owner 10-12-2026): passwords changed / staff added online after the
-    //     download reach the laptop – at most every 5 minutes, whenever there is internet.
-    if (!c.lastLoginsAt || Date.now() - new Date(c.lastLoginsAt).getTime() > 5 * 60_000) {
+    //     download reach the laptop. Owner 19-12-2026 (cost): every 60 minutes (was 5 – that kept the cloud database
+    //     awake all camp long); "Send now" on the camp server screen refreshes them at once.
+    if (opts?.forceLogins || !c.lastLoginsAt || Date.now() - new Date(c.lastLoginsAt).getTime() > 60 * 60_000) {
       await refreshLogins(c);
       c.lastLoginsAt = new Date().toISOString();
     }

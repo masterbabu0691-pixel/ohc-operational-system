@@ -2,6 +2,7 @@
 // Shown on the MAIN system's camp-day screens while the selected camp runs on a camp server
 // (zero-internet camp). Super Admin: "Force unlock" when the camp laptop is lost or broken.
 import React, { useEffect, useState } from "react";
+import { liveIdleState } from "@/lib/use-live-refresh";
 import { Server } from "lucide-react";
 import { forceUnlockCamp, getCampOfflineInfo } from "@/actions/camp-link-actions";
 
@@ -18,10 +19,17 @@ export function CampServerNotice({ campId }: { campId: string }) {
     let alive = true;
     const load = () => campId && getCampOfflineInfo(campId).then((i) => alive && setInfo(i));
     load();
-    const id = setInterval(load, 60_000);
+    // owner 19-12-2026 (cost): every 5 min, only while the tab is visible and in use (was every minute, also in
+    // hidden tabs – that alone kept the cloud database awake 24/7); at once when the tab is opened again
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible" && liveIdleState() !== "paused") load();
+    }, 5 * 60_000);
+    const onShow = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onShow);
     return () => {
       alive = false;
       clearInterval(id);
+      document.removeEventListener("visibilitychange", onShow);
     };
   }, [campId]);
 

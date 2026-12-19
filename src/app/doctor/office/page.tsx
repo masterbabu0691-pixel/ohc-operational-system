@@ -27,7 +27,7 @@ import { listDesks } from "@/actions/desk-actions";
 import { deskResultText, type CustomDesk } from "@/lib/desks";
 import { getCms } from "@/actions/cms-actions";
 import { DEFAULT_CMS, stationName, type CmsContent } from "@/lib/cms";
-import { useLiveRefresh } from "@/lib/use-live-refresh";
+import { liveIdleState, useLiveRefresh } from "@/lib/use-live-refresh";
 import { notify } from "@/lib/notify";
 import {
   TemplateBanner,
@@ -220,7 +220,8 @@ export default function OfficeDoctorPortal() {
     setWaiting(null);
     void loadWaiting();
     const t = setInterval(() => {
-      if (document.visibilityState === "visible") void loadWaiting();
+      // owner 19-12-2026 (cost): not while the screen is paused (untouched for an hour)
+      if (document.visibilityState === "visible" && liveIdleState() !== "paused") void loadWaiting();
     }, 180000);
     return () => clearInterval(t);
   }, [loadWaiting]);
