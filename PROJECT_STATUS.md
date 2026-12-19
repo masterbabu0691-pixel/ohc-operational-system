@@ -1,8 +1,14 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 18-12-2026 19:50 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `889f1a6` (deploy confirmed) · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 19-12-2026 15:40 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `7672d9b` (deploy confirmed 19-12) · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
+
+## 19-12-2026
+- **LIVE (7672d9b, backup 09-59-28 before push):** P0 cost – live lists every 8 s while used, 60 s after 10 min untouched, paused after 60 min with "Paused to save cost – tap anywhere"; never paused on the camp laptop or with "Keep live (wall screen)"; camp laptop logins every 5 min (owner), splits when changed. Tests: screens 12/12, offline camp 59/59, unit 614.
+- **Built, NOT live (waiting for PUSH):** quotation billing – CRM branch `feature/quotation-billing` 261b760 (CRM migration 20261219000000 – CRM Neon backup + migrate deploy first) + OHC branch `feature/billing-done-rule` 7068e71. One invoice per camp in the company's name with agency sections; done = charged; package full rate if any part done (waiver by Admin/SA); separate tests per test; "Paid by company" section (Zinc); list rate / discount; camp's own quotation optional. Tests CRM 40 + 19 + screens 22, OHC 619. Demo: local CRM :3100.
+- AJC0023 (Atladra): lab tests removed at reception by mistake – Super Admin added them back (normal, not extra).
+- Lab Not processed: owner's 15 kit numbers – only 397518474(FL) = AMAE015 found; 14 not in the system → waiting for emp codes from the lab sheet. Nothing marked.
 
 ## Done before 01-12
 Security (Phase 1) · camp flow, UHID, same person across companies (Phase 2) · all desks, lab reading, attach-later (Phase 3) · Office Doctor cockpit, signatures, specialist sign-off · A4 summary, health card, client Excel, combined PDF, camp ZIP, camp completion · phone-friendly pages · Lists & Content · email to clients (code; provider not chosen) · 30-11 fix round · zero-internet camp server.
