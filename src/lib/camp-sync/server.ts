@@ -300,18 +300,18 @@ async function doSync(opts?: { forceLogins?: boolean }): Promise<SyncResult> {
     // 1b. Tests moved to their own desk on this laptop (owner 09-12-2026): the main system's camp list follows.
     const snapRow = (await rows<{ s: { campPowers?: { active?: { from: string; to: string }[] } } }>(sql`select config_snapshot as s from camps where id = ${c.campId}`))[0];
     const active = (snapRow?.s?.campPowers?.active ?? []).map((a) => ({ from: a.from, to: a.to }));
-    // owner 19-12-2026 (cost): only when the splits changed – re-sending the same list every minute kept the cloud
-    // database awake for the whole camp
+    // owner 19-12-2026: when the splits changed, and again with every logins refresh (every 5 min) – not every minute
     const splitsKey = JSON.stringify(active);
-    if (active.length && splitsKey !== c.lastSplitsSent) {
+    const loginsDue = Boolean(opts?.forceLogins || !c.lastLoginsAt || Date.now() - new Date(c.lastLoginsAt).getTime() > 5 * 60_000);
+    if (active.length && (splitsKey !== c.lastSplitsSent || loginsDue)) {
       await callMain(c.mainUrl, "upload", { tables: {}, campSplits: active }, c.token, 60_000);
       c.lastSplitsSent = splitsKey;
     }
 
     // 1c. Staff logins from the main system (owner 10-12-2026): passwords changed / staff added online after the
-    //     download reach the laptop. Owner 19-12-2026 (cost): every 60 minutes (was 5 – that kept the cloud database
-    //     awake all camp long); "Send now" on the camp server screen refreshes them at once.
-    if (opts?.forceLogins || !c.lastLoginsAt || Date.now() - new Date(c.lastLoginsAt).getTime() > 60 * 60_000) {
+    //     download reach the laptop – every 5 minutes whenever there is internet (owner 19-12-2026: keep 5 min, camp-day
+    //     logins must stay exactly as before); "Send now" on the camp server screen refreshes them at once.
+    if (loginsDue) {
       await refreshLogins(c);
       c.lastLoginsAt = new Date().toISOString();
     }
