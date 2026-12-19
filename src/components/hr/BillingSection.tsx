@@ -144,10 +144,10 @@ function InvoiceView({ id, clientId, canDispute, onBack }: { id: string; clientI
       </div>
 
       <div className={card}>
-        <h3 className="font-black text-[#002642] mb-3">Agency-wise charges</h3>
+        <h3 className="font-black text-[#002642] mb-3">Charges – agency-wise</h3>
         <div className="space-y-2">
           {inv.sections.map((s) => (
-            <div key={s.agencyName} className="rounded-xl border border-slate-200 p-3">
+            <div key={`${s.payer ?? "AGENCY"}|${s.agencyName}`} className={`rounded-xl border p-3 ${s.payer === "COMPANY" ? "border-sky-200 bg-sky-50/50" : "border-slate-200"}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-[#002642]">{s.agencyName} <span className="text-xs font-normal text-slate-500">· {s.persons} {s.persons === 1 ? "person" : "people"}</span></div>
                 <div className="flex items-center gap-2">
@@ -155,30 +155,33 @@ function InvoiceView({ id, clientId, canDispute, onBack }: { id: string; clientI
                   {canDispute && live && s.agencyId && <button onClick={() => setForm({ scope: "AGENCY", agencyId: s.agencyId, about: s.agencyName })} className="text-[11px] font-bold text-rose-600">Query</button>}
                 </div>
               </div>
-              <div className="mt-1 text-[11px] text-slate-500">{s.lines.map((l) => `${l.description} × ${l.quantity} @ ${inr(l.rate)}`).join(" · ")}</div>
+              <div className="mt-1 text-[11px] text-slate-500">{s.lines.map((l) => `${l.description} × ${l.quantity} @ ${inr(l.rate)}${l.listRate != null && l.listRate > l.rate ? ` (list ${inr(l.listRate)}, discount ${inr(l.listRate - l.rate)})` : ""}`).join(" · ")}</div>
             </div>
           ))}
         </div>
+        {inv.includedItems?.length ? <p className="mt-2 text-[11px] text-slate-600"><b>Included – no charge:</b> {inv.includedItems.join(" · ")}</p> : null}
       </div>
 
       <div className={card}>
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h3 className="font-black text-[#002642]">Person-wise list ({inv.persons.length})</h3>
           <div className="flex flex-wrap gap-2">
-            <select value={agency} onChange={(e) => setAgency(e.target.value)} className="px-2 py-1.5 rounded-xl border border-slate-200 text-xs"><option value="">All agencies</option>{inv.sections.map((s) => <option key={s.agencyName} value={s.agencyName}>{s.agencyName}</option>)}</select>
+            <select value={agency} onChange={(e) => setAgency(e.target.value)} className="px-2 py-1.5 rounded-xl border border-slate-200 text-xs"><option value="">All agencies</option>{inv.sections.filter((s) => s.payer !== "COMPANY").map((s) => <option key={s.agencyName} value={s.agencyName}>{s.agencyName}</option>)}</select>
             <label className="relative"><Search className="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Code or name" className="pl-7 pr-2 py-1.5 rounded-xl border border-slate-200 text-xs w-40" /></label>
           </div>
         </div>
         <div className="overflow-x-auto max-h-[60vh]">
           <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-white"><tr className="text-left text-slate-500 border-b border-slate-200"><th className="py-2 pr-2">Emp code</th><th className="py-2 px-2">Name</th><th className="py-2 px-2">Agency</th><th className="py-2 px-2">Package</th><th className="py-2 px-2">Extra tests</th><th className="py-2 px-2 text-right">Amount</th><th className="py-2 pl-2" /></tr></thead>
+            <thead className="sticky top-0 bg-white"><tr className="text-left text-slate-500 border-b border-slate-200"><th className="py-2 pr-2">Emp code</th><th className="py-2 px-2">Name</th><th className="py-2 px-2">Agency</th><th className="py-2 px-2">Package</th><th className="py-2 px-2">Separate tests</th><th className="py-2 px-2 text-right">Agency</th><th className="py-2 px-2 text-right">Paid by company</th><th className="py-2 px-2">Note</th><th className="py-2 pl-2" /></tr></thead>
             <tbody className="divide-y divide-slate-100">
               {people.slice(0, 500).map((p) => (
                 <tr key={p.id}>
                   <td className="py-2 pr-2 font-mono">{p.empCode}</td><td className="py-2 px-2 font-semibold">{p.name}</td><td className="py-2 px-2">{p.agencyName}</td>
                   <td className="py-2 px-2">{p.packageName ?? "–"} <span className="text-slate-400 whitespace-nowrap">{inr(p.packageAmount)}</span></td>
-                  <td className="py-2 px-2">{p.extras.map((e) => `${e.name} ${inr(e.rate)}`).join(", ") || "–"}</td>
-                  <td className="py-2 px-2 text-right font-bold whitespace-nowrap">{inr(p.total)}</td>
+                  <td className="py-2 px-2">{p.extras.map((e) => `${e.name} ${inr(e.rate)}${e.paidBy === "COMPANY" ? " (company)" : ""}`).join(", ") || "–"}</td>
+                  <td className="py-2 px-2 text-right font-bold whitespace-nowrap">{inr(p.agencyAmount ?? p.total)}</td>
+                  <td className="py-2 px-2 text-right whitespace-nowrap">{p.companyAmount ? inr(p.companyAmount) : "–"}</td>
+                  <td className="py-2 px-2 text-amber-800">{(p.flags ?? []).join(" · ")}</td>
                   <td className="py-2 pl-2 text-right whitespace-nowrap">{canDispute && live && <button onClick={() => setForm({ scope: "PERSON", personLineId: p.id, about: `${p.empCode} ${p.name}` })} className="text-[11px] font-bold text-rose-600">Query</button>}</td>
                 </tr>
               ))}

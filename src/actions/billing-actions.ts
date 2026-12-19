@@ -5,13 +5,18 @@
 // HR only ever sees their own company (assignedClientId); admins may open any company read-only.
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { agencies, camps, clients, employees, services, stationChecklist } from "@/db/schema";
+import { agencies, camps, clients, diagnosticRecords, employees, services, stationChecklist } from "@/db/schema";
 import { requireUser } from "@/lib/authz";
 import { writeAudit } from "@/lib/audit";
 import { ValidationError, toActionError } from "@/lib/action-errors";
 import { isClientScoped } from "@/lib/policy";
 import { crmCall, crmConfigured } from "@/lib/crm-link";
-import { buildBillingPersons, type BillingService } from "@/lib/billing-workload";
+import { buildBillingPersons, type BillingService, type LabStatus } from "@/lib/billing-workload";
+import { getCampServiceConfig } from "@/lib/camp-config";
+import { labTestStates, BLOOD_GROUP_KEY } from "@/lib/lab-pending";
+import { isBloodGroupTest } from "@/lib/lab-library";
+import { REPORT_FOLLOWS_STATIONS, reportFollowsStations } from "@/lib/report-follows";
+import { plannedTests, visitTests } from "@/lib/visit-tests";
 
 const SENDER_ROLES = ["SUPER_ADMIN", "ADMIN"] as const;
 const VIEW_ROLES = ["CLIENT_HR", "CLIENT_COORDINATOR", "SUPER_ADMIN", "ADMIN"] as const;
@@ -39,7 +44,10 @@ export async function getBillingSendInfo(): Promise<{ canSend: boolean; connecte
   return { canSend: (SENDER_ROLES as readonly string[]).includes(user.role), connected: crmConfigured() };
 }
 
-/** Super Admin / Admin: send the camp's checked-in people + tests done to the CRM (same list twice = no change). */
+/**
+ * Super Admin / Admin: send the camp's checked-in people + tests ACTUALLY DONE to the CRM (same list twice = no change).
+ * Owner 19-12-2026: done = charged, not done = not charged (see lib/billing-workload.ts for what "done" means).
+ */
 export async function sendCampToBilling(campId: string): Promise<Result<{ personCount: number; duplicate: boolean; campCode: string; noTests: number }>> {
   try {
     const user = await requireUser([...SENDER_ROLES]);
@@ -47,22 +55,46 @@ export async function sendCampToBilling(campId: string): Promise<Result<{ person
     if (!camp || camp.deletedAt) throw new ValidationError("Camp not found.");
     if (camp.offlineLinkId) throw new ValidationError("This camp is running on a camp laptop – upload it first, then send to billing.");
     const people = await db
-      .select({ id: employees.id, empCode: employees.empCode, fullName: employees.fullName, uhid: employees.uhid, agencyId: employees.agencyId, agencyName: agencies.name, employeeType: employees.employeeType, assignedServiceIds: employees.assignedServiceIds, checkedInAt: employees.checkedInAt })
+      .select({ id: employees.id, empCode: employees.empCode, fullName: employees.fullName, uhid: employees.uhid, agencyId: employees.agencyId, agencyName: agencies.name, employeeType: employees.employeeType, assignedServiceIds: employees.assignedServiceIds, plannedServiceIds: employees.plannedServiceIds, checkedInAt: employees.checkedInAt })
       .from(employees).leftJoin(agencies, eq(agencies.id, employees.agencyId))
       .where(and(eq(employees.campId, campId), eq(employees.checkInStatus, "CHECKED_IN")));
     if (!people.length) throw new ValidationError("No checked-in people in this camp.");
-    const snap = camp.configSnapshot;
-    const snapServices: BillingService[] = (snap?.services ?? []).map((s) => ({ id: s.id, code: s.code, name: s.name, station: s.station ?? null }));
-    const allIds = [...new Set(people.flatMap((p) => p.assignedServiceIds ?? []).concat(snap?.serviceIds ?? []))];
+    const cfg = await getCampServiceConfig(campId);
+    const snapServices: BillingService[] = cfg.services.map((s) => ({ id: s.id, code: s.code, name: s.name, station: s.station ?? null }));
+    const visit = new Map(people.map((p) => [p.id, visitTests(p.assignedServiceIds, cfg.serviceIds, cfg.optionalServiceIds)]));
+    const allIds = [...new Set([...visit.values()].flat())];
     const missing = allIds.filter((id) => !snapServices.some((s) => s.id === id));
     const extra = missing.length ? await db.select({ id: services.id, code: services.code, name: services.name, station: services.station }).from(services).where(inArray(services.id, missing)) : [];
-    const desks = await db.select({ e: stationChecklist.employeeId, st: stationChecklist.station, a: stationChecklist.arrivalStatus }).from(stationChecklist).where(eq(stationChecklist.campId, campId));
+    const allServices: BillingService[] = [...snapServices, ...extra.map((s) => ({ ...s, station: s.station ?? null }))];
+    const ids = people.map((p) => p.id);
+    const [desks, recs, follows, labStates] = await Promise.all([
+      db.select({ e: stationChecklist.employeeId, st: stationChecklist.station, a: stationChecklist.arrivalStatus }).from(stationChecklist).where(eq(stationChecklist.campId, campId)),
+      db.selectDistinct({ e: diagnosticRecords.employeeId, st: diagnosticRecords.station }).from(diagnosticRecords).where(eq(diagnosticRecords.campId, campId)),
+      reportFollowsStations(campId),
+      labTestStates(campId, ids),
+    ]);
     const deskStatus = new Map<string, Map<string, string>>();
     for (const d of desks) { const m = deskStatus.get(d.e) ?? new Map<string, string>(); m.set(d.st, d.a); deskStatus.set(d.e, m); }
+    const records = new Set(recs.map((r) => `${r.e}|${r.st}`));
+    const recordStations = new Set<string>([...recs.map((r) => String(r.st)), ...REPORT_FOLLOWS_STATIONS]);
+    recordStations.delete("PATHOLOGY_LAB");
+    const lab = new Map<string, Map<string, LabStatus>>();
+    for (const p of people) {
+      const m = new Map<string, LabStatus>();
+      const bgIds = (visit.get(p.id) ?? []).filter((id) => isBloodGroupTest(allServices.find((s) => s.id === id)?.code));
+      for (const t of labStates.get(p.id) ?? []) {
+        if (t.key === BLOOD_GROUP_KEY) for (const id of bgIds) m.set(id, t.status);
+        else m.set(t.key, t.status);
+      }
+      lab.set(p.id, m);
+    }
     const { persons, noTests } = buildBillingPersons(
-      people.map((p) => ({ ...p, agencyName: p.agencyName ?? null, visitDate: p.checkedInAt ? p.checkedInAt.toISOString().slice(0, 10) : null })),
-      [...snapServices, ...extra.map((s) => ({ ...s, station: s.station ?? null }))],
-      snap?.serviceIds ?? [], deskStatus, snap?.packageName ?? null,
+      people.map((p) => ({
+        id: p.id, empCode: p.empCode, fullName: p.fullName, uhid: p.uhid, agencyId: p.agencyId, agencyName: p.agencyName ?? null, employeeType: p.employeeType,
+        visitServiceIds: visit.get(p.id) ?? [], plannedServiceIds: plannedTests(p.plannedServiceIds, cfg.serviceIds, cfg.optionalServiceIds),
+        visitDate: p.checkedInAt ? p.checkedInAt.toISOString().slice(0, 10) : null,
+      })),
+      allServices, { deskStatus, records, recordStations, followsStations: follows, lab }, camp.configSnapshot?.packageName ?? null,
     );
     const r = await crmCall<{ workloadId: string; duplicate: boolean; personCount: number; campCode: string }>("workload", {
       ohcClientId: camp.clientId,
@@ -104,8 +136,10 @@ export interface BillingInvoiceDetail {
   camp: { name: string; startDate: string; endDate: string | null } | null;
   subtotal: number; cgst: number; sgst: number; igst: number; total: number;
   balance: { payable: number; credit: number; debit: number; received: number; tds: number; outstanding: number };
-  sections: { agencyId: string | null; agencyName: string; amount: number; persons: number; lines: { description: string; quantity: number; rate: number; amount: number }[] }[];
-  persons: { id: string; agencyId: string | null; agencyName: string; empCode: string; name: string; uhid: string | null; employeeType: string | null; packageName: string | null; packageAmount: number; extras: { code: string; name: string; rate: number }[]; total: number }[];
+  /** Owner 19-12-2026: payer COMPANY = "Paid by <company>" section; listRate = before discount; notes per person. */
+  includedItems?: string[];
+  sections: { agencyId: string | null; agencyName: string; payer?: "AGENCY" | "COMPANY"; amount: number; persons: number; lines: { description: string; quantity: number; rate: number; listRate?: number | null; amount: number }[] }[];
+  persons: { id: string; agencyId: string | null; agencyName: string; empCode: string; name: string; uhid: string | null; employeeType: string | null; packageName: string | null; packageAmount: number; extras: { code: string; name: string; rate: number; paidBy?: "AGENCY" | "COMPANY" }[]; agencyAmount?: number; companyAmount?: number; flags?: string[]; total: number }[];
   notes: { number: string; kind: string; issueDate: string; reason: string; total: number }[];
   payments: { paidOn: string; amount: number; tds: number }[];
   disputes: { id: string; number: string; scope: string; about: string; reason: string; description: string; claimedAmount: number; acceptedAmount: number; status: string; resolution: string | null; resolvedAt: string | null; creditNote: { number: string; total: number } | null; raisedByName: string; createdAt: string; messages: { author: string; authorName: string; body: string; createdAt: string }[] }[];
