@@ -105,7 +105,9 @@ check("X-ray report + files (one of 7 MB) saved on the camp server", Boolean(up.
 // ------------------------------------------------------------------ 4. send to the main system
 const CO = await login(campUrl, coordEmail);
 // a test added on the laptop by the coordinator (logged as an extra – must reach the main system for billing)
-const extraSvc = (await one(campDb, "select s.id from services s, employees e where e.id=$1 and s.is_active and s.code='SRV_ZINC' and not (coalesce(e.assigned_service_ids,'[]'::jsonb) ? s.id)", [pre.id]))?.id;
+// Zinc when the test catalogue has it, otherwise any active test this person does not have yet (19-12-2026: the
+// fresh test seed has no Zinc – the step checks "a test added on the laptop reaches the main system", not Zinc itself)
+const extraSvc = (await one(campDb, "select s.id from services s, employees e where e.id=$1 and s.is_active and not (coalesce(e.assigned_service_ids,'[]'::jsonb) ? s.id) order by (s.code='SRV_ZINC') desc, (s.station='PATHOLOGY_LAB') desc, s.code limit 1", [pre.id]))?.id;
 // owner 09-12-2026: a coordinator adds only tests of THIS camp – Zinc is a "selected only" test of the camp
 const addToCamp = async (id) => {
   for (const d of [campDb, mainDb]) await d.query("update camps set config_snapshot = jsonb_set(config_snapshot, '{serviceIds}', coalesce(config_snapshot->'serviceIds','[]'::jsonb) || to_jsonb($1::text)) where id='cmp_testA' and not (coalesce(config_snapshot->'serviceIds','[]'::jsonb) ? $1)", [id]);
