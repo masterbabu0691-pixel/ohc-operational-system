@@ -9,7 +9,8 @@
 //    ("Reports as attached"); completed with nothing saved = not done (e.g. the removed false PFT results);
 //  - any other desk (vitals, nursing, doctor examination …): marked completed;
 //  - a test with no desk (documents, cards): done once the person is checked in.
-// A desk result saved for the person counts even when that test is not on their list (e.g. extra PFT done at camp).
+// A desk result saved for the person counts even when that test is not on their list (e.g. extra PFT done at camp);
+// so does a lab test saved through "Add as Extra" on the lab screen (it has a result).
 // "Not on company list" = done but not in what the company planned for the person (information only).
 // Pure function – the server action loads the rows.
 
@@ -62,6 +63,8 @@ export interface DoneFacts {
   followsStations: Set<string>;
   /** employeeId → lab service id → status. */
   lab: Map<string, Map<string, LabStatus>>;
+  /** employeeId → lab tests saved with a result through "Add as Extra" (kept on the lab result only). */
+  labExtras?: Map<string, string[]>;
 }
 
 export const LAB_STATION = "PATHOLOGY_LAB";
@@ -98,11 +101,12 @@ export function buildBillingPersons(
     const names: Record<string, string> = {};
     const visitStations = new Set(p.visitServiceIds.map((id) => byId.get(id)?.station).filter(Boolean) as string[]);
     const recorded = [...byStation.entries()].filter(([st]) => !visitStations.has(st) && facts.records.has(`${p.id}|${st}`)).map(([, s]) => s.id);
-    for (const id of [...p.visitServiceIds, ...recorded]) {
+    const labExtras = new Set(facts.labExtras?.get(p.id) ?? []);
+    for (const id of [...p.visitServiceIds, ...recorded, ...labExtras]) {
       const s = byId.get(id);
       if (!s || done.includes(s.code)) continue;
       names[s.code] = s.name; // names of all the person's tests – billing names what was NOT done in a package too
-      if (!isTestDone(p.id, s, facts)) continue;
+      if (!labExtras.has(id) && !isTestDone(p.id, s, facts)) continue;
       done.push(s.code);
       if (!planned.has(id)) notPlanned.push(s.code);
     }

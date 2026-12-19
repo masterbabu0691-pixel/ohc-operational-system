@@ -3,7 +3,7 @@
 //  - sends a camp's per-person workload to the CRM (Super Admin / Admin, "Send to billing"),
 //  - shows the client's HR their invoices (agency-wise + person list) and lets them raise / follow disputes.
 // HR only ever sees their own company (assignedClientId); admins may open any company read-only.
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { agencies, camps, clients, diagnosticRecords, employees, services, stationChecklist } from "@/db/schema";
 import { requireUser } from "@/lib/authz";
@@ -67,9 +67,10 @@ export async function sendCampToBilling(campId: string): Promise<Result<{ person
     const extra = missing.length ? await db.select({ id: services.id, code: services.code, name: services.name, station: services.station }).from(services).where(inArray(services.id, missing)) : [];
     const allServices: BillingService[] = [...snapServices, ...extra.map((s) => ({ ...s, station: s.station ?? null }))];
     const ids = people.map((p) => p.id);
-    const [desks, recs, follows, labStates] = await Promise.all([
+    const [desks, recs, labRecs, follows, labStates] = await Promise.all([
       db.select({ e: stationChecklist.employeeId, st: stationChecklist.station, a: stationChecklist.arrivalStatus }).from(stationChecklist).where(eq(stationChecklist.campId, campId)),
       db.selectDistinct({ e: diagnosticRecords.employeeId, st: diagnosticRecords.station }).from(diagnosticRecords).where(eq(diagnosticRecords.campId, campId)),
+      db.select({ e: diagnosticRecords.employeeId, x: diagnosticRecords.extraServiceIds }).from(diagnosticRecords).where(and(eq(diagnosticRecords.campId, campId), eq(diagnosticRecords.station, "PATHOLOGY_LAB"))).orderBy(desc(diagnosticRecords.createdAt)),
       reportFollowsStations(campId),
       labTestStates(campId, ids),
     ]);
@@ -78,6 +79,9 @@ export async function sendCampToBilling(campId: string): Promise<Result<{ person
     const records = new Set(recs.map((r) => `${r.e}|${r.st}`));
     const recordStations = new Set<string>([...recs.map((r) => String(r.st)), ...REPORT_FOLLOWS_STATIONS]);
     recordStations.delete("PATHOLOGY_LAB");
+    // lab tests added at the lab desk as "Extra" live on the latest lab result only
+    const labExtras = new Map<string, string[]>();
+    for (const r of labRecs) if (!labExtras.has(r.e)) labExtras.set(r.e, r.x ?? []);
     const lab = new Map<string, Map<string, LabStatus>>();
     for (const p of people) {
       const m = new Map<string, LabStatus>();
@@ -94,7 +98,7 @@ export async function sendCampToBilling(campId: string): Promise<Result<{ person
         visitServiceIds: visit.get(p.id) ?? [], plannedServiceIds: plannedTests(p.plannedServiceIds, cfg.serviceIds, cfg.optionalServiceIds),
         visitDate: p.checkedInAt ? p.checkedInAt.toISOString().slice(0, 10) : null,
       })),
-      allServices, { deskStatus, records, recordStations, followsStations: follows, lab }, camp.configSnapshot?.packageName ?? null,
+      allServices, { deskStatus, records, recordStations, followsStations: follows, lab, labExtras }, camp.configSnapshot?.packageName ?? null,
     );
     const r = await crmCall<{ workloadId: string; duplicate: boolean; personCount: number; campCode: string }>("workload", {
       ohcClientId: camp.clientId,

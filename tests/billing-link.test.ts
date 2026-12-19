@@ -44,6 +44,12 @@ describe("billing workload – done = charged, not done = not charged (owner 19-
     expect(persons[0].testsDone).toEqual(["SRV_VITALS", "SRV_PFT"]);
     expect(persons[0].notPlanned).toEqual(["SRV_PFT"]);
   });
+  it("lab test saved with Add as Extra (on the lab result only) is charged; marked only if not planned", () => {
+    const f = facts({ labExtras: new Map([["e1", ["s2", "s4"]]]) });
+    const { persons } = buildBillingPersons([person({ visitServiceIds: ["s3", "s5"], plannedServiceIds: ["s2", "s3", "s5"] })], services, f, null);
+    expect(persons[0].testsDone).toEqual(["SRV_CBC", "SRV_ZINC"]);
+    expect(persons[0].notPlanned).toEqual(["SRV_ZINC"]);
+  });
   it("sends only done tests, marks tests not on the company list, skips pre-registration ids", () => {
     const f = facts({
       deskStatus: new Map([["e1", desk({ VITALS_ANTHROPOMETRY: "COMPLETED" })], ["e2", desk({ CHEST_XRAY: "COMPLETED", SPIROMETRY_PFT: "COMPLETED" })]]),
