@@ -1,14 +1,17 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 20-12-2026 22:35 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `87c64aa` (deploy confirmed 19-12) · CRM `main` @ `027108a`, CRM migration 20261219000000 · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
+**Last updated:** 21-12-2026 00:10 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `87c64aa` (deploy confirmed 19-12) · CRM `main` @ `027108a`, CRM migration 20261219000000 · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-41-ge0dd916** on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
 ## 20-12-2026
-- **Live data fixes (backups vyora-backup-neondb-2026-12-20T15-00-21 and T16-05-02 first):** ADH0081/ADH0087/ADH0111 package blood tests put back (removed at check-in 05-12; lab must enter values from the PDF). 16 Atladra people got their audiometry report via Bulk upload (signed review reopened with reason, ENT signed; WALKIN-7KAG0 scanned PDF picked by hand). ADH0009 skipped (already done).
-- **Built, NOT pushed:** `0859449` vision report shows "Agency: <name>" in every print set / download (waiting for owner "push").
-- Files for owner in D:/Vyora-Reports-Silox: agency-wise employee Excel, pending vision+PFT print PDF, ADH0136 vision, 16 summaries without letterhead (folder per agency).
-- Gap noticed: after a Super Admin reopen, Review & Sign-Off has no "sign again" button (report stays signed + unlocked).
+- **Live data fixes (OHC backups vyora-backup-neondb-2026-12-20T15-00-21 and T16-05-02 first):** ADH0081/ADH0087/ADH0111 package blood tests put back (removed at check-in 05-12; lab must still enter values from the PDF). 16 Atladra people got their audiometry report via Bulk upload (signed review reopened with reason, ENT signed all 16; WALKIN-7KAG0 scanned PDF picked by hand). ADH0009 skipped. Final sign stays valid (gap: no "sign again" button after a reopen).
+- **OHC built, NOT pushed:** `0859449` vision report shows "Agency: <name>" in every print set / download.
+- **CRM live:** test data cleared (backup vyora-crm-backup-2026-12-20T17-22-11; login/roles/settings kept; numbers restart at 0001). Owner entered Silox client + profile (Exempt, SAC empty, included items empty) + package Rs 440 + rates (X-ray 120, PFT 100, Audio 100, Zinc 1180 paid by company; Zinc list typed 1800 vs quotation 1850). OHC "Send to billing" Atladra -> 506 people, 33 agencies. **Draft invoice DRAFT-CA1321C0 = Rs 2,59,320 (no GST), NOT issued.**
+- **CRM invoice PDF live (355a9e3):** portrait annexure (+ "PDF – wide annexure" button), plain amounts with (Rs.) headings, fixed columns, computer-generated line, test names instead of codes, waived people counted.
+- **CRM WIP (local branch feature/invoice-page-breaks 5303e2f, not pushed):** letterhead / blank header space on every page (owner: without letterhead every page keeps header + footer space), column headings repeat on each page, no stray border at page breaks. Needs a visual check (scratchpad big-lh.pdf / big-nolh.pdf, 500 test people), then push.
+- Files in D:/Vyora-Reports-Silox: agency-wise Excel, pending vision+PFT PDF, ADH0136 vision, 16 summaries without letterhead, tentative bill v2, agency list (check-up done), live draft preview PDFs.
+- Open: Direct Payroll 20488 + 11170 only PFR (no exam saved) – owner to decide; 20558 nothing done.
 
 ## 19-12-2026
 - **LIVE (7672d9b, backup 09-59-28 before push):** P0 cost – live lists every 8 s while used, 60 s after 10 min untouched, paused after 60 min with "Paused to save cost – tap anywhere"; never paused on the camp laptop or with "Keep live (wall screen)"; camp laptop logins every 5 min (owner), splits when changed. Tests: screens 12/12, offline camp 59/59, unit 614.
