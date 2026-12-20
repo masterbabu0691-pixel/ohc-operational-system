@@ -11,7 +11,7 @@ import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { Browser } from "puppeteer-core";
 import { db } from "@/db";
 import JSZip from "jszip";
-import { diagnosticRecords, doctorReviews, employees, files, specialistSignoffs } from "@/db/schema";
+import { agencies, diagnosticRecords, doctorReviews, employees, files, specialistSignoffs } from "@/db/schema";
 import { getStorage } from "@/lib/storage";
 
 /** Parts of a print set, in print order. */
@@ -175,6 +175,31 @@ async function stampWatermark(doc: PDFDocument, text: string) {
   doc.setProducer("Vyora Healthcare OHC");
 }
 
+/** "Agency: <name>" for the vision page, or null (no agency, or the client hides agency names on reports). */
+async function visionAgencyLabel(employeeId: string, campId: string): Promise<string | null> {
+  const { clientReportOptions } = await import("@/lib/report-options");
+  const opts = await clientReportOptions(campId);
+  if (opts?.hideAgencyName) return null;
+  const row = (
+    await db.select({ name: agencies.name }).from(employees).innerJoin(agencies, eq(agencies.id, employees.agencyId)).where(eq(employees.id, employeeId)).limit(1)
+  )[0];
+  return row?.name ? `Agency: ${row.name}` : null;
+}
+
+/** Agency line at the top right of the first page of a vision report (white box so it stays readable). */
+async function stampAgency(doc: PDFDocument, pageIndex: number, label: string) {
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const safe = label.normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^ -~]/g, "-").slice(0, 80);
+  const page = doc.getPage(pageIndex);
+  const { width, height } = page.getSize();
+  const size = 10;
+  const w = bold.widthOfTextAtSize(safe, size);
+  const x = Math.max(20, width - 30 - w);
+  const y = height - 32;
+  page.drawRectangle({ x: x - 4, y: y - 4, width: w + 8, height: size + 8, color: rgb(1, 1, 1), borderColor: rgb(0.6, 0.65, 0.72), borderWidth: 0.6 });
+  page.drawText(safe, { x, y, size, font: bold, color: rgb(0, 0.15, 0.26) });
+}
+
 export async function buildEmployeePdf(summary: Buffer | null, employeeId: string, campId: string, watermark?: string, parts?: readonly PrintPart[]): Promise<{ pdf: Buffer; reports: number }> {
   const out = await PDFDocument.create();
   if (summary) {
@@ -182,9 +207,14 @@ export async function buildEmployeePdf(summary: Buffer | null, employeeId: strin
     (await out.copyPages(sum, sum.getPageIndices())).forEach((p) => out.addPage(p));
   }
   const list = await reportFilesInOrder(employeeId, campId, parts);
+  const agency = list.some((r) => partOfStation(r.station) === "vision") ? await visionAgencyLabel(employeeId, campId) : null;
   for (const r of list) {
     try {
+      const before = out.getPageCount();
       await appendFile(out, r.fileId);
+      // Owner 20-12-2026: agency name on the vision report, so hard-copy sets can be sorted agency-wise.
+      // Stamped at print time, so reports signed earlier get it too (the saved signed file is not changed).
+      if (agency && partOfStation(r.station) === "vision" && out.getPageCount() > before) await stampAgency(out, before, agency);
     } catch (err) {
       console.error("[combined pdf] skipped file", r.fileId, err);
     }
