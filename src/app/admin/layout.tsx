@@ -84,6 +84,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { title: "Client Reports (MRD)", href: "/mrd", icon: TrendingUp, color: "text-rose-400" },
     { title: "Print Centre", href: "/print-centre", icon: Printer, color: "text-emerald-300" },
     { title: "Camp Coordinator", href: "/coordinator", icon: ShieldAlert, color: "text-amber-400" },
+    { title: "Assign desks", href: "/coordinator/desks", icon: Users, color: "text-amber-300", adminOnly: true },
+    { title: "Downloads", href: "/admin/downloads", icon: Download, color: "text-emerald-300" },
     { title: "Exit Desk", href: "/exit", icon: LogOut, color: "text-rose-300" },
     // Owner 05-12-2026: settings / CMS pages together under one "Settings" heading in the menu.
     { title: "Staff & Users", href: "/admin/users", icon: Users, color: "text-teal-300", adminOnly: true, group: "settings" },

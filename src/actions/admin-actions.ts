@@ -271,6 +271,9 @@ export async function assignTechnicianDesks(input: { userId: string; assignedSta
     }
     if (keepExit) extraStations = [...extraStations, EXIT_DESK_CODE];
     await db.update(users).set({ assignedStation: assignedStation as Station | null, extraStations }).where(eq(users.id, target.id));
+    // camp laptop: keep it through the 5-minute logins refresh from the main system (owner 21-12-2026)
+    const { rememberLocalDesks } = await import("@/lib/camp-sync/server");
+    await rememberLocalDesks(target.id, assignedStation, extraStations);
     forgetCachedUser(target.id);
     await writeAudit(actor, {
       action: "TECHNICIAN_DESKS_CHANGED",

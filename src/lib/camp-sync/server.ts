@@ -53,6 +53,30 @@ async function saveConfig(c: CampServerConfig | null) {
   );
 }
 
+/** Owner 21-12-2026: desks the Coordinator / Admin gave staff ON THE CAMP LAPTOP. The logins refresh from the main system
+ *  (every 5 min) copies the staff list over the laptop's, so these are put back after every refresh. Kept until changed. */
+export const LOCAL_DESKS_KEY = "camp.local_desks.v1";
+type LocalDesks = Record<string, { assignedStation: string | null; extraStations: string[]; at: string }>;
+
+/** Remembers a desk change made on this camp laptop (does nothing on the main system). */
+export async function rememberLocalDesks(userId: string, assignedStation: string | null, extraStations: string[]) {
+  if (!(await getConfig())) return; // not a camp laptop
+  const cur = (await rows<{ value: LocalDesks }>(sql`select value from system_settings where key = ${LOCAL_DESKS_KEY}`))[0]?.value ?? {};
+  cur[userId] = { assignedStation, extraStations, at: new Date().toISOString() };
+  await db.execute(
+    sql`insert into system_settings (key, value, updated_at) values (${LOCAL_DESKS_KEY}, ${JSON.stringify(cur)}::jsonb, now())
+        on conflict (key) do update set value = excluded.value, updated_at = now()`
+  );
+}
+
+/** Puts the laptop's own desk changes back on the staff logins (after a refresh from the main system). */
+async function applyLocalDesks() {
+  const local = (await rows<{ value: LocalDesks }>(sql`select value from system_settings where key = ${LOCAL_DESKS_KEY}`))[0]?.value ?? {};
+  for (const [id, d] of Object.entries(local)) {
+    await db.execute(sql`update users set assigned_station = ${d.assignedStation}, extra_stations = ${JSON.stringify(d.extraStations ?? [])}::jsonb where id = ${id}`);
+  }
+}
+
 export function defaultMainUrl() {
   return (process.env.MAIN_SERVER_URL || "").replace(/\/+$/, "");
 }
@@ -253,6 +277,7 @@ async function refreshLogins(c: CampServerConfig) {
     // switched off / removed online → cannot sign in on the laptop either
     await tx.execute(sql`update users set is_active = false where id not in (select jsonb_array_elements_text(${JSON.stringify(list.map((u) => String(u.id)))}::jsonb))`);
   });
+  await applyLocalDesks(); // owner 21-12-2026: desks given on the laptop stay
 }
 
 /** The main system refused the DATA (not a network / server problem): hold the row, keep sending the rest. */

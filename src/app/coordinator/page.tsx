@@ -130,6 +130,11 @@ export default function CampCoordinatorPage() {
       <div className="max-w-6xl mx-auto space-y-5">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
         {selectedCampId && <CampServerNotice campId={selectedCampId} />}
+        {/* owner 21-12-2026: the two things the camp team needs most, one tap away */}
+        <div className="grid grid-cols-2 gap-2">
+          <a href="/coordinator/desks" className="rounded-2xl bg-[#002642] text-white p-3 font-black text-sm text-center">Assign desks to staff</a>
+          <a href="/coordinator/downloads" className="rounded-2xl bg-[#008C8C] text-white p-3 font-black text-sm text-center">Downloads (printer apps)</a>
+        </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
           <div>

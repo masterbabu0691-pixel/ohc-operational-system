@@ -23,10 +23,10 @@ const ROLE_NAME: Record<string, string> = {
 };
 type Staff = { id: string; name: string; email: string; role: string; assignedStation: string | null; extraStations: string[]; isActive: boolean };
 
-export function TechnicianDesksPanel() {
+export function TechnicianDesksPanel({ defaultOpen = false }: { defaultOpen?: boolean } = {}) {
   const [staff, setStaff] = useState<Staff[]>([]);
   const [desks, setDesks] = useState(BUILT_IN.map((d) => ({ code: d.code, name: d.name })));
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState("");
   const load = async () => setStaff((await getTechnicianDesks()) as Staff[]);
