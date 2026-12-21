@@ -28,9 +28,15 @@ export default function ExitDeskPage() {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    // owner 21-12-2026: Reception opens this page with ?camp=…&q=… ("Where should he go?")
+    const sp = new URLSearchParams(window.location.search);
+    const wantCamp = sp.get("camp") ?? "";
+    const wantQ = sp.get("q") ?? "";
+    if (wantQ) setQuery(wantQ);
     getCampsList().then((c) => {
       setCamps(c);
-      if (c.length) setCampId(c[0].id);
+      if (wantCamp && c.some((x) => x.id === wantCamp)) setCampId(wantCamp);
+      else if (c.length) setCampId(c[0].id);
     });
     getCurrentUserSummary().then((u) => setRole(u?.role ?? ""));
   }, []);

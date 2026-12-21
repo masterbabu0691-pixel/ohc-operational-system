@@ -38,6 +38,7 @@ import {
   CheckSquare,
 } from "lucide-react";
 import { BackButton } from "@/components/shared/BackButton";
+import { ReceptionTools } from "@/components/reception/ReceptionTools";
 import { PossibleMatchesPanel } from "@/components/persons/PossibleMatchesPanel";
 
 import { useLiveRefresh } from "@/lib/use-live-refresh";
@@ -357,6 +358,7 @@ export default function ReceptionPage() {
       <div className="max-w-6xl mx-auto space-y-6">
         <BackButton fallbackHref="/admin" label="Back to Dashboard" />
         {selectedCampId && <CampServerNotice campId={selectedCampId} />}
+        <ReceptionTools campId={selectedCampId} />
 
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
