@@ -9,7 +9,8 @@
 - **CRM LIVE (544fdce + migration 20261221000000, backup vyora-crm-backup-2026-12-21T14-11-33):** invoice page 1 classic GST style (like myBillBook) – one line per test, Bill To + details boxes, bank/terms, tax summary; patient annexure agency-wise; agency "Bill to company" switch; letterhead / blank space + headings on every page.
 - **Camp package v1.1.0-158** (D:/Vyora-Camp-Package) uploaded in parts (scratchpad upload-multipart.mjs: 8 MB × 6 parallel, resume) and SHA-256 verified by download.
 - 22-12: Ekalbara continues as the SAME camp (721 checked in, 439 pre-registered; camp ACTIVE, not on a laptop).
-- After-camp list: memory after-camp-build-list-2112 (reception helper/requests from desks with neon popup, next-station card, staff + coordinator sidebar, Chrome direct printing without app).
+- Camp-day notes 21-12 night: Ekalbara downloaded to the camp laptop (stays after shutdown; morning = Start Camp Server in the SAME folder; phone address may change with another router). New staff logins: create on live → laptop hotspot 1 min → camp-server "Send now". npm "major update" notice at start is harmless (do not update). Phones logged out: fixed 8-h session, account edits revoke sessions, End duty, laptop address change.
+- After-camp list: memory after-camp-build-list-2112 (sliding login sessions + 12 h idle, reception helper/requests from desks with neon popup, next-station card, staff + coordinator sidebar, Chrome direct printing without app).
 
 ## 20-12-2026
 - **Live data fixes (OHC backups vyora-backup-neondb-2026-12-20T15-00-21 and T16-05-02 first):** ADH0081/ADH0087/ADH0111 package blood tests put back (removed at check-in 05-12; lab must still enter values from the PDF). 16 Atladra people got their audiometry report via Bulk upload (signed review reopened with reason, ENT signed all 16; WALKIN-7KAG0 scanned PDF picked by hand). ADH0009 skipped. Final sign stays valid (gap: no "sign again" button after a reopen).

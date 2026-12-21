@@ -33,7 +33,7 @@ Local run: embedded PG :5499 (scratchpad crmdb), `node crm.mjs start` (:3100, ad
 - **Print centre** (/print-centre): sets Summary → Lab → PFT → Audio → X-ray → ECG → Vision → other desks or single parts, many in one PDF; Print pending / Printed / Not signed; staff only.
 
 ## First thing next session
-- (21-12) Ask how the 22-12 camp went (slip tick/box on pocketPOS, barcode SCAN AGAIN, Mark all normal, Assign desks offline). Then build the after-camp list (memory after-camp-build-list-2112): Coordinator sidebar first (~1 h), then reception requests-from-desks flow, next-station card, staff sidebar, Chrome direct printing (no app, avoids antivirus).
+- (21-12) Ask how the 22-12 camp went (slip tick/box on pocketPOS, barcode SCAN AGAIN, Mark all normal, Assign desks offline). Then build the after-camp list (memory after-camp-build-list-2112): Coordinator sidebar first (~1 h), sliding login sessions (no logout mid-camp), then reception requests-from-desks flow, next-station card, staff sidebar, Chrome direct printing (no app, avoids antivirus).
 - (20-12) Finish the invoice page-break check, then push CRM (+ OHC 0859449 only if the owner says push). Ask: ADH0111/ADH0087 lab values entered? Decision on Direct Payroll PFR-only 2 people. Lab not-processed: 14 kit numbers still waiting.
 - (19-12) Ask: real quotation entered in CRM Billing? Help check the first camp invoice (preview → "Check before issuing" → draft). Ask for the 14 lab kit emp codes.
 0. Build header & footer settings per document (image or text+logo; one design for all clients) – owner asked 17-12.
