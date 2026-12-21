@@ -43,7 +43,7 @@ export async function printSetPdf(req: Request) {
       .innerJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
       .leftJoin(agencies, eq(agencies.id, employees.agencyId))
       .where(and(eq(employees.campId, campId), inArray(employees.id, ids), eq(doctorReviews.isSigned, true)))
-      .orderBy(employees.uhid);
+      .orderBy(agencies.name, employees.empCode); // owner 21-12-2026: agency-wise
     if (!rows.length) return NextResponse.json({ error: "None of these employees has a signed report yet." }, { status: 400 });
 
     const vendor = user.role === "PRINT_VENDOR";

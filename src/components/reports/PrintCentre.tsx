@@ -40,6 +40,8 @@ export function PrintCentre() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("pending");
   const [parts, setParts] = useState<Set<string>>(new Set(PARTS.map((p) => p.key)));
+  // owner 21-12-2026: "person" = full set per person; "part" = one pile per part (all Vision agency-wise, then all PFT …)
+  const [order, setOrder] = useState<"person" | "part">("person");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<{ done: number; total: number; note: string } | null>(null);
   // remove from "Printed": who, and the reason typed in the box
@@ -117,8 +119,10 @@ export function PrintCentre() {
   };
   const addIncluded = (m: Map<string, string[]>, camp: string, res: Response) => {
     const ids = (res.headers.get("X-Included") || "").split(",").filter(Boolean);
-    if (ids.length) m.set(camp, [...(m.get(camp) ?? []), ...ids]);
+    if (ids.length) m.set(camp, Array.from(new Set([...(m.get(camp) ?? []), ...ids])));
   };
+  /** camp → agency (Direct Payroll last) → emp code: the order of the printed pile (owner 21-12-2026) */
+  const agencyOrder = (list: Row[]) => [...list].sort((a, b) => String(a.campFolder || a.camp).localeCompare(String(b.campFolder || b.camp)) || (a.agency ? 0 : 1) - (b.agency ? 0 : 1) || String(a.agency ?? "").localeCompare(String(b.agency ?? "")) || String(a.empCode ?? "").localeCompare(String(b.empCode ?? "")));
 
   /** One print-set request; a dropped connection / server error is retried (never stops the whole job). */
   const fetchSet = async (camp: string, ids: string[], partList: string[], zip: boolean): Promise<{ res: Response | null; error: string }> => {
@@ -220,13 +224,17 @@ export function PrintCentre() {
     if (!list.length) return;
     const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
     if (!partList.length) return alert("Choose at least one part to print.");
-    if (mode === "download") return downloadZip(list, partList);
+    if (mode === "download") return downloadZip(agencyOrder(list), partList);
+    list = agencyOrder(list);
     const { PDFDocument } = await import("pdf-lib");
     const files: { name: string; bytes: Uint8Array }[] = [];
-    setProgress({ done: 0, total: list.length, note: "" });
+    const passes = order === "part" ? partList.map((p) => [p]) : [partList];
+    setProgress({ done: 0, total: list.length * passes.length, note: "" });
     let done = 0;
     let skipped = 0;
     const included = new Map<string, string[]>();
+    for (const passParts of passes) {
+    const passName = passes.length > 1 ? `${PARTS.find((p) => p.key === passParts[0])?.label ?? passParts[0]}_` : "";
     for (let f = 0; f < list.length; f += PER_FILE) {
       const chunk = list.slice(f, f + PER_FILE);
       const merged = await PDFDocument.create();
@@ -235,7 +243,7 @@ export function PrintCentre() {
       for (const [camp, people] of byCamp) {
         for (let i = 0; i < people.length; i += PER_REQUEST) {
           const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
-          const { res, error } = await fetchSet(camp, ids, partList, false);
+          const { res, error } = await fetchSet(camp, ids, passParts, false);
           try {
             if (!res) throw new Error(error || "Could not build the PDF.");
             const doc = await PDFDocument.load(await res.arrayBuffer());
@@ -250,7 +258,8 @@ export function PrintCentre() {
           setProgress((p) => (p ? { ...p, done } : p));
         }
       }
-      if (merged.getPageCount()) files.push({ name: `Vyora_report_sets_${f + 1}-${f + chunk.length}.pdf`, bytes: await merged.save() });
+      if (merged.getPageCount()) files.push({ name: `Vyora_${passName.replace(/\s+/g, "_")}report_sets_${f + 1}-${f + chunk.length}.pdf`, bytes: await merged.save() });
+    }
     }
     for (const file of files) {
       const url = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: "application/pdf" }));
@@ -350,6 +359,13 @@ export function PrintCentre() {
           ))}
           <button onClick={() => setParts(new Set(PARTS.map((p) => p.key)))} className="underline text-[#008C8C]">Full set</button>
           <span className="text-slate-400">Untick parts to print a single page (e.g. only the summary).</span>
+          <label className="inline-flex items-center gap-1 font-bold text-slate-700">
+            Order:
+            <select value={order} onChange={(e) => setOrder(e.target.value as "person" | "part")} className="px-2 py-1 border border-slate-300 rounded-lg bg-white font-normal">
+              <option value="person">Person-wise – full set per person, agency by agency</option>
+              <option value="part">Part-wise – one pile per part (e.g. all Vision agency by agency, then all PFT)</option>
+            </select>
+          </label>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => printRows(chosen, "print")} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Straight to the connected printer">
