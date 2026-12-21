@@ -368,6 +368,26 @@ export function CustomDeskWorkspace({ desk, campId }: { desk: CustomDesk; campId
                 {!isArrived && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-bold text-amber-900">Click “Mark As Arrived” above before saving.</div>
                 )}
+                {/* owner 21-12-2026: vision desks – one tap fills the normal values (like the field doctor); change only what differs */}
+                {/vision|eye/i.test(desk.name) && desk.fields.some((f) => f.type === "select" || f.type === "yesno") && (
+                  <button
+                    type="button"
+                    disabled={!isArrived}
+                    onClick={() =>
+                      setValues((x) => {
+                        const n = { ...x };
+                        for (const f of desk.fields) {
+                          if (f.type === "select" && f.options?.length) n[f.key] = f.options[0];
+                          else if (f.type === "yesno") n[f.key] = "No";
+                        }
+                        return n;
+                      })
+                    }
+                    className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-black disabled:opacity-40"
+                  >
+                    ✓ Mark all normal
+                  </button>
+                )}
                 {desk.fields.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     {desk.fields.map((f) => {
