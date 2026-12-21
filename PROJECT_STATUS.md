@@ -1,6 +1,6 @@
 # Vyora OHC – Project Status
 
-**Last updated:** 21-12-2026 23:15 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `54a8c27` (deploy confirmed 21-12) · CRM `main` @ `027108a`, CRM migration 20261219000000 · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-158-g54a8c27** (uploaded + SHA-256 verified 21-12) on Admin → Camp laptop package
+**Last updated:** 21-12-2026 23:15 IST · **LIVE since 02-12-2026** on https://ohc-operational-system.vercel.app · live code = GitHub `main` @ `54a8c27` (deploy confirmed 21-12) · CRM `main` @ `544fdce`, CRM migration 20261221000000 · database at migration **0038** (0032 reserved for the lab tracker) · camp laptop package **v1.1.0-158-g54a8c27** (uploaded + SHA-256 verified 21-12) on Admin → Camp laptop package
 **Tests (17-12-2026):** 586 unit · main e2e 391/391 (now with a real PDF) · slip-hr 52/52 · (10/11-12:) tests-per-employee 49/49 · converter 54/54 · offline camp rehearsal 59/59. (Local PC: Edge half-updated → run test servers with CHROME_PATH=Chrome for PDFs.)
 **Handover documentation:** `docs/production-handover/` (start with `FOUNDER-START-HERE.md`; not in Git – `docs/` holds real samples).
 
