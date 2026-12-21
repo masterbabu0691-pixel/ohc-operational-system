@@ -207,15 +207,15 @@ export async function buildEmployeePdf(summary: Buffer | null, employeeId: strin
     (await out.copyPages(sum, sum.getPageIndices())).forEach((p) => out.addPage(p));
   }
   const list = await reportFilesInOrder(employeeId, campId, parts);
-  // Owner 21-12-2026: agency name on EVERY report page (was vision only), so piles can be sorted agency-wise by hand.
-  const agency = list.length ? await visionAgencyLabel(employeeId, campId) : null;
+  // Owner 21-12-2026: agency name on the VISION pages only (lab / audio reports already show the agency).
+  const agency = list.some((r) => partOfStation(r.station) === "vision") ? await visionAgencyLabel(employeeId, campId) : null;
   for (const r of list) {
     try {
       const before = out.getPageCount();
       await appendFile(out, r.fileId);
       // Owner 20-12-2026: agency name on the vision report, so hard-copy sets can be sorted agency-wise.
       // Stamped at print time, so reports signed earlier get it too (the saved signed file is not changed).
-      if (agency) for (let pg = before; pg < out.getPageCount(); pg++) await stampAgency(out, pg, agency);
+      if (agency && partOfStation(r.station) === "vision") for (let pg = before; pg < out.getPageCount(); pg++) await stampAgency(out, pg, agency);
     } catch (err) {
       console.error("[combined pdf] skipped file", r.fileId, err);
     }
