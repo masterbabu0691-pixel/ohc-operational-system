@@ -4,9 +4,14 @@ import { checkKitBarcode, kitMain } from "@/lib/kit-barcode";
 const p = { uhid: "VYOHC-2026-000149", empCode: "ADH0283" };
 
 describe("kit barcode check (phlebotomy)", () => {
-  it("accepts 9-digit kits and tube stickers with one letter", () => {
+  it("9-digit setting: exactly 9 digits; a tube sticker (P / F) or an extra digit → scan again (owner 21-12-2026)", () => {
     expect(checkKitBarcode("397518370", p, "NINE_DIGITS")).toEqual({ ok: true, code: "397518370", main: "397518370" });
-    expect(checkKitBarcode(" 397518453f ", p, "NINE_DIGITS")).toEqual({ ok: true, code: "397518453F", main: "397518453" });
+    const f = checkKitBarcode(" 397518453f ", p, "NINE_DIGITS");
+    expect(f.ok).toBe(false);
+    expect(!f.ok && f.error).toMatch(/tube sticker.*SCAN AGAIN/);
+    expect(checkKitBarcode("3975183705", p, "NINE_DIGITS").ok).toBe(false);
+    expect(checkKitBarcode("1234567", p, "SEVEN_DIGITS").ok).toBe(true);
+    expect(checkKitBarcode("12345678", p, "SEVEN_DIGITS").ok).toBe(false);
   });
   it("9-digit setting: rejects the UHID, the employee code and wrong lengths", () => {
     expect(checkKitBarcode("VYOHC-2026-000149", p, "NINE_DIGITS").ok).toBe(false);
@@ -32,8 +37,8 @@ describe("kit barcode check (phlebotomy)", () => {
 import { inferKitLength } from "@/lib/kit-barcode";
 describe("scanner adds one extra digit (owner 10-12-2026)", () => {
   const p2 = { uhid: "VYOHC-2026-000149", empCode: "ADH0283" };
-  it("9-digit setting: 10 digits → last digit removed and reported", () => {
-    expect(checkKitBarcode("3975183705", p2, "NINE_DIGITS")).toEqual({ ok: true, code: "397518370", main: "397518370", trimmed: "5" });
+  it("fixed length is strict: 10 digits on a 9-digit setting → scan again (owner 21-12-2026)", () => {
+    expect(checkKitBarcode("3975183705", p2, "NINE_DIGITS").ok).toBe(false);
   });
   it("any format: learns the camp's kit length from saved kits", () => {
     const kits = ["397518370", "397518371", "397518372P", "397518373", "397518374"];

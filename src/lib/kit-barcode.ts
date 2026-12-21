@@ -3,10 +3,14 @@
 // code (the UHID on the slip, the employee ID card, a 12-digit number on the box …). Only a real kit number is
 // accepted, so a wrong scan is stopped BEFORE blood is drawn. Pure (no database, no browser).
 
-export const KIT_FORMATS = ["ANY", "NINE_DIGITS"] as const;
+// Owner 21-12-2026: the Admin picks the exact length; anything else is refused ("Scan again").
+export const KIT_FORMATS = ["ANY", "SEVEN_DIGITS", "EIGHT_DIGITS", "NINE_DIGITS", "TEN_DIGITS"] as const;
 export type KitFormat = (typeof KIT_FORMATS)[number];
 export const KIT_FORMAT_LABELS: Record<KitFormat, string> = {
-  NINE_DIGITS: "9 digits (tube stickers may end with one letter, e.g. 397518453F)",
+  SEVEN_DIGITS: "Exactly 7 digits – anything else (tube sticker with P / F, extra digit) → Scan again",
+  EIGHT_DIGITS: "Exactly 8 digits – anything else (tube sticker with P / F, extra digit) → Scan again",
+  NINE_DIGITS: "Exactly 9 digits – anything else (tube sticker with P / F, extra digit) → Scan again",
+  TEN_DIGITS: "Exactly 10 digits – anything else (tube sticker with P / F, extra digit) → Scan again",
   ANY: "Any format – letters and / or digits, 4–30 (default; UHID and employee code are still refused)",
 };
 
@@ -25,6 +29,8 @@ export function inferKitLength(kits: (string | null | undefined)[]): number | nu
   const [best, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
   return n / lens.length >= 0.9 ? best : null;
 }
+
+const DIGITS: Record<Exclude<KitFormat, "ANY">, number> = { SEVEN_DIGITS: 7, EIGHT_DIGITS: 8, NINE_DIGITS: 9, TEN_DIGITS: 10 };
 
 /** Clean a scanned / typed kit code: capitals, no spaces (dashes are kept – some labs print them). */
 export function cleanKit(raw: string | null | undefined): string {
@@ -47,8 +53,10 @@ export function checkKitBarcode(
 ): KitCheck {
   let code = cleanKit(raw);
   if (!code) return { ok: false, error: "Scan or enter the kit barcode." };
-  // one extra digit at the end from the scanner → removed (9-digit kits, or the camp's usual kit length)
-  const want = format === "NINE_DIGITS" ? 9 : campKitLength;
+  const exact = DIGITS[format as Exclude<KitFormat, "ANY">] ?? null;
+  // ANY format only: one extra digit at the end from the scanner → removed (the camp's usual kit length).
+  // A fixed length (owner 21-12-2026) is strict: a longer scan is refused below ("Scan again").
+  const want = exact ? null : campKitLength;
   let trimmed: string | undefined;
   if (want && code.length === want + 1 && /^\d+$/.test(code)) {
     trimmed = code.slice(-1);
@@ -58,11 +66,11 @@ export function checkKitBarcode(
     return { ok: false, error: `"${code}" is the person's UHID, not a lab kit. Scan the barcode on the kit / tube.` };
   if (person.empCode && bare(code) === bare(person.empCode))
     return { ok: false, error: `"${code}" is the employee code, not a lab kit. Scan the barcode on the kit / tube.` };
-  if (format === "NINE_DIGITS") {
-    if (!/^\d{9}[A-Z]?$/.test(code)) {
+  if (exact) {
+    if (!new RegExp(`^\\d{${exact}}$`).test(code)) {
       const digits = code.replace(/\D/g, "").length;
-      const why = /^\d+$/.test(code) ? `it has ${digits} digits` : "it is not a kit number";
-      return { ok: false, error: `"${code}" is not a lab kit barcode (${why}; a kit has 9 digits). Scan the kit again.` };
+      const why = /[A-Z]$/.test(code) && digits === exact ? `it ends with "${code.slice(-1)}" – that is a tube sticker` : /^\d+$/.test(code) ? `it has ${digits} digits` : "it is not a kit number";
+      return { ok: false, error: `"${code}" is not the kit barcode (${why}; the kit has exactly ${exact} digits). SCAN AGAIN.` };
     }
   } else if (!/^[A-Z0-9][A-Z0-9\-/.]{3,29}$/.test(code)) {
     return { ok: false, error: `"${code}" does not look like a kit barcode (4–30 letters / digits).` };

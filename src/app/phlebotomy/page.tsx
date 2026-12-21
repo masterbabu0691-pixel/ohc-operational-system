@@ -79,6 +79,8 @@ export default function PhlebotomyStationPage() {
   const [extraChecked, setExtraChecked] = useState<Record<string, boolean>>({});
   const [verifySample, setVerifySample] = useState("urine");
   const [kitFormat, setKitFormat] = useState<KitFormat>("ANY");
+  // owner 21-12-2026: the refused scan is shown in orange until the next scan
+  const [badScan, setBadScan] = useState<string | null>(null);
   useEffect(() => {
     listSamples().then((r) => {
       setSampleDefs(r.config.samples);
@@ -592,6 +594,7 @@ export default function PhlebotomyStationPage() {
     if (local && !local.ok) {
       playErrorBuzz();
       speak("Wrong barcode. Scan the kit again.");
+      setBadScan(barcodeInput.trim().toUpperCase());
       return setErrorBanner(local.error);
     }
     if (local?.ok && local.trimmed) setBarcodeInput(local.code); // extra scanner digit removed (also offline)
@@ -1161,10 +1164,12 @@ export default function PhlebotomyStationPage() {
                       onChange={(e) => {
                         const val = e.target.value.toUpperCase();
                         setBarcodeInput(val);
+                        setBadScan(null);
                         if (val.length >= 4) validateBarcodeInstant(val);
                       }}
-                      className="w-full px-4 py-2.5 border-2 border-rose-500 rounded-xl text-sm font-mono font-black text-[#002642] uppercase read-only:bg-slate-100 read-only:border-slate-300"
+                      className={`w-full px-4 py-2.5 border-2 rounded-xl text-sm font-mono font-black uppercase read-only:bg-slate-100 read-only:border-slate-300 ${badScan ? "border-orange-500 bg-orange-100 text-orange-800" : "border-rose-500 text-[#002642]"}`}
                     />
+                    {badScan ? <div className="mt-1 rounded-lg bg-orange-500 text-white text-sm font-black px-3 py-2">⚠ Wrong barcode “{badScan}” – SCAN AGAIN (the kit sticker, exact length)</div> : null}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
