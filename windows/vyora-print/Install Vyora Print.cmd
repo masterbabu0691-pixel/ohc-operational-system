@@ -12,6 +12,7 @@ set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
 start "" "%DEST%\VyoraPrint.exe"
 echo.
 echo Vyora Print is installed and running (it also starts with Windows).
-echo A test slip should have printed. If not: connect the USB thermal printer, switch it on, run this again.
+echo A test slip should have printed. If not: connect the thermal printer by USB cable, OR pair it in
+echo Windows Settings - Bluetooth and devices (PIN usually 0000 or 1234), switch it on, then run this again.
 echo.
 pause

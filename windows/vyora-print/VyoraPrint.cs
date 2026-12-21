@@ -1,7 +1,8 @@
 // Vyora Print for Windows (owner 16-12-2026): prints Vyora check-in slips on a USB thermal printer the moment the UHID
 // is made – no print preview, no Chrome switches, no printer driver, no admin rights. Same job as the Android app:
 // a tiny web server ONLY on this PC (127.0.0.1:18089); the reception page sends the ESC/POS slip, it goes straight to
-// the first USB printer found (Windows "USB Printing Support" device). Runs hidden; one copy at a time.
+// the first USB printer found (Windows "USB Printing Support" device), else a Bluetooth printer paired with this PC
+// (owner 21-12-2026). Runs hidden; one copy at a time.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -69,6 +70,88 @@ static class UsbPrinters
     }
 }
 
+/// Owner 21-12-2026: a thermal printer paired with this PC over Bluetooth shows up as a COM port
+/// ("Standard Serial over Bluetooth link"). Tried when no USB printer works. Optional printer-port.txt next to the exe
+/// (e.g. "COM5") names the port by hand.
+static class BtPrinters
+{
+    static string good;
+
+    public static List<string> Ports()
+    {
+        var list = new List<string>();
+        try
+        {
+            var f = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "printer-port.txt");
+            if (File.Exists(f)) { var p = File.ReadAllText(f).Trim().ToUpperInvariant(); if (p.StartsWith("COM")) list.Add(p); }
+        }
+        catch { }
+        try
+        {
+            using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DEVICEMAP\SERIALCOMM"))
+            {
+                if (k != null)
+                    foreach (var n in k.GetValueNames())
+                        if (n.IndexOf("BthModem", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            var v = k.GetValue(n) as string;
+                            if (!string.IsNullOrEmpty(v) && !list.Contains(v)) list.Add(v);
+                        }
+            }
+        }
+        catch { }
+        if (good != null && list.Contains(good)) { list.Remove(good); list.Insert(0, good); }
+        return list;
+    }
+
+    public static void Print(byte[] data)
+    {
+        Exception last = null;
+        foreach (var p in Ports())
+        {
+            try
+            {
+                using (var sp = new System.IO.Ports.SerialPort(p, 9600))
+                {
+                    sp.WriteTimeout = 8000;
+                    sp.Open();
+                    sp.Write(data, 0, data.Length);
+                    Thread.Sleep(400); // let the last bytes leave before the link closes
+                }
+                good = p;
+                return;
+            }
+            catch (Exception e) { last = e; }
+        }
+        throw last ?? new Exception("No Bluetooth printer paired with this PC.");
+    }
+}
+
+/// USB first (fastest), then Bluetooth.
+static class Printers
+{
+    public static string Kind()
+    {
+        if (UsbPrinters.Paths().Count > 0) return "USB printer";
+        return BtPrinters.Ports().Count > 0 ? "Bluetooth printer" : null;
+    }
+
+    public static void Print(byte[] data)
+    {
+        string usbError = null;
+        if (UsbPrinters.Paths().Count > 0)
+        {
+            try { UsbPrinters.Print(data); return; }
+            catch (Exception e) { usbError = e.Message; }
+        }
+        try { BtPrinters.Print(data); }
+        catch (Exception e)
+        {
+            throw new Exception((usbError != null ? "USB: " + usbError + " / " : "No USB printer found. ") + "Bluetooth: " + e.Message);
+        }
+    }
+}
+
 static class Program
 {
     const int PORT = 18089;
@@ -82,7 +165,7 @@ static class Program
             if (!fresh) return; // already running
             if (args.Length > 0 && args[0] == "--test")
             {
-                UsbPrinters.Print(Encoding.ASCII.GetBytes("\x1b@\x1b" + "a\x01\x1b" + "E\x01VYORA PRINT\x1b" + "E\x00\nPC test print OK\n\n\n\x1dVB\x00"));
+                Printers.Print(Encoding.ASCII.GetBytes("\x1b@\x1b" + "a\x01\x1b" + "E\x01VYORA PRINT\x1b" + "E\x00\nPC test print OK\n\n\n\x1dVB\x00"));
                 return;
             }
             var server = new TcpListener(IPAddress.Loopback, PORT);
@@ -147,7 +230,7 @@ static class Program
                 if (method == "OPTIONS") { Reply(s, 204, "No Content", origin, null); return; }
                 if (method == "GET" && path.StartsWith("/status"))
                 {
-                    Reply(s, 200, "OK", origin, "{\"ok\":true,\"printer\":" + (UsbPrinters.Paths().Count > 0 ? "\"USB printer\"" : "null") + "}");
+                    Reply(s, 200, "OK", origin, "{\"ok\":true,\"printer\":" + (Printers.Kind() != null ? "\"" + Printers.Kind() + "\"" : "null") + "}");
                     return;
                 }
                 if (method == "POST" && path.StartsWith("/print"))
@@ -158,7 +241,7 @@ static class Program
                     var body = new byte[len]; int got = 0;
                     while (got < len) { int r = s.Read(body, got, len - got); if (r <= 0) break; got += r; }
                     if (got < len) return;
-                    try { UsbPrinters.Print(body); Reply(s, 200, "OK", origin, "printed"); }
+                    try { Printers.Print(body); Reply(s, 200, "OK", origin, "printed"); }
                     catch (Exception e) { Reply(s, 503, "Service Unavailable", origin, e.Message); }
                     return;
                 }
