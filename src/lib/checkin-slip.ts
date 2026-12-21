@@ -3,6 +3,7 @@
 // Shows who the person is, the desks they must visit (their own tests), the phlebotomy tests and an empty box
 // for the lab kit sticker. Super Admin switches each part on/off per client (clients.slip_settings).
 // Pure helpers only (used by the server action, the print screen and the tests). No database, no browser.
+import { COMPANY } from "@/lib/company";
 
 export interface SlipSettings {
   /** Paper width of the thermal printer. */
@@ -228,7 +229,7 @@ export function slipHtml(s: SlipData, settings: SlipSettings): string {
     .join("");
   const tests = settings.showTests && testLines ? `<div class="sec">PHLEBOTOMY TESTS</div>${testLines}` : "";
   const kit = settings.showKitBox && (t.blood.length || t.urine.length || t.other.length)
-    ? `<div class="sec">PASTE LAB KIT STICKER HERE</div><div class="kit"></div>`
+    ? `<div class="kit"><span>Stick barcode here</span></div>`
     : "";
   let barcode = "";
   if (settings.showBarcode) {
@@ -259,9 +260,11 @@ hr { border: 0; border-top: 1px dashed #000; margin: 2mm 0; }
 .desk { padding: .6mm 0; font-size: ${narrow ? 11 : 13}px; }
 .box { display: inline-block; width: ${narrow ? 3.2 : 3.8}mm; height: ${narrow ? 3.2 : 3.8}mm; border: 1.5px solid #000; margin-right: 2mm; vertical-align: -0.6mm; text-align: center; line-height: ${narrow ? 3 : 3.6}mm; font-size: 10px; }
 .test { word-break: break-word; }
-.kit { height: 28mm; border: 1.5px dashed #000; margin-top: 1mm; }
+.kit { height: 28mm; border: 2px solid #000; margin-top: 2mm; display: flex; align-items: flex-start; justify-content: center; }
+.kit span { font-size: 10px; font-weight: 700; margin-top: 1mm; }
 .foot { text-align: center; font-size: 9px; margin-top: 2mm; }
 </style></head><body>
+<div class="c" style="font-weight:800;font-size:12px">${esc(COMPANY.name.toUpperCase())}</div>
 <div class="title c">CHECK-IN SLIP</div>
 <div class="sub">${esc(s.campName)}</div>
 ${company}

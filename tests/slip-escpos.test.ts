@@ -18,9 +18,12 @@ describe("direct-print slip for RawBT (owner 10-12-2026)", () => {
     expect(t).toContain("RAVI TESTKAR - DEMO");
     expect(t).toContain("[ ] Nurse vitals");
     expect(t).toContain("Blood: CBC, Zinc");
-    expect(t).toContain("Lab kit sticker");
+    expect(t).toContain("Stick barcode here"); // owner 21-12-2026: clear rectangle
+    expect(t).toContain("VYORA HEALTHCARE PVT. LTD.");
     expect(Array.from(b.slice(-4))).toEqual([0x1d, 0x56, 0x42, 0]);
-    expect(Array.from(b).every((x) => x < 128)).toBe(true);
+    // plain text plus only the printer (PC437) tick and box-line characters (owner 21-12-2026)
+    const allowed = new Set([0xfb, 0xda, 0xc4, 0xbf, 0xb3, 0xc0, 0xd9]);
+    expect(Array.from(b).every((x) => x < 128 || allowed.has(x))).toBe(true);
   });
   it("every line fits 32 columns - prints cleanly on 58 mm and 80 mm (owner 16-12-2026)", () => {
     const desks = Array.from({ length: 9 }, (_, i) => ({ station: "S" + i, label: "Vision Screening_ Computerized " + i, done: i % 2 === 0 }));

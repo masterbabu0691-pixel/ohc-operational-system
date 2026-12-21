@@ -109,7 +109,8 @@ describe("printed slip", () => {
     expect(html).toContain("VISIT THESE DESKS");
     expect(html).toContain("&#10003;"); // X-ray already done
     expect(html).toContain("<b>Blood:</b> CBC, Serum Zinc");
-    expect(html).toContain("PASTE LAB KIT STICKER HERE");
+    expect(html).toContain("Stick barcode here"); // owner 21-12-2026: clear rectangle
+    expect(html).toContain("VYORA HEALTHCARE PVT. LTD.");
     expect(html).toContain("TEST Company · Direct Payroll");
     expect(html).toContain("size: 80mm auto");
     expect(html).toContain("<svg");
