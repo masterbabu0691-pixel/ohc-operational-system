@@ -1,8 +1,9 @@
 # Start here next session (short handover – saves re-reading everything)
 
-**Written:** 21-12-2026 00:10 IST. **Read this + PROJECT_STATUS.md only**, then continue.
+**Written:** 21-12-2026 23:15 IST. **Read this + PROJECT_STATUS.md only**, then continue.
 
 ## Where things stand
+- **21-12 night:** OHC live `54a8c27`, CRM live `544fdce` (migration 20261221000000). Camp package **v1.1.0-158** online + verified. 22-12 = Ekalbara offline camp (same camp continued). Upload big files with scratchpad upload-multipart.mjs (single PUT fails on this line).
 - **20-12 end of day:** OHC live code 87c64aa (billing) on top of 7672d9b; local commits NOT pushed: `0859449` (vision agency stamp) + status commits. CRM live `355a9e3` (invoice layout). CRM branch `feature/invoice-page-breaks` `5303e2f` WIP (letterhead / blank space + headings on every page) – check scratchpad big-lh.pdf / big-nolh.pdf first, then ask the owner to push.
 - **Atladra invoice:** live CRM draft DRAFT-CA1321C0 Rs 2,59,320 (Exempt). Before issuing: owner fills CRM Settings (signature, stamp, bank details), SAC 999312, included items, Zinc list 1850; GST answer from the CA. Never issue without the owner.
 - OHC Super Admin login has a 2-step code: live UI automation needs the owner to type the code in a visible Chrome (scratchpad audio-live.mjs pattern). CRM login = SEED_ADMIN_* in D:/vyora-careos/.env (no 2-step).
@@ -32,6 +33,7 @@ Local run: embedded PG :5499 (scratchpad crmdb), `node crm.mjs start` (:3100, ad
 - **Print centre** (/print-centre): sets Summary → Lab → PFT → Audio → X-ray → ECG → Vision → other desks or single parts, many in one PDF; Print pending / Printed / Not signed; staff only.
 
 ## First thing next session
+- (21-12) Ask how the 22-12 camp went (slip tick/box on pocketPOS, barcode SCAN AGAIN, Mark all normal, Assign desks offline). Then build the after-camp list (memory after-camp-build-list-2112): Coordinator sidebar first (~1 h), then reception requests-from-desks flow, next-station card, staff sidebar, Chrome direct printing (no app, avoids antivirus).
 - (20-12) Finish the invoice page-break check, then push CRM (+ OHC 0859449 only if the owner says push). Ask: ADH0111/ADH0087 lab values entered? Decision on Direct Payroll PFR-only 2 people. Lab not-processed: 14 kit numbers still waiting.
 - (19-12) Ask: real quotation entered in CRM Billing? Help check the first camp invoice (preview → "Check before issuing" → draft). Ask for the 14 lab kit emp codes.
 0. Build header & footer settings per document (image or text+logo; one design for all clients) – owner asked 17-12.
