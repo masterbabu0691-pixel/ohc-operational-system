@@ -74,8 +74,14 @@ export function PrintCentre() {
     getPrintCentreOptions().then(setOpts);
   }, []);
   const load = useCallback(async () => {
-    setRows(null);
     setError("");
+    // owner 26-12-2026: nothing is listed until a camp is chosen (other clients' people were mixed in before "Apply")
+    if (!applied.campId) {
+      setRows([]);
+      setPicked(new Set());
+      return;
+    }
+    setRows(null);
     const r = await getPrintCentreList({ clientId: applied.clientId || null, campId: applied.campId || null, from: applied.from || null, to: applied.to || null, search: applied.search || null });
     if (!r.success) setError(r.error);
     setRows(r.rows);
@@ -362,8 +368,8 @@ export function PrintCentre() {
       <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-end gap-2">
         <label className="space-y-1">
           <span className="block text-[11px] font-bold text-slate-500">Client</span>
-          <select value={clientId} onChange={(e) => { setClientId(e.target.value); setCampId(""); }} className={sel}>
-            <option value="">All clients</option>
+          <select value={clientId} onChange={(e) => { setClientId(e.target.value); setCampId(""); setApplied({ clientId: e.target.value, campId: "", from, to, search }); }} className={sel}>
+            <option value="">Choose client…</option>
             {clients.map(([id, n]) => (
               <option key={id} value={id}>{n}</option>
             ))}
@@ -371,8 +377,8 @@ export function PrintCentre() {
         </label>
         <label className="space-y-1">
           <span className="block text-[11px] font-bold text-slate-500">Camp</span>
-          <select value={campId} onChange={(e) => setCampId(e.target.value)} className={sel}>
-            <option value="">All camps</option>
+          <select value={campId} onChange={(e) => { setCampId(e.target.value); setApplied({ clientId, campId: e.target.value, from, to, search }); }} className={sel}>
+            <option value="">Choose camp…</option>
             {camps.filter((c) => !clientId || c.clientId === clientId).map((c) => (
               <option key={c.id} value={c.id}>{c.client} · {c.name}</option>
             ))}
@@ -420,7 +426,7 @@ export function PrintCentre() {
       </div>
 
       {!mode ? (
-        <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-sm text-slate-500">Choose the camp above, then <b>ORIGINAL SET</b> or <b>DUPLICATE SET</b>.</div>
+        <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-sm text-slate-500">{applied.campId ? <>Choose <b>ORIGINAL SET</b> or <b>DUPLICATE SET</b>.</> : <>First choose the <b>client</b> and <b>camp</b> above.</>}</div>
       ) : (
       <>
       <div className={`grid grid-cols-2 sm:grid-cols-3 ${mode === "original" ? "lg:grid-cols-5" : "lg:grid-cols-6"} gap-2`}>
