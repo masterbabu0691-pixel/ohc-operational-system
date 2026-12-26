@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers, Download, Undo2, X, PackageCheck, AlertTriangle } from "lucide-react";
 import { getPrintCentreList, getPrintCentreOptions, markReportSetsPrinted, recordReportDownloads, resetPrintStatus, undoDownloadStatus } from "@/actions/print-centre-actions";
 import { DUPLICATE_PARTS, ORIGINAL_PAGES_PARTS, ORIGINAL_SUMMARY_PARTS, type CopyType } from "@/lib/print-copy";
+import { agencyCoverPdf } from "@/lib/print-cover";
 
 type Options = Awaited<ReturnType<typeof getPrintCentreOptions>>;
 type Row = Awaited<ReturnType<typeof getPrintCentreList>>["rows"][number];
@@ -139,6 +140,26 @@ export function PrintCentre() {
     });
 
   /** Owner 17-12-2026: a cancelled print dialog / failed download must NOT count as printed – ask first. */
+  // owner 26-12-2026: cover page details – small logo loaded once, camp / client / days / contents from the rows
+  const logoRef = React.useRef<Uint8Array | null | undefined>(undefined);
+  const coverLogo = async () => {
+    if (logoRef.current === undefined) logoRef.current = await fetch("/icon-192.png").then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null)).catch(() => null);
+    return logoRef.current;
+  };
+  const coverInfo = async (people: Row[], copy: CopyType, partKeys: string[]) => {
+    const [client, ...campRest] = (people[0]?.camp ?? "").split(" · ");
+    const days = Array.from(new Set(people.map((r) => r.day).filter(Boolean))).sort((x, y) => x.split("-").reverse().join("").localeCompare(y.split("-").reverse().join("")));
+    return {
+      company: "VYORA HEALTHCARE PVT. LTD.",
+      client,
+      camp: campRest.join(" · ") || people[0]?.campFolder || "",
+      campDays: days.length ? (days.length === 1 ? days[0] : `${days[0]} to ${days[days.length - 1]}`) : "",
+      // owner 26-12-2026: "Lab reports" named clearly; in the original the lab's own copy is put in by hand
+      contents: [...partKeys.map((k) => (k === "lab" ? "Lab reports" : PARTS.find((p) => p.key === k)?.label ?? k)), ...(copy === "ORIGINAL_PAGES" ? ["Lab reports (lab's original copy)"] : [])].join(" · "),
+      setKind: (copy === "DUPLICATE" ? "DUPLICATE" : "ORIGINAL") as "ORIGINAL" | "DUPLICATE",
+      logoPng: await coverLogo(),
+    };
+  };
   const COPY_LABEL: Record<CopyType, string> = { ORIGINAL_SUMMARY: "ORIGINAL – summary", ORIGINAL_PAGES: "ORIGINAL – other pages", DUPLICATE: "DUPLICATE set" };
   const confirmPrinted = async (included: Map<string, string[]>, partList: string[], format: "print" | "pdf" | "zip", copy: CopyType) => {
     const total = Array.from(included.values()).reduce((a, x) => a + x.length, 0);
@@ -228,6 +249,25 @@ export function PrintCentre() {
       running = Array.from({ length: Math.min(ZIP_PARALLEL, jobs.length) }, work);
       await Promise.all(running);
     } while (jobs.length);
+    // owner 26-12-2026: every agency folder starts with its cover page (the people in that folder, in order)
+    {
+      const safeName = (t: string) => t.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "Direct_Payroll";
+      const inZip = new Set(Array.from(included.values()).flat());
+      const groups = new Map<string, Row[]>();
+      for (const r of list) if (inZip.has(r.employeeId)) {
+        const k = `${clean(r.campFolder || r.camp)}/${safeName(r.agency || "")}`;
+        groups.set(k, [...(groups.get(k) ?? []), r]);
+      }
+      for (const [k, people] of groups) {
+        const cover = await agencyCoverPdf({
+          ...(await coverInfo(people, copy, partList)),
+          agency: people[0].agency || "Direct Payroll / no agency",
+          setLabel: COPY_LABEL[copy],
+          people: people.map((r) => ({ empCode: r.empCode ?? "", name: r.name ?? "", uhid: r.uhid ?? "", day: r.day ?? "" })),
+        });
+        all.file(`${k}/000_COVER_${k.split("/").pop()}.pdf`, cover);
+      }
+    }
     if (missing.length) all.file("_NOT_INCLUDED.txt", `These ${missing.length} report sets could not be built – they are in the "Failed" tab of the Print Centre. Select them there and download again.\r\n\r\n` + missing.map(({ r, why }) => [r.campFolder || r.camp, r.agency || "Direct Payroll", r.uhid, r.empCode, r.name, why].join(" | ")).join("\r\n"));
     if (files) {
       const blob = await all.generateAsync({ type: "blob", compression: "STORE" });
@@ -270,14 +310,27 @@ export function PrintCentre() {
     let skipped = 0;
     const included = new Map<string, string[]>();
     const failedIds = new Set<string>();
+    // owner 26-12-2026: ONE FILE PER AGENCY (camp → agency), each starting with an agency cover page listing the
+    // selected people in print order. No cover in the original summary pass (it would use a pre-printed letterhead
+    // sheet). A very big agency is split into parts of PER_FILE people ("part 1 of 4"), each with its own cover.
+    const groups: { camp: string; agency: string; people: Row[] }[] = [];
+    for (const r of list) {
+      const g = groups[groups.length - 1];
+      if (g && g.camp === r.campId && g.agency === (r.agency || "")) g.people.push(r);
+      else groups.push({ camp: r.campId, agency: r.agency || "", people: [r] });
+    }
+    const withCover = preset.copy !== "ORIGINAL_SUMMARY";
+    const safeName = (t: string) => t.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "Direct_Payroll";
     for (const passParts of passes) {
     const passName = passes.length > 1 ? `${PARTS.find((p) => p.key === passParts[0])?.label ?? passParts[0]}_` : "";
-    for (let f = 0; f < list.length; f += PER_FILE) {
-      const chunk = list.slice(f, f + PER_FILE);
+    for (const g of groups) {
+    const nParts = Math.ceil(g.people.length / PER_FILE);
+    for (let f = 0; f < g.people.length; f += PER_FILE) {
+      const people = g.people.slice(f, f + PER_FILE);
+      const camp = g.camp;
       const merged = await PDFDocument.create();
-      const byCamp = new Map<string, Row[]>();
-      chunk.forEach((r) => byCamp.set(r.campId, [...(byCamp.get(r.campId) ?? []), r]));
-      for (const [camp, people] of byCamp) {
+      const inFile: string[] = [];
+      {
         for (let i = 0; i < people.length; i += PER_REQUEST) {
           const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
           const { res, error } = await fetchSet(camp, ids, passParts, false, preset.letterhead);
@@ -295,6 +348,7 @@ export function PrintCentre() {
             const doc = await PDFDocument.load(await res.arrayBuffer());
             (await merged.copyPages(doc, doc.getPageIndices())).forEach((p) => merged.addPage(p));
             addIncluded(included, camp, res);
+            inFile.push(...(res.headers.get("X-Included") || "").split(",").filter(Boolean));
             skipped += Number(res.headers.get("X-Skipped") || 0);
           } catch (e) {
             ids.forEach((id) => failedIds.add(id));
@@ -305,7 +359,22 @@ export function PrintCentre() {
           setProgress((p) => (p ? { ...p, done } : p));
         }
       }
-      if (merged.getPageCount()) files.push({ name: `Vyora_${passName.replace(/\s+/g, "_")}report_sets_${f + 1}-${f + chunk.length}.pdf`, bytes: await merged.save() });
+      if (!merged.getPageCount()) continue;
+      if (withCover) {
+        const listed = people.filter((r) => inFile.includes(r.employeeId));
+        const cover = await PDFDocument.load(await agencyCoverPdf({
+          ...(await coverInfo(listed, preset.copy, passParts)),
+          agency: g.agency || "Direct Payroll / no agency",
+          setLabel: COPY_LABEL[preset.copy] + (passName ? ` – ${passName.replace(/_$/, "")}` : ""),
+          reportPages: merged.getPageCount(),
+          people: listed.map((r) => ({ empCode: r.empCode ?? "", name: r.name ?? "", uhid: r.uhid ?? "", day: r.day ?? "" })),
+          part: { n: f / PER_FILE + 1, of: nParts },
+        }));
+        const pages = await merged.copyPages(cover, cover.getPageIndices());
+        pages.forEach((p, k) => merged.insertPage(k, p));
+      }
+      files.push({ name: `Vyora_${safeName(g.agency)}_${passName.replace(/s+/g, "_")}${preset.copy}${nParts > 1 ? `_part${f / PER_FILE + 1}of${nParts}` : ""}.pdf`, bytes: await merged.save() });
+    }
     }
     }
     for (const file of files) {
@@ -406,7 +475,7 @@ export function PrintCentre() {
       <div className="grid sm:grid-cols-2 gap-3">
         <button type="button" onClick={() => chooseMode("original")} className={`text-left rounded-2xl border-2 p-4 transition ${mode === "original" ? "border-[#002642] bg-[#002642] text-white shadow-lg" : "border-slate-300 bg-white hover:border-[#002642]"}`}>
           <div className="text-lg font-black">ORIGINAL SET</div>
-          <div className={`text-xs ${mode === "original" ? "text-slate-200" : "text-slate-500"}`}>Summary on pre-printed letterhead · other pages on plain paper · lab = the lab&apos;s own colour copy · doctor signs + stamps by hand</div>
+          <div className={`text-xs ${mode === "original" ? "text-slate-200" : "text-slate-500"}`}>Summary on pre-printed letterhead · test reports on plain paper (no letterhead) · lab reports = the lab&apos;s own copy · doctor signs + stamps by hand</div>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold">
             <span>Complete: {rows ? oc.printed : "…"} / {rows ? ready : "…"}</span>
             <span>Summary pending: {rows ? oc.sum_pending : "…"}</span>
@@ -415,7 +484,7 @@ export function PrintCentre() {
         </button>
         <button type="button" onClick={() => chooseMode("duplicate")} className={`text-left rounded-2xl border-2 p-4 transition ${mode === "duplicate" ? "border-[#002642] bg-[#002642] text-white shadow-lg" : "border-slate-300 bg-white hover:border-[#002642]"}`}>
           <div className="text-lg font-black">DUPLICATE SET</div>
-          <div className={`text-xs ${mode === "duplicate" ? "text-slate-200" : "text-slate-500"}`}>Full set (summary, lab, PFT, audio, X-ray, vision) on plain paper · our letterhead, system sign + stamp</div>
+          <div className={`text-xs ${mode === "duplicate" ? "text-slate-200" : "text-slate-500"}`}>Full set (summary, lab reports, PFT, audio, X-ray, vision) on plain paper · our letterhead on the SUMMARY only (test reports as they are) · system sign + stamp</div>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold">
             <span>Printed: {rows ? dc.printed : "…"} / {rows ? ready : "…"}</span>
             <span>Pending: {rows ? dc.pending : "…"}</span>

@@ -21,9 +21,9 @@ export async function getPrintCentreOptions() {
   try {
     const user = await requireUser(PRINT_CENTRE_ROLES);
     const camps = await visibleReportCamps(user);
-    return { success: true as const, camps, isVendor: user.role === "PRINT_VENDOR" };
+    return { success: true as const, camps, isVendor: user.role === "PRINT_VENDOR", userName: clinicianDisplayName(user) };
   } catch (err) {
-    return { success: false as const, error: toActionError(err), camps: [], isVendor: false };
+    return { success: false as const, error: toActionError(err), camps: [], isVendor: false, userName: "" };
   }
 }
 
