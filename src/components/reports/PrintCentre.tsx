@@ -5,10 +5,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Printer, Search, Loader2, CheckCircle2, Clock, FileWarning, Layers, Download, Undo2, X, PackageCheck, AlertTriangle } from "lucide-react";
 import { getPrintCentreList, getPrintCentreOptions, markReportSetsPrinted, recordReportDownloads, resetPrintStatus, undoDownloadStatus } from "@/actions/print-centre-actions";
+import { DUPLICATE_PARTS, ORIGINAL_PAGES_PARTS, ORIGINAL_SUMMARY_PARTS, type CopyType } from "@/lib/print-copy";
 
 type Options = Awaited<ReturnType<typeof getPrintCentreOptions>>;
 type Row = Awaited<ReturnType<typeof getPrintCentreList>>["rows"][number];
-type Tab = "all" | "pending" | "downloaded" | "failed" | "printed" | "not_signed";
+type Tab = "all" | "pending" | "downloaded" | "failed" | "printed" | "not_signed" | "sum_pending" | "pages_pending";
+/** Owner 26-12-2026: the Print Centre has two options – ORIGINAL set and DUPLICATE set – each tracked on its own. */
+type Mode = "original" | "duplicate";
+type Preset = { parts: string[]; letterhead: boolean; copy: CopyType; markAllRequested?: boolean };
+const PRESET: Record<"origSummary" | "origPages" | "duplicate", Preset> = {
+  origSummary: { parts: ORIGINAL_SUMMARY_PARTS, letterhead: false, copy: "ORIGINAL_SUMMARY" },
+  // people with no other pages (e.g. summary + lab only) are done too – nothing to print for them
+  origPages: { parts: ORIGINAL_PAGES_PARTS, letterhead: true, copy: "ORIGINAL_PAGES", markAllRequested: true },
+  duplicate: { parts: DUPLICATE_PARTS, letterhead: true, copy: "DUPLICATE" },
+};
+/** Status of one person for the chosen set. */
+function statusIn(r: Row, mode: Mode): Tab {
+  if (r.status === "not_signed") return "not_signed";
+  if (mode === "original") return r.origSummaryAt && r.origPagesAt ? "printed" : !r.origSummaryAt ? "sum_pending" : "pages_pending";
+  if (r.dupAt) return "printed";
+  if (r.failReason) return "failed";
+  if (r.downloadedAt) return "downloaded";
+  return "pending";
+}
 
 const PARTS: { key: string; label: string }[] = [
   { key: "summary", label: "Summary" },
@@ -39,9 +58,7 @@ export function PrintCentre() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("pending");
-  const [parts, setParts] = useState<Set<string>>(new Set(PARTS.map((p) => p.key)));
-  // owner 26-12-2026: original copy – summary printed on pre-printed letterhead paper (our letterhead left out)
-  const [preprinted, setPreprinted] = useState(false);
+  const [mode, setMode] = useState<Mode | null>(null);
   // owner 21-12-2026: "person" = full set per person; "part" = one pile per part (all Vision agency-wise, then all PFT …)
   const [order, setOrder] = useState<"person" | "part">("person");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -71,17 +88,25 @@ export function PrintCentre() {
   const camps = useMemo(() => opts?.camps ?? [], [opts]);
   const clients = useMemo(() => Array.from(new Map(camps.map((c) => [c.clientId, c.client])).entries()).sort((a, b) => a[1].localeCompare(b[1])), [camps]);
   const all = useMemo(() => rows ?? [], [rows]);
-  const counts = useMemo(() => {
-    const c: Record<Tab, number> = { all: all.length, pending: 0, downloaded: 0, failed: 0, printed: 0, not_signed: 0 };
-    for (const r of all) c[r.status as Tab]++;
+  const st = useCallback((r: Row) => statusIn(r, mode ?? "duplicate"), [mode]);
+  const countsFor = useCallback((m: Mode) => {
+    const c: Record<Tab, number> = { all: all.length, pending: 0, downloaded: 0, failed: 0, printed: 0, not_signed: 0, sum_pending: 0, pages_pending: 0 };
+    for (const r of all) c[statusIn(r, m)]++;
     return c;
   }, [all]);
-  const shown = useMemo(() => all.filter((r) => tab === "all" || r.status === tab), [all, tab]);
+  const counts = useMemo(() => countsFor(mode ?? "duplicate"), [countsFor, mode]);
+  const shown = useMemo(() => all.filter((r) => tab === "all" || st(r) === tab), [all, tab, st]);
   const printable = shown.filter((r) => r.status !== "not_signed");
   const chosen = all.filter((r) => picked.has(r.employeeId) && r.status !== "not_signed");
-  const chosenPrinted = chosen.filter((r) => r.status === "printed");
-  const chosenDownloaded = chosen.filter((r) => r.status === "downloaded");
-  const chosenUndo = chosen.filter((r) => r.status === "downloaded" || r.status === "failed");
+  const chosenPrinted = chosen.filter((r) => (mode === "original" ? r.origSummaryAt || r.origPagesAt : r.dupAt));
+  const chosenDownloaded = mode === "duplicate" ? chosen.filter((r) => st(r) === "downloaded") : [];
+  const chosenUndo = mode === "duplicate" ? chosen.filter((r) => st(r) === "downloaded" || st(r) === "failed") : [];
+  const chooseMode = (m: Mode) => {
+    setMode(m);
+    setTab(m === "original" ? "sum_pending" : "pending");
+    setPicked(new Set());
+    setProgress(null);
+  };
   const multiCamp = new Set(all.map((r) => r.campId)).size > 1;
 
   const apply = () => setApplied({ clientId, campId, from, to, search });
@@ -108,15 +133,16 @@ export function PrintCentre() {
     });
 
   /** Owner 17-12-2026: a cancelled print dialog / failed download must NOT count as printed – ask first. */
-  const confirmPrinted = async (included: Map<string, string[]>, partList: string[], format: "print" | "pdf" | "zip") => {
+  const COPY_LABEL: Record<CopyType, string> = { ORIGINAL_SUMMARY: "ORIGINAL – summary", ORIGINAL_PAGES: "ORIGINAL – other pages", DUPLICATE: "DUPLICATE set" };
+  const confirmPrinted = async (included: Map<string, string[]>, partList: string[], format: "print" | "pdf" | "zip", copy: CopyType) => {
     const total = Array.from(included.values()).reduce((a, x) => a + x.length, 0);
     if (!total) return;
     const what = format === "print" ? "printed correctly" : "downloaded and will be printed";
-    if (!window.confirm(`Were these ${total} report set${total === 1 ? "" : "s"} ${what}?\n\nOK = mark ${total} as Printed\nCancel = keep them in "Print pending" (e.g. print was cancelled)`)) {
-      setProgress((p) => (p ? { ...p, note: `${p.note} Not marked as printed – still in Print pending.` } : p));
+    if (!window.confirm(`${COPY_LABEL[copy]}: were these ${total} ${what}?\n\nOK = mark ${total} as Printed (${COPY_LABEL[copy]})\nCancel = keep them pending (e.g. print was cancelled)`)) {
+      setProgress((p) => (p ? { ...p, note: `${p.note} Not marked as printed – still pending.` } : p));
       return;
     }
-    const r = await markReportSetsPrinted(Array.from(included.entries()).map(([campId, employeeIds]) => ({ campId, employeeIds })), partList, format);
+    const r = await markReportSetsPrinted(Array.from(included.entries()).map(([campId, employeeIds]) => ({ campId, employeeIds })), partList, format, copy);
     setProgress((p) => (p ? { ...p, note: r.success ? `${p.note} ${r.marked} marked as printed.` : `${p.note} Not marked: ${r.error}` } : p));
   };
   const addIncluded = (m: Map<string, string[]>, camp: string, res: Response) => {
@@ -127,11 +153,11 @@ export function PrintCentre() {
   const agencyOrder = (list: Row[]) => [...list].sort((a, b) => String(a.campFolder || a.camp).localeCompare(String(b.campFolder || b.camp)) || (a.agency ? 0 : 1) - (b.agency ? 0 : 1) || String(a.agency ?? "").localeCompare(String(b.agency ?? "")) || String(a.empCode ?? "").localeCompare(String(b.empCode ?? "")));
 
   /** One print-set request; a dropped connection / server error is retried (never stops the whole job). */
-  const fetchSet = async (camp: string, ids: string[], partList: string[], zip: boolean): Promise<{ res: Response | null; error: string }> => {
+  const fetchSet = async (camp: string, ids: string[], partList: string[], zip: boolean, letterhead = true): Promise<{ res: Response | null; error: string }> => {
     let error = "";
     for (let attempt = 0; attempt <= RETRIES; attempt++) {
       try {
-        const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}${zip ? "&format=zip" : ""}${preprinted ? "&lh=0" : ""}`);
+        const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}${zip ? "&format=zip" : ""}${letterhead ? "" : "&lh=0"}`);
         if (res.ok) return { res, error: "" };
         const msg = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
         error = msg.error || `Server error ${res.status}`;
@@ -147,7 +173,7 @@ export function PrintCentre() {
   /** Owner 18-12-2026: ONE master ZIP – folder per camp (camp name – location), inside it a folder per agency,
    *  one PDF per employee. Built a few people per request, several requests at once, each retried; whatever
    *  finished is always saved, and anyone missing is listed in _NOT_INCLUDED.txt (they stay in Print pending). */
-  const downloadZip = async (list: Row[], partList: string[]) => {
+  const downloadZip = async (list: Row[], partList: string[], copy: CopyType) => {
     const JSZip = (await import("jszip")).default;
     const all = new JSZip();
     const clean = (t: string) => t.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() || "Camp";
@@ -215,21 +241,20 @@ export function PrintCentre() {
       ...missing.map(({ r, why }) => ({ campId: r.campId, employeeId: r.employeeId, ok: false, reason: why })),
     ];
     if (results.length) {
-      const rr = await recordReportDownloads(results, partList, "zip");
+      const rr = await recordReportDownloads(results, partList, "zip", copy);
       if (!rr.success) setProgress((p) => (p ? { ...p, note: `${p.note} (Downloaded / Failed lists not saved: ${rr.error})` } : p));
     }
     await load();
   };
 
   /** Builds the PDF(s) for these employees: requests of 10 per camp, merged in the browser, files of 50. */
-  const printRows = async (list: Row[], mode: "print" | "download") => {
+  const printRows = async (list: Row[], mode: "print" | "download", preset: Preset) => {
     if (!list.length) return;
-    const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
-    if (!partList.length) return alert("Choose at least one part to print.");
+    const partList = PARTS.map((p) => p.key).filter((k) => preset.parts.includes(k));
     // owner 26-12-2026: an interim lab report is printed only after a warning (the final report is still awaited)
     const interim = list.filter((r) => r.labInterim);
     if (interim.length && partList.includes("lab") && !window.confirm(`${interim.length} of these have only an INTERIM lab report (final report still awaited):\n\n${interim.slice(0, 15).map((r) => `${r.empCode} – ${r.name}`).join("\n")}${interim.length > 15 ? "\n…" : ""}\n\nOK = print them anyway · Cancel = stop`)) return;
-    if (mode === "download") return downloadZip(agencyOrder(list), partList);
+    if (mode === "download") return downloadZip(agencyOrder(list), partList, preset.copy);
     list = agencyOrder(list);
     const { PDFDocument } = await import("pdf-lib");
     const files: { name: string; bytes: Uint8Array }[] = [];
@@ -238,6 +263,7 @@ export function PrintCentre() {
     let done = 0;
     let skipped = 0;
     const included = new Map<string, string[]>();
+    const failedIds = new Set<string>();
     for (const passParts of passes) {
     const passName = passes.length > 1 ? `${PARTS.find((p) => p.key === passParts[0])?.label ?? passParts[0]}_` : "";
     for (let f = 0; f < list.length; f += PER_FILE) {
@@ -248,14 +274,24 @@ export function PrintCentre() {
       for (const [camp, people] of byCamp) {
         for (let i = 0; i < people.length; i += PER_REQUEST) {
           const ids = people.slice(i, i + PER_REQUEST).map((r) => r.employeeId);
-          const { res, error } = await fetchSet(camp, ids, passParts, false);
+          const { res, error } = await fetchSet(camp, ids, passParts, false, preset.letterhead);
           try {
-            if (!res) throw new Error(error || "Could not build the PDF.");
+            if (!res) {
+              // "Nothing to print for the chosen parts" = done for this pass (no such pages); anything else = failed
+              if (/nothing to print/i.test(error)) {
+                skipped += ids.length;
+                done += ids.length;
+                setProgress((p) => (p ? { ...p, done } : p));
+                continue;
+              }
+              throw new Error(error || "Could not build the PDF.");
+            }
             const doc = await PDFDocument.load(await res.arrayBuffer());
             (await merged.copyPages(doc, doc.getPageIndices())).forEach((p) => merged.addPage(p));
             addIncluded(included, camp, res);
             skipped += Number(res.headers.get("X-Skipped") || 0);
           } catch (e) {
+            ids.forEach((id) => failedIds.add(id));
             skipped += ids.length;
             setProgress((p) => (p ? { ...p, note: e instanceof Error ? e.message : "Could not build the PDF." } : p));
           }
@@ -278,7 +314,11 @@ export function PrintCentre() {
       setTimeout(() => URL.revokeObjectURL(url), 180000);
     }
     setProgress((p) => (p ? { ...p, note: `${files.length} file${files.length === 1 ? "" : "s"} ${mode === "print" ? "sent to the printer" : "downloaded"}${skipped ? ` · ${skipped} had nothing to print for the chosen parts` : ""}.` } : p));
-    if (files.length) await confirmPrinted(included, partList, mode === "print" ? "print" : "pdf");
+    // original "other pages": people with no such pages are done too (only the ones that did not fail)
+    if (preset.markAllRequested) {
+      for (const r of list) if (!failedIds.has(r.employeeId)) included.set(r.campId, Array.from(new Set([...(included.get(r.campId) ?? []), r.employeeId])));
+    }
+    if (files.length || (preset.markAllRequested && included.size)) await confirmPrinted(included, partList, mode === "print" ? "print" : "pdf", preset.copy);
     await load();
   };
 
@@ -288,22 +328,34 @@ export function PrintCentre() {
     if (!window.confirm(`Has the printing vendor printed these ${chosenDownloaded.length} report set${chosenDownloaded.length === 1 ? "" : "s"}?\n\nOK = move them to "Printed" (your name and the time are recorded).`)) return;
     const byCamp = new Map<string, string[]>();
     chosenDownloaded.forEach((r) => byCamp.set(r.campId, [...(byCamp.get(r.campId) ?? []), r.employeeId]));
-    const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
-    const r = await markReportSetsPrinted(Array.from(byCamp.entries()).map(([campId, employeeIds]) => ({ campId, employeeIds })), partList.length ? partList : PARTS.map((p) => p.key), "zip");
+    const r = await markReportSetsPrinted(Array.from(byCamp.entries()).map(([campId, employeeIds]) => ({ campId, employeeIds })), DUPLICATE_PARTS, "zip", "DUPLICATE");
     setProgress({ done: 0, total: 0, note: r.success ? `${r.marked} moved to Printed.` : `Not marked: ${r.error}` });
     if (r.success) setPicked(new Set());
     await load();
   };
 
   const sel = "px-3 py-2 border border-slate-300 rounded-xl bg-white text-sm";
-  const tabs: { key: Tab; label: string; icon: React.ReactNode; tone: string }[] = [
-    { key: "pending", label: "Print pending", icon: <Clock className="w-4 h-4" />, tone: "text-amber-700 border-amber-300 bg-amber-50" },
-    { key: "downloaded", label: "Downloaded (at vendor)", icon: <PackageCheck className="w-4 h-4" />, tone: "text-sky-700 border-sky-300 bg-sky-50" },
-    { key: "failed", label: "Failed – retry", icon: <AlertTriangle className="w-4 h-4" />, tone: "text-rose-700 border-rose-300 bg-rose-50" },
-    { key: "printed", label: "Printed", icon: <CheckCircle2 className="w-4 h-4" />, tone: "text-emerald-700 border-emerald-300 bg-emerald-50" },
-    { key: "not_signed", label: "Not signed yet", icon: <FileWarning className="w-4 h-4" />, tone: "text-slate-700 border-slate-300 bg-slate-50" },
-    { key: "all", label: "All", icon: <Layers className="w-4 h-4" />, tone: "text-[#002642] border-slate-300 bg-white" },
-  ];
+  const tabs: { key: Tab; label: string; icon: React.ReactNode; tone: string }[] =
+    mode === "original"
+      ? [
+          { key: "sum_pending", label: "1. Summary not printed", icon: <Clock className="w-4 h-4" />, tone: "text-amber-700 border-amber-300 bg-amber-50" },
+          { key: "pages_pending", label: "2. Other pages not printed", icon: <Clock className="w-4 h-4" />, tone: "text-orange-700 border-orange-300 bg-orange-50" },
+          { key: "printed", label: "Original complete", icon: <CheckCircle2 className="w-4 h-4" />, tone: "text-emerald-700 border-emerald-300 bg-emerald-50" },
+          { key: "not_signed", label: "Not ready (not signed)", icon: <FileWarning className="w-4 h-4" />, tone: "text-slate-700 border-slate-300 bg-slate-50" },
+          { key: "all", label: "All", icon: <Layers className="w-4 h-4" />, tone: "text-[#002642] border-slate-300 bg-white" },
+        ]
+      : [
+          { key: "pending", label: "Print pending", icon: <Clock className="w-4 h-4" />, tone: "text-amber-700 border-amber-300 bg-amber-50" },
+          { key: "downloaded", label: "Downloaded (at vendor)", icon: <PackageCheck className="w-4 h-4" />, tone: "text-sky-700 border-sky-300 bg-sky-50" },
+          { key: "failed", label: "Failed – retry", icon: <AlertTriangle className="w-4 h-4" />, tone: "text-rose-700 border-rose-300 bg-rose-50" },
+          { key: "printed", label: "Printed", icon: <CheckCircle2 className="w-4 h-4" />, tone: "text-emerald-700 border-emerald-300 bg-emerald-50" },
+          { key: "not_signed", label: "Not ready (not signed)", icon: <FileWarning className="w-4 h-4" />, tone: "text-slate-700 border-slate-300 bg-slate-50" },
+          { key: "all", label: "All", icon: <Layers className="w-4 h-4" />, tone: "text-[#002642] border-slate-300 bg-white" },
+        ];
+  const busyNow = Boolean(progress && progress.done < progress.total);
+  const oc = countsFor("original");
+  const dc = countsFor("duplicate");
+  const ready = all.length - oc.not_signed;
 
   return (
     <div className="space-y-3">
@@ -344,7 +396,34 @@ export function PrintCentre() {
         <button onClick={apply} className="px-4 py-2 rounded-xl bg-[#002642] text-white text-sm font-bold">Apply</button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+      {/* owner 26-12-2026: two options only – ORIGINAL set and DUPLICATE set, each with its own printed / pending */}
+      <div className="grid sm:grid-cols-2 gap-3">
+        <button type="button" onClick={() => chooseMode("original")} className={`text-left rounded-2xl border-2 p-4 transition ${mode === "original" ? "border-[#002642] bg-[#002642] text-white shadow-lg" : "border-slate-300 bg-white hover:border-[#002642]"}`}>
+          <div className="text-lg font-black">ORIGINAL SET</div>
+          <div className={`text-xs ${mode === "original" ? "text-slate-200" : "text-slate-500"}`}>Summary on pre-printed letterhead · other pages on plain paper · lab = the lab&apos;s own colour copy · doctor signs + stamps by hand</div>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold">
+            <span>Complete: {rows ? oc.printed : "…"} / {rows ? ready : "…"}</span>
+            <span>Summary pending: {rows ? oc.sum_pending : "…"}</span>
+            <span>Pages pending: {rows ? oc.pages_pending : "…"}</span>
+          </div>
+        </button>
+        <button type="button" onClick={() => chooseMode("duplicate")} className={`text-left rounded-2xl border-2 p-4 transition ${mode === "duplicate" ? "border-[#002642] bg-[#002642] text-white shadow-lg" : "border-slate-300 bg-white hover:border-[#002642]"}`}>
+          <div className="text-lg font-black">DUPLICATE SET</div>
+          <div className={`text-xs ${mode === "duplicate" ? "text-slate-200" : "text-slate-500"}`}>Full set (summary, lab, PFT, audio, X-ray, vision) on plain paper · our letterhead, system sign + stamp</div>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm font-bold">
+            <span>Printed: {rows ? dc.printed : "…"} / {rows ? ready : "…"}</span>
+            <span>Pending: {rows ? dc.pending : "…"}</span>
+            {dc.downloaded > 0 && <span>At vendor: {dc.downloaded}</span>}
+            {dc.failed > 0 && <span>Failed: {dc.failed}</span>}
+          </div>
+        </button>
+      </div>
+
+      {!mode ? (
+        <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-6 text-center text-sm text-slate-500">Choose the camp above, then <b>ORIGINAL SET</b> or <b>DUPLICATE SET</b>.</div>
+      ) : (
+      <>
+      <div className={`grid grid-cols-2 sm:grid-cols-3 ${mode === "original" ? "lg:grid-cols-5" : "lg:grid-cols-6"} gap-2`}>
         {tabs.map((t) => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`text-left border rounded-xl px-3 py-2 ${t.tone} ${tab === t.key ? "ring-2 ring-[#002642]/30" : "opacity-80 hover:opacity-100"}`}>
             <div className="flex items-center gap-1.5 text-xs font-bold">{t.icon}{t.label}</div>
@@ -354,35 +433,26 @@ export function PrintCentre() {
       </div>
 
       <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2">
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span className="font-bold text-slate-700">Print:</span>
-          {PARTS.map((p) => (
-            <label key={p.key} className="inline-flex items-center gap-1">
-              <input type="checkbox" checked={parts.has(p.key)} onChange={(e) => { const n = new Set(parts); if (e.target.checked) n.add(p.key); else n.delete(p.key); setParts(n); }} />
-              {p.label}
-            </label>
-          ))}
-          <button onClick={() => setParts(new Set(PARTS.map((p) => p.key)))} className="underline text-[#008C8C]">Full set</button>
-          <span className="text-slate-400">Untick parts to print a single page (e.g. only the summary).</span>
-          <label className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold ${preprinted ? "bg-amber-50 border-amber-400 text-amber-900" : "border-slate-300 text-slate-700"}`} title="The summary is printed WITHOUT our letterhead – for pre-printed letterhead paper (original copy)">
-            <input type="checkbox" checked={preprinted} onChange={(e) => setPreprinted(e.target.checked)} />
-            Summary on pre-printed letterhead (letterhead OFF)
-          </label>
-          <label className="inline-flex items-center gap-1 font-bold text-slate-700">
-            Order:
-            <select value={order} onChange={(e) => setOrder(e.target.value as "person" | "part")} className="px-2 py-1 border border-slate-300 rounded-lg bg-white font-normal">
-              <option value="person">Person-wise – full set per person, agency by agency</option>
-              <option value="part">Part-wise – one pile per part (e.g. all Vision agency by agency, then all PFT)</option>
-            </select>
-          </label>
-        </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => printRows(chosen, "print")} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Straight to the connected printer">
-            <Printer className="w-4 h-4" /> Print ({chosen.length})
-          </button>
-          <button onClick={() => printRows(chosen, "download")} disabled={!chosen.length || Boolean(progress && progress.done < progress.total)} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Save as PDF (soft copy)">
-            <Download className="w-4 h-4" /> Download ZIP ({chosen.length})
-          </button>
+          {mode === "original" ? (
+            <>
+              <button onClick={() => printRows(chosen, "print", PRESET.origSummary)} disabled={!chosen.length || busyNow} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Load the PRE-PRINTED LETTERHEAD paper – our letterhead is left out">
+                <Printer className="w-4 h-4" /> 1. Print SUMMARY – pre-printed letterhead paper ({chosen.length})
+              </button>
+              <button onClick={() => printRows(chosen, "print", PRESET.origPages)} disabled={!chosen.length || busyNow} className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Plain paper: PFT, audio, X-ray, ECG, vision (no lab – the lab gives the original)">
+                <Printer className="w-4 h-4" /> 2. Print other pages – plain paper ({chosen.length})
+              </button>
+            </>
+          ) : (
+            <>
+              <button onClick={() => printRows(chosen, "print", PRESET.duplicate)} disabled={!chosen.length || busyNow} className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="Straight to the connected printer">
+                <Printer className="w-4 h-4" /> Print DUPLICATE set ({chosen.length})
+              </button>
+              <button onClick={() => printRows(chosen, "download", PRESET.duplicate)} disabled={!chosen.length || busyNow} className="px-4 py-2 rounded-xl border border-slate-300 text-sm font-bold disabled:opacity-40 inline-flex items-center gap-1.5" title="ZIP for the printing vendor / soft copy">
+                <Download className="w-4 h-4" /> Download ZIP ({chosen.length})
+              </button>
+            </>
+          )}
           {chosenDownloaded.length > 0 && (
             <button onClick={markDownloadedPrinted} className="px-4 py-2 rounded-xl bg-sky-700 text-white text-sm font-bold inline-flex items-center gap-1.5" title="The vendor has printed them – move to Printed">
               <CheckCircle2 className="w-4 h-4" /> Mark as printed ({chosenDownloaded.length})
@@ -394,17 +464,25 @@ export function PrintCentre() {
             </button>
           )}
           {chosenPrinted.length > 0 && !opts?.isVendor && (
-            <button onClick={() => { setResetMode("printed"); setResetFor(chosenPrinted); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-amber-300 text-amber-800 text-sm font-bold inline-flex items-center gap-1.5" title="Back to print pending – asks the reason">
-              <Undo2 className="w-4 h-4" /> Remove from printed ({chosenPrinted.length})
+            <button onClick={() => { setResetMode("printed"); setResetFor(chosenPrinted); setResetReason(""); }} className="px-3 py-2 rounded-xl border border-amber-300 text-amber-800 text-sm font-bold inline-flex items-center gap-1.5" title="Back to pending for THIS set only – asks the reason">
+              <Undo2 className="w-4 h-4" /> Remove from printed – {mode === "original" ? "original" : "duplicate"} ({chosenPrinted.length})
             </button>
           )}
+          <label className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 ml-auto">
+            Order:
+            <select value={order} onChange={(e) => setOrder(e.target.value as "person" | "part")} className="px-2 py-1 border border-slate-300 rounded-lg bg-white font-normal">
+              <option value="person">Person-wise, agency by agency</option>
+              <option value="part">Part-wise (all Vision, then all PFT …)</option>
+            </select>
+          </label>
           {progress && (
-            <span className="text-xs text-slate-600 inline-flex items-center gap-2">
+            <span className="w-full text-xs text-slate-600 inline-flex items-center gap-2">
               {progress.done < progress.total && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               {progress.done} / {progress.total} {progress.note}
             </span>
           )}
         </div>
+        {mode === "original" && <div className="text-[11px] text-slate-500">Select people → <b>1.</b> load pre-printed letterhead paper → print summaries → <b>2.</b> load plain paper → print the other pages. Both come out agency → emp code, the same order as the duplicate. Put the lab&apos;s colour copy behind each summary.</div>}
         {error && <div className="text-sm text-rose-700">{error}</div>}
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -452,29 +530,47 @@ export function PrintCentre() {
                     )}
                   </td>
                   <td>
-                    {r.status === "printed" ? (
-                      <span className="text-emerald-700" title={`Last: ${r.lastParts.join(", ")}`}>Printed{r.printCount > 1 ? ` ×${r.printCount}` : ""} · {r.lastPrintedAt} · {r.lastPrintedBy}</span>
-                    ) : r.status === "downloaded" ? (
-                      <span className="text-sky-700 font-semibold">Downloaded · {r.downloadedAt} · {r.downloadedBy}</span>
-                    ) : r.status === "failed" ? (
-                      <span className="text-rose-700 font-semibold" title={r.failReason}>Failed · {r.failReason}</span>
-                    ) : r.status === "pending" ? (
-                      <span className="text-amber-700 font-semibold">Print pending</span>
-                    ) : (
+                    {r.status === "not_signed" ? (
                       <span className="text-slate-400">–</span>
+                    ) : mode === "original" ? (
+                      <span className="flex flex-col leading-tight">
+                        {r.origSummaryAt ? <span className="text-emerald-700">✓ Summary · {r.origSummaryAt} · {r.origSummaryBy}</span> : <span className="text-amber-700 font-semibold">Summary not printed</span>}
+                        {r.origPagesAt ? <span className="text-emerald-700">✓ Other pages · {r.origPagesAt} · {r.origPagesBy}</span> : <span className="text-orange-700 font-semibold">Other pages not printed</span>}
+                      </span>
+                    ) : st(r) === "printed" ? (
+                      <span className="text-emerald-700">Printed{r.dupCount > 1 ? ` ×${r.dupCount}` : ""} · {r.dupAt} · {r.dupBy}</span>
+                    ) : st(r) === "downloaded" ? (
+                      <span className="text-sky-700 font-semibold">Downloaded · {r.downloadedAt} · {r.downloadedBy}</span>
+                    ) : st(r) === "failed" ? (
+                      <span className="text-rose-700 font-semibold" title={r.failReason}>Failed · {r.failReason}</span>
+                    ) : (
+                      <span className="text-amber-700 font-semibold">Print pending</span>
                     )}
                   </td>
                   <td className="text-right">
                     {r.status !== "not_signed" && (
                       <span className="inline-flex gap-1">
-                        <button onClick={() => printRows([r], "print")} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Print">
-                          <Printer className="w-3 h-3" /> Print
-                        </button>
-                        <button onClick={() => printRows([r], "download")} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Download PDF" aria-label="Download">
-                          <Download className="w-3 h-3" />
-                        </button>
-                        {r.status === "printed" && !opts?.isVendor && (
-                          <button onClick={() => { setResetMode("printed"); setResetFor([r]); setResetReason(""); }} className="px-2 py-1 rounded-lg border border-amber-300 text-amber-800 font-semibold inline-flex items-center gap-1" title="Remove from printed (asks the reason)" aria-label="Remove from printed">
+                        {mode === "original" ? (
+                          <>
+                            <button onClick={() => printRows([r], "print", PRESET.origSummary)} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Summary on pre-printed letterhead paper">
+                              <Printer className="w-3 h-3" /> Summary
+                            </button>
+                            <button onClick={() => printRows([r], "print", PRESET.origPages)} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Other pages on plain paper">
+                              <Printer className="w-3 h-3" /> Pages
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button onClick={() => printRows([r], "print", PRESET.duplicate)} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Print the duplicate set">
+                              <Printer className="w-3 h-3" /> Print
+                            </button>
+                            <button onClick={() => printRows([r], "download", PRESET.duplicate)} className="px-2 py-1 rounded-lg border border-slate-300 font-semibold inline-flex items-center gap-1" title="Download PDF" aria-label="Download">
+                              <Download className="w-3 h-3" />
+                            </button>
+                          </>
+                        )}
+                        {(mode === "original" ? r.origSummaryAt || r.origPagesAt : r.dupAt) && !opts?.isVendor && (
+                          <button onClick={() => { setResetMode("printed"); setResetFor([r]); setResetReason(""); }} className="px-2 py-1 rounded-lg border border-amber-300 text-amber-800 font-semibold inline-flex items-center gap-1" title="Remove from printed – this set only (asks the reason)" aria-label="Remove from printed">
                             <Undo2 className="w-3 h-3" />
                           </button>
                         )}
@@ -492,6 +588,8 @@ export function PrintCentre() {
           </table>
         </div>
       </div>
+      </>
+      )}
 
       {resetFor && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !resetBusy && setResetFor(null)}>
@@ -514,7 +612,7 @@ export function PrintCentre() {
                 onClick={async () => {
                   setResetBusy(true);
                   const who = resetFor.map((x) => ({ employeeId: x.employeeId, campId: x.campId }));
-                  const r = resetMode === "download" ? await undoDownloadStatus(who, resetReason) : await resetPrintStatus(who, resetReason);
+                  const r = resetMode === "download" ? await undoDownloadStatus(who, resetReason) : await resetPrintStatus(who, resetReason, mode === "original" ? ["ORIGINAL_SUMMARY", "ORIGINAL_PAGES"] : ["DUPLICATE"]);
                   setResetBusy(false);
                   if (!r.success) return alert(r.error);
                   setResetFor(null);

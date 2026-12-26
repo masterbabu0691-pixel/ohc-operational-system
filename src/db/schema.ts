@@ -1010,6 +1010,8 @@ export const reportPrints = pgTable(
     printedById: text("printed_by_id").notNull(),
     printedByName: text("printed_by_name").notNull(),
     printedAt: timestamp("printed_at").defaultNow().notNull(),
+    // 0040 (owner 26-12-2026): ORIGINAL_SUMMARY | ORIGINAL_PAGES | DUPLICATE (NULL = before 0040, counted as duplicate)
+    copyType: text("copy_type"),
   },
   (t) => [index("report_prints_camp_idx").on(t.campId, t.employeeId)],
 );
@@ -1043,6 +1045,7 @@ export const reportPrintAttempts = pgTable(
     parts: jsonb("parts").$type<string[]>().default([]).notNull(),
     format: text("format"),
     reason: text("reason"),
+    copyType: text("copy_type"), // 0040 – see reportPrints
     byId: text("by_id").notNull(),
     byName: text("by_name").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
