@@ -18,6 +18,8 @@ import {
   files,
   stationTypeEnum,
   visitTestChanges,
+  reportPrints,
+  reportPrintAttempts,
 } from "@/db/schema";
 import { eq, and, desc, inArray, sql, or, ilike } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -341,6 +343,15 @@ type DiagnosticSaveParams = {
   enteredBy?: string;
 };
 
+/** Lab only (owner 26-12-2026): interim report, and "replace the saved lab result with the final report". */
+type LabReplaceParams = {
+  /** The report is an interim report (some results still pending) – the final report follows. */
+  interim?: boolean;
+  /** Replace the person's saved lab result with this (final) report – Super Admin / Admin, also after sign-off. */
+  replaceFinal?: boolean;
+  replaceReason?: string;
+};
+
 export async function saveDiagnosticResult(params: DiagnosticSaveParams) {
   // Lab values must go through saveLabPathologyResult (package-only parameters, abnormal flags).
   if (params.station === "PATHOLOGY_LAB") {
@@ -369,12 +380,28 @@ function identityNoteAfterCheck(
 }
 
 async function storeDiagnosticResult(
-  params: DiagnosticSaveParams & { extraServiceIds?: string[]; abnormalKeys?: string[] }
+  params: DiagnosticSaveParams & LabReplaceParams & { extraServiceIds?: string[]; abnormalKeys?: string[] }
 ) {
   try {
     const station = await assertStation(params.station);
     const { user } = await requireStationWrite(station, params.campId);
     await assertEmployeeInCamp(user, params.employeeId, params.campId);
+    // Owner 26-12-2026: lab reports after the doctor's sign-off (first report, or the final replacing the interim)
+    // only by Super Admin / Admin; the sign-off stays and the doctor confirms the new result (final-lab.ts).
+    const isLab = station === "PATHOLOGY_LAB";
+    const isAdmin = (ADMIN_ROLES as readonly string[]).includes(user.role);
+    const afterSignoff = isLab ? await isFinalReviewLocked(params.employeeId) : false;
+    const replaceFinal = isLab && Boolean(params.replaceFinal);
+    if ((afterSignoff || replaceFinal) && !isAdmin) {
+      throw new ValidationError(
+        afterSignoff
+          ? "This person's report is already signed. Only Super Admin / Admin can add or replace a lab report after sign-off."
+          : "Only Super Admin / Admin can replace a saved lab result with the final report."
+      );
+    }
+    if (params.replaceFinal && !isLab) throw new ValidationError("Replacing with the final report is for lab results only.");
+    if (replaceFinal && !(params.fileIds ?? []).length) throw new ValidationError("Attach the final lab report file.");
+    const replaceReason = replaceFinal ? cleanText(params.replaceReason) || "Final lab report replaces the interim report" : null;
     const identityNote = identityNoteAfterCheck(user, params.identityMismatch, params.identityMismatchNote, params.identityConfirmed);
     let fileIds = params.fileIds ?? [];
     if (params.attachLater && fileIds.length) {
@@ -427,11 +454,26 @@ async function storeDiagnosticResult(
       )
       .limit(1);
 
-    if (lockCheck[0]?.isLocked) {
-      return { success: false, error: "Entry is LOCKED. Request Camp Coordinator approval to rewrite." };
-    }
-    if (lockCheck.length === 0 || lockCheck[0].arrivalStatus !== "ARRIVED") {
-      return { success: false, error: "Mandatory: Click 'Mark As Arrived' first before saving." };
+    // previous lab result (the interim) – its active report files are marked REPLACED by the final report
+    const previousLab = replaceFinal
+      ? (await db.select({ id: diagnosticRecords.id }).from(diagnosticRecords)
+          .where(and(eq(diagnosticRecords.employeeId, params.employeeId), eq(diagnosticRecords.campId, params.campId), eq(diagnosticRecords.station, station)))
+          .orderBy(desc(diagnosticRecords.createdAt)).limit(1))[0] ?? null
+      : null;
+    if (replaceFinal && !previousLab) throw new ValidationError("No saved lab result to replace – save it as a normal lab result.");
+    if (!replaceFinal) {
+      if (lockCheck[0]?.isLocked) {
+        return {
+          success: false,
+          error: isLab && isAdmin
+            ? "A lab result is already saved for this person. To put the final report in its place, choose 'Replace with final report'."
+            : "Entry is LOCKED. Request Camp Coordinator approval to rewrite.",
+        };
+      }
+      // after the sign-off the person is not at the lab desk any more – the report is simply added (Admin)
+      if (!(isLab && afterSignoff) && (lockCheck.length === 0 || lockCheck[0].arrivalStatus !== "ARRIVED")) {
+        return { success: false, error: "Mandatory: Click 'Mark As Arrived' first before saving." };
+      }
     }
 
     const serviceRecord = await db
@@ -475,9 +517,24 @@ async function storeDiagnosticResult(
         extraServiceIds: params.extraServiceIds ?? [],
         abnormalKeys: params.abnormalKeys ?? [],
         templateFields: TEMPLATE_STATIONS.has(station) ? cleanTemplateFields(station as TemplateDesk, params.templateFields) : [],
+        isInterim: isLab && Boolean(params.interim),
         enteredBy: user.name,
       });
       await linkFilesToRecord(tx, fileIds, { recordId, employeeId: params.employeeId, campId: params.campId, station });
+      if (previousLab && fileIds.length) {
+        await tx
+          .update(files)
+          .set({ status: "REPLACED", replacedByFileId: fileIds[0], replaceReason, replacedAt: new Date(), replacedBy: user.name })
+          .where(and(eq(files.entityType, "DIAGNOSTIC_RECORD"), eq(files.entityId, previousLab.id), eq(files.status, "ACTIVE")));
+      }
+      if (isLab && afterSignoff) {
+        // printed / downloaded copies carry the old lab result → back to "Print pending" (history in the audit log)
+        await tx.delete(reportPrints).where(and(eq(reportPrints.employeeId, params.employeeId), eq(reportPrints.campId, params.campId)));
+        await tx.delete(reportPrintAttempts).where(and(eq(reportPrintAttempts.employeeId, params.employeeId), eq(reportPrintAttempts.campId, params.campId)));
+      }
+      if (lockCheck.length === 0 && isLab && (afterSignoff || replaceFinal)) {
+        await tx.insert(stationChecklist).values({ id: `chk_${nanoid(10)}`, employeeId: params.employeeId, campId: params.campId, station, status: "COMPLETED", arrivalStatus: "COMPLETED", arrivedAt: new Date(), completedAt: new Date(), completedBy: user.name, isLocked: true });
+      }
       // The test itself is done (the person did the test) — only the report may follow later.
       await tx
         .update(stationChecklist)
@@ -516,8 +573,19 @@ async function storeDiagnosticResult(
           ? { extraServiceIds: params.extraServiceIds ?? [], abnormalKeys: params.abnormalKeys ?? [] }
           : {}),
         ...(desk ? { values: params.structuredData, abnormalKeys: params.abnormalKeys ?? [] } : {}),
+        ...(isLab ? { interim: Boolean(params.interim), afterSignoff, replaceFinal, ...(previousLab ? { replacedRecordId: previousLab.id, reason: replaceReason } : {}) } : {}),
       },
     });
+    if (isLab && (afterSignoff || replaceFinal)) {
+      await writeAudit(user, {
+        action: afterSignoff ? "LAB_REPORT_AFTER_SIGNOFF" : "LAB_REPORT_REPLACED_FINAL",
+        entityType: "EMPLOYEE",
+        entityId: params.employeeId,
+        newState: { campId: params.campId, recordId, replacedRecordId: previousLab?.id ?? null, interim: Boolean(params.interim), reason: replaceReason, printStatusReset: afterSignoff, files: fileIds },
+      });
+      revalidatePath("/doctor/office");
+      revalidatePath("/print-centre");
+    }
 
     revalidatePath("/diagnostics");
     revalidatePath("/lab");
@@ -665,7 +733,7 @@ export async function saveLabPathologyResult(params: {
   fileIds?: string[];
   /** Lab tests added at the desk that are not in the patient's package ("Extra"). */
   extraServiceIds?: string[];
-}) {
+} & LabReplaceParams) {
   let values: Record<string, string> = {};
   let extraIds: string[] = [];
   let abnormal: string[] = [];
@@ -735,6 +803,9 @@ export async function saveLabPathologyResult(params: {
     fileIds: params.fileIds ?? [],
     extraServiceIds: extraIds,
     abnormalKeys: abnormal,
+    interim: params.interim,
+    replaceFinal: params.replaceFinal,
+    replaceReason: params.replaceReason,
   });
   // Blood group only once the lab result itself was accepted (04-12-2026: a refused save – not arrived, locked,
   // wrong patient – must not change the blood group).

@@ -517,6 +517,8 @@ export const diagnosticRecords = pgTable("diagnostic_records", {
   abnormalKeys: jsonb("abnormal_keys").$type<string[]>().default([]).notNull(),
   // Phase 3C: "findingsSummary" when it was saved still as the pre-filled template text.
   templateFields: jsonb("template_fields").$type<string[]>().default([]).notNull(),
+  // 0039 (owner 26-12-2026): lab report saved as INTERIM (some results still pending) – the final report replaces it.
+  isInterim: boolean("is_interim").default(false).notNull(),
   enteredBy: text("entered_by").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

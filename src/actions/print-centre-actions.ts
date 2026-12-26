@@ -14,6 +14,7 @@ import { requireUser } from "@/lib/authz";
 import { ValidationError, toActionError } from "@/lib/action-errors";
 import { PRINT_CENTRE_ROLES, PRINT_CENTRE_STAFF_ROLES } from "@/lib/policy";
 import { employeeFilterSql, scopeCamps, visibleReportCamps, type ReportFilters } from "@/lib/report-scope";
+import { finalLabPending, interimLabEmployees } from "@/lib/final-lab";
 
 export async function getPrintCentreOptions() {
   try {
@@ -58,6 +59,9 @@ export async function getPrintCentreList(f: ReportFilters) {
       where ${employeeFilterSql(camps.map((c) => c.id), f)}
       order by e.camp_id, e.uhid
       limit 5000`);
+    // owner 26-12-2026: lab added after sign-off waits for the doctor's confirm (not printable); interim lab = warning
+    const [labReview, interim] = await Promise.all([finalLabPending({ campIds: camps.map((c) => c.id) }), interimLabEmployees(camps.map((c) => c.id))]);
+    const reviewSet = new Set(labReview.map((r) => r.employeeId));
     type Raw = { id: string; camp_id: string; uhid: string; emp_code: string; full_name: string; agency: string | null; day: string | null; signed: boolean; fitness_status: string | null; signed_at: string | null; cnt: number | null; last_at: string | null; last_by: string | null; last_parts: string[] | null; dl_status: string | null; dl_at: string | null; dl_by: string | null; dl_reason: string | null };
     const rows = (((res as unknown as { rows?: Raw[] }).rows ?? (res as unknown as Raw[])) as Raw[]).map((r) => ({
       employeeId: r.id,
@@ -78,7 +82,9 @@ export async function getPrintCentreList(f: ReportFilters) {
       downloadedAt: r.dl_at ?? "",
       downloadedBy: r.dl_by ?? "",
       failReason: r.dl_status === "FAILED" ? r.dl_reason ?? "" : "",
-      status: (!r.signed ? "not_signed" : Number(r.cnt ?? 0) > 0 ? "printed" : r.dl_status === "DOWNLOADED" ? "downloaded" : r.dl_status === "FAILED" ? "failed" : "pending") as PrintStatus,
+      labReview: reviewSet.has(r.id),
+      labInterim: interim.has(r.id),
+      status: (!r.signed || reviewSet.has(r.id) ? "not_signed" : Number(r.cnt ?? 0) > 0 ? "printed" : r.dl_status === "DOWNLOADED" ? "downloaded" : r.dl_status === "FAILED" ? "failed" : "pending") as PrintStatus,
     }));
     return { success: true as const, rows };
   } catch (err) {
@@ -105,11 +111,15 @@ export async function markReportSetsPrinted(sets: { campId: string; employeeIds:
     const name = vendor ? `${clinicianDisplayName(user)} (print vendor)` : clinicianDisplayName(user);
     let n = 0;
     for (const s of list) {
-      const ok = await db
+      let ok = await db
         .select({ id: employees.id })
         .from(employees)
         .innerJoin(doctorReviews, eq(doctorReviews.employeeId, employees.id))
         .where(and(eq(employees.campId, s.campId), inArray(employees.id, s.ids), eq(doctorReviews.isSigned, true)));
+      if (!ok.length) continue;
+      // not printable while a lab report added after the sign-off waits for the doctor's confirm
+      const waiting = new Set((await finalLabPending({ employeeIds: ok.map((e) => e.id) })).map((r) => r.employeeId));
+      ok = ok.filter((e) => !waiting.has(e.id));
       if (!ok.length) continue;
       await db.insert(reportPrints).values(ok.map((e) => ({ id: `rpr_${nanoid(12)}`, employeeId: e.id, campId: s.campId, parts: okParts, printedById: user.id, printedByName: name })));
       await writeAudit(user, { action: vendor ? "REPORT_SETS_PRINTED_BY_VENDOR" : "REPORT_SETS_PRINTED", entityType: "CAMP", entityId: s.campId, newState: { employees: ok.map((e) => e.id), parts: okParts, format, confirmed: true } });

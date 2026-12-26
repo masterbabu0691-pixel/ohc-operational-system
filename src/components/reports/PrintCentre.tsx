@@ -224,6 +224,9 @@ export function PrintCentre() {
     if (!list.length) return;
     const partList = PARTS.map((p) => p.key).filter((k) => parts.has(k));
     if (!partList.length) return alert("Choose at least one part to print.");
+    // owner 26-12-2026: an interim lab report is printed only after a warning (the final report is still awaited)
+    const interim = list.filter((r) => r.labInterim);
+    if (interim.length && partList.includes("lab") && !window.confirm(`${interim.length} of these have only an INTERIM lab report (final report still awaited):\n\n${interim.slice(0, 15).map((r) => `${r.empCode} – ${r.name}`).join("\n")}${interim.length > 15 ? "\n…" : ""}\n\nOK = print them anyway · Cancel = stop`)) return;
     if (mode === "download") return downloadZip(agencyOrder(list), partList);
     list = agencyOrder(list);
     const { PDFDocument } = await import("pdf-lib");
@@ -429,10 +432,19 @@ export function PrintCentre() {
                   {multiCamp && <td className="text-slate-500">{r.camp}</td>}
                   <td className="font-mono">{r.uhid}</td>
                   <td>{r.empCode}</td>
-                  <td className="font-semibold">{r.name}</td>
+                  <td className="font-semibold">
+                    {r.name}
+                    {r.labInterim && <span className="ml-1 px-1.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold" title="The saved lab report is an interim report – the final report is still awaited">Final lab awaited</span>}
+                  </td>
                   <td className="text-slate-500">{r.agency}</td>
                   <td>{r.day}</td>
-                  <td>{r.signedAt || <span className="text-slate-400">Not signed</span>}</td>
+                  <td>
+                    {r.labReview ? (
+                      <span className="text-amber-700 font-semibold" title={`Signed ${r.signedAt}; a lab report was added after the sign-off`}>Final lab added – doctor to confirm</span>
+                    ) : (
+                      r.signedAt || <span className="text-slate-400">Not signed</span>
+                    )}
+                  </td>
                   <td>
                     {r.status === "printed" ? (
                       <span className="text-emerald-700" title={`Last: ${r.lastParts.join(", ")}`}>Printed{r.printCount > 1 ? ` ×${r.printCount}` : ""} · {r.lastPrintedAt} · {r.lastPrintedBy}</span>

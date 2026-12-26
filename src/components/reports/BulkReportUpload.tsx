@@ -15,7 +15,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Eye, FileSpreadsheet, Loader2, Search, Upload, XCircle } from "lucide-react";
 import { getCampsList } from "@/actions/camp-actions";
 import { listDesks } from "@/actions/desk-actions";
-import { attachDiagnosticReport, getAlreadyUploadedFiles, getBulkCandidates, getLabParameterAliases, getLabQueue, markDiagnosticArrived, saveLabPathologyResult, saveReportForUnrecordedTest } from "@/actions/diagnostic-actions";
+import { attachDiagnosticReport, getAlreadyUploadedFiles, getBulkCandidates, getDiagnosticTechnicianScope, getLabParameterAliases, getLabQueue, markDiagnosticArrived, saveLabPathologyResult, saveReportForUnrecordedTest } from "@/actions/diagnostic-actions";
 import { readLabReportText, parseLabTextWithAliases, checkPdfIdentityMatch, pendingResultsNote, printedPatientNames } from "@/lib/lab-reader";
 import { isParamAbnormal, type LabParameter } from "@/lib/lab-params";
 import { matchReport, reportImpression, type MatchCandidate, type MatchResult } from "@/lib/report-match";
@@ -107,8 +107,14 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   const [campOfEmp, setCampOfEmp] = useState<Record<string, string>>({});
   const lab = station === "PATHOLOGY_LAB";
   const allCamps = campId === ALL;
+  // owner 26-12-2026: Super Admin / Admin may put the FINAL lab report in place of a saved (interim) one – also after
+  // the sign-off; the doctor then confirms it in "Final lab added – review".
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [replaceMode, setReplaceMode] = useState(false);
+  const replacing = lab && isAdmin && replaceMode;
 
   useEffect(() => {
+    getDiagnosticTechnicianScope().then((s) => setIsAdmin(s.role === "SUPER_ADMIN" || s.role === "ADMIN")).catch(() => setIsAdmin(false));
     getCampsList().then((r) => setCamps(((r as Camp[]) ?? []).map((c) => ({ id: c.id, name: c.name, clientId: c.clientId, clientName: c.clientName }))));
     listDesks().then((r) => setDesks((r.desks ?? []).filter((d) => d.active && d.allowReport).map((d) => ({ station: d.code, label: d.name }))));
     getLabParameterAliases().then(setLibrary).catch(() => setLibrary([]));
@@ -164,6 +170,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     const p = pending.find((x) => x.employeeId === id);
     return !p || p.state === "done";
   };
+  /** Status labels: in "replace with final" mode a saved lab result is not "Already saved" – it will be replaced. */
+  const doneForStatus = (id: string) => !replacing && alreadyDone(id);
 
   /** Lab values of one person read from the report (only that person's tests; never invented). */
   const labFor = (text: string, id: string) => {
@@ -274,7 +282,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
   const blocker = (it: Item, bulk: boolean): string => {
     if (it.state !== "ready") return "not analyzed";
     if (!it.chosen) return "choose the employee (manual verification)";
-    if (alreadyDone(it.chosen)) return lab ? "lab result already saved for this employee – nothing is overwritten" : "this employee already has a report at this station – nothing is overwritten";
+    if (alreadyDone(it.chosen) && !replacing) return lab ? "lab result already saved for this employee – nothing is overwritten" : "this employee already has a report at this station – nothing is overwritten";
     const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
     if (bulk && !verified) return "only verified matches are uploaded in bulk";
     if (!verified && !it.confirmed) return "tick “I verified this report belongs to this employee”";
@@ -307,8 +315,9 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     try {
       if (lab) {
         const p = labPerson(it.chosen)!;
+        const replace = replacing && alreadyDone(it.chosen);
         const up = await uploadClinicalFile(it.file, { kind: "LAB_REPORT", station: "PATHOLOGY_LAB", campId, employeeId: it.chosen });
-        if (p.arrivalStatus !== "ARRIVED") {
+        if (!replace && p.arrivalStatus !== "ARRIVED") {
           const a = await markDiagnosticArrived(it.chosen, campId, "PATHOLOGY_LAB", "ARRIVED");
           if (!a.success) throw new Error(a.error || "Could not mark the employee at the lab.");
         }
@@ -326,6 +335,9 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
           extractedViaOcr: true,
           fileIds: [up.id],
           extraServiceIds: [],
+          // a report that says results are still pending / misses a test is saved as INTERIM
+          interim: Boolean(it.pendingNote || it.testsMissing.length),
+          ...(replace ? { replaceFinal: true, replaceReason: "Final lab report replaces the earlier report (bulk upload)" } : {}),
         });
         if (!res.success) throw new Error(res.error || "Not saved.");
       } else {
@@ -379,7 +391,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
         Employee: it.chosen ? personName(it.chosen) : "",
         "Camp location": it.chosen ? campName(campOfEmp[it.chosen]) : "",
         Station: stations.find((s) => s.station === station)?.label ?? station,
-        Status: statusOf(it, lab, alreadyDone).label,
+        Status: statusOf(it, lab, doneForStatus).label,
         Reason: it.error || it.match?.reason || "",
       }))
     );
@@ -390,7 +402,7 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
 
   const inCamp = (it: Item) => !campFilter || (it.chosen ? campOfEmp[it.chosen] === campFilter : campFilter === "none");
   const groups = items.reduce<Record<string, number>>((a, it) => {
-    const g = statusOf(it, lab, alreadyDone).group;
+    const g = statusOf(it, lab, doneForStatus).group;
     a[g] = (a[g] ?? 0) + 1;
     return a;
   }, {});
@@ -434,7 +446,16 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
             {loadingPeople ? (
               <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Loading employees…</span>
             ) : lab ? (
-              <span>{candidates.length} employees with lab tests · {labQueue.filter((p) => (p.labTests ?? []).length && (p.isLocked || p.checklistStatus === "COMPLETED")).length} already saved</span>
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>{candidates.length} employees with lab tests · {labQueue.filter((p) => (p.labTests ?? []).length && (p.isLocked || p.checklistStatus === "COMPLETED")).length} already saved</span>
+                {isAdmin && (
+                  <label className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border font-semibold cursor-pointer ${replaceMode ? "bg-amber-50 border-amber-400 text-amber-900" : "border-slate-300 text-slate-700"}`} title="Super Admin / Admin: interim → final report">
+                    <input type="checkbox" checked={replaceMode} onChange={(e) => setReplaceMode(e.target.checked)} />
+                    Replace saved lab results with the FINAL report (also after sign-off)
+                  </label>
+                )}
+                {replacing && <span className="text-amber-800">Old report kept as “Replaced”; signed people go to the doctor’s “Final lab added – review” and back to print pending.</span>}
+              </span>
             ) : (
               <span><b>{pending.filter((p) => p.state === "pending").length}</b> waiting for a report · <b>{pending.filter((p) => p.state === "none").length}</b> checked in with no result yet (a matched report creates it) · {pending.filter((p) => p.state === "done").length} already have a report</span>
             )}
@@ -524,8 +545,8 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 align-top">
-                {items.filter((it) => inCamp(it) && (show === "total" || statusOf(it, lab, alreadyDone).group === show)).map((it) => {
-                  const st = statusOf(it, lab, alreadyDone);
+                {items.filter((it) => inCamp(it) && (show === "total" || statusOf(it, lab, doneForStatus).group === show)).map((it) => {
+                  const st = statusOf(it, lab, doneForStatus);
                   const verified = it.match?.status === "SURE" && it.match.employeeId === it.chosen;
                   const opts = Array.from(new Set([...(it.match?.suggestions ?? []), ...(it.match?.employeeId ? [it.match.employeeId] : []), ...(it.chosen ? [it.chosen] : [])]));
                   const why = blocker(it, false);
