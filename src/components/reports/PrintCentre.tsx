@@ -40,6 +40,8 @@ export function PrintCentre() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("pending");
   const [parts, setParts] = useState<Set<string>>(new Set(PARTS.map((p) => p.key)));
+  // owner 26-12-2026: original copy – summary printed on pre-printed letterhead paper (our letterhead left out)
+  const [preprinted, setPreprinted] = useState(false);
   // owner 21-12-2026: "person" = full set per person; "part" = one pile per part (all Vision agency-wise, then all PFT …)
   const [order, setOrder] = useState<"person" | "part">("person");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -129,7 +131,7 @@ export function PrintCentre() {
     let error = "";
     for (let attempt = 0; attempt <= RETRIES; attempt++) {
       try {
-        const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}${zip ? "&format=zip" : ""}`);
+        const res = await fetch(`/api/pdf/print-set?camp=${encodeURIComponent(camp)}&ids=${encodeURIComponent(ids.join(","))}&parts=${partList.join(",")}${zip ? "&format=zip" : ""}${preprinted ? "&lh=0" : ""}`);
         if (res.ok) return { res, error: "" };
         const msg = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
         error = msg.error || `Server error ${res.status}`;
@@ -362,6 +364,10 @@ export function PrintCentre() {
           ))}
           <button onClick={() => setParts(new Set(PARTS.map((p) => p.key)))} className="underline text-[#008C8C]">Full set</button>
           <span className="text-slate-400">Untick parts to print a single page (e.g. only the summary).</span>
+          <label className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border font-bold ${preprinted ? "bg-amber-50 border-amber-400 text-amber-900" : "border-slate-300 text-slate-700"}`} title="The summary is printed WITHOUT our letterhead – for pre-printed letterhead paper (original copy)">
+            <input type="checkbox" checked={preprinted} onChange={(e) => setPreprinted(e.target.checked)} />
+            Summary on pre-printed letterhead (letterhead OFF)
+          </label>
           <label className="inline-flex items-center gap-1 font-bold text-slate-700">
             Order:
             <select value={order} onChange={(e) => setOrder(e.target.value as "person" | "part")} className="px-2 py-1 border border-slate-300 rounded-lg bg-white font-normal">

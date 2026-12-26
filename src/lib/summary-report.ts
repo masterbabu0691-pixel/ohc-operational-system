@@ -467,6 +467,12 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
         signed && review && camp.showFitnessInStamp && !camp.hideJudgement ? fitnessLabel(review.fitnessStatus).split(" – ")[0] : null,
     });
   }
+  // owner 26-12-2026: chosen people print in the order they were given (e.g. agency → emp code, the Print Centre
+  // order – original summaries on pre-printed letterhead must match the other parts); no list = UHID order.
+  if (opts.employeeIds?.length) {
+    const pos = new Map(opts.employeeIds.map((id, i) => [id, i]));
+    out.sort((a, b) => (pos.get(a.employeeId) ?? 1e9) - (pos.get(b.employeeId) ?? 1e9));
+  }
   return out;
 }
 

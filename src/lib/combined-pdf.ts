@@ -72,11 +72,11 @@ export async function launchBrowser(): Promise<Browser> {
 }
 
 /** The A4 summary as PDF bytes, rendered from /print/summary with the requester's own session. */
-export async function summaryPdf(browser: Browser, baseUrl: string, cookieHeader: string, campId: string, employeeId: string): Promise<Buffer> {
+export async function summaryPdf(browser: Browser, baseUrl: string, cookieHeader: string, campId: string, employeeId: string, letterhead = true): Promise<Buffer> {
   const page = await browser.newPage();
   try {
     await page.setExtraHTTPHeaders({ cookie: cookieHeader });
-    const url = `${baseUrl}/print/summary?camp=${encodeURIComponent(campId)}&ids=${encodeURIComponent(employeeId)}&lh=1`;
+    const url = `${baseUrl}/print/summary?camp=${encodeURIComponent(campId)}&ids=${encodeURIComponent(employeeId)}&lh=${letterhead ? "1" : "0"}`;
     const res = await page.goto(url, { waitUntil: "networkidle0", timeout: 60000 });
     if (!res || res.status() >= 400) throw new Error("The summary page could not be opened.");
     // the one-page fit runs in the page once React is ready (owner 17-12-2026) – wait for it (max 10 s)

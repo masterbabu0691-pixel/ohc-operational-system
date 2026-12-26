@@ -30,6 +30,8 @@ export async function printSetPdf(req: Request) {
     const campId = url.searchParams.get("camp") || "";
     const ids = Array.from(new Set((url.searchParams.get("ids") || "").split(",").map((x) => x.trim()).filter(Boolean))).slice(0, PRINT_SET_MAX);
     const asZip = url.searchParams.get("format") === "zip";
+    // owner 26-12-2026: lh=0 → summary without our letterhead (printed on pre-printed letterhead paper)
+    const letterhead = url.searchParams.get("lh") !== "0";
     const parts = (url.searchParams.get("parts") || PRINT_PARTS.join(",")).split(",").filter((p): p is PrintPart => (PRINT_PARTS as readonly string[]).includes(p));
     const user = await requireUser(PRINT_CENTRE_ROLES);
     if (!campId || !ids.length) return NextResponse.json({ error: "Choose a camp and employees." }, { status: 400 });
@@ -60,7 +62,7 @@ export async function printSetPdf(req: Request) {
     const printed: string[] = [];
     try {
       for (const e of rows) {
-        const summary = browser ? await summaryPdf(browser, base, cookie, campId, e.id) : null;
+        const summary = browser ? await summaryPdf(browser, base, cookie, campId, e.id, letterhead) : null;
         const { pdf } = await buildEmployeePdf(summary, e.id, campId, watermark, parts.filter((p) => p !== "summary"));
         const doc = await PDFDocument.load(pdf);
         if (doc.getPageCount() === 0) continue; // nothing of the chosen parts for this person
