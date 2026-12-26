@@ -16,12 +16,13 @@ const latin = (t: string) =>
     .normalize("NFKD")
     .replace(/[^\x20-\x7E]/g, "");
 
-const NAVY = rgb(0, 0.149, 0.259);
-const TEAL = rgb(0, 0.549, 0.549);
-const GREY = rgb(0.4, 0.42, 0.45);
-const LINE = rgb(0.85, 0.87, 0.9);
-const ZEBRA = rgb(0.965, 0.972, 0.98);
-const WHITE = rgb(1, 1, 1);
+// owner 26-12-2026: printed on a BLACK & WHITE printer – no dark filled areas (they print as heavy black blocks):
+// white background, black text, thin outlines; only a very light grey for alternate rows.
+const NAVY = rgb(0, 0, 0);
+const TEAL = rgb(0.15, 0.15, 0.15);
+const GREY = rgb(0.35, 0.35, 0.35);
+const LINE = rgb(0.55, 0.55, 0.55);
+const ZEBRA = rgb(0.95, 0.95, 0.95);
 
 export async function agencyCoverPdf(o: {
   company: string;
@@ -87,20 +88,24 @@ export async function agencyCoverPdf(o: {
 
   const band = (p: PDFPage, big: boolean) => {
     const bh = big ? 78 : 46;
-    p.drawRectangle({ x: 0, y: H - bh, width: W, height: bh, color: NAVY });
-    p.drawRectangle({ x: 0, y: H - bh - 3, width: W, height: 3, color: TEAL });
-    const ls = big ? 52 : 30;
-    if (logo) p.drawImage(logo, { x: M, y: H - bh / 2 - ls / 2, width: ls, height: ls });
+    const ls = big ? 50 : 28;
+    if (logo) p.drawImage(logo, { x: M, y: H - 14 - ls, width: ls, height: ls });
     const tx = logo ? M + ls + 12 : M;
-    text(p, o.company, tx, H - (big ? 36 : 28), big ? 17 : 12, bold, WHITE, 300);
-    if (big) text(p, "Occupational Health Services  |  Medical report bundle", tx, H - 54, 9, font, rgb(0.8, 0.86, 0.92), 300);
-    // set badge
+    text(p, o.company, tx, H - (big ? 38 : 30), big ? 17 : 12, bold, NAVY, 300);
+    if (big) text(p, "Occupational Health Services  |  Medical report bundle", tx, H - 54, 9, font, GREY, 300);
+    // double rule under the header
+    p.drawLine({ start: { x: M, y: H - bh - 2 }, end: { x: W - M, y: H - bh - 2 }, thickness: 1.6, color: NAVY });
+    p.drawLine({ start: { x: M, y: H - bh - 5 }, end: { x: W - M, y: H - bh - 5 }, thickness: 0.5, color: NAVY });
+    // set badge: ORIGINAL = double border, DUPLICATE = single border (both readable in black & white)
     const kind = o.setKind ?? (/original/i.test(o.setLabel) ? "ORIGINAL" : "DUPLICATE");
     const badge = `${kind} SET`;
-    const bw = bold.widthOfTextAtSize(badge, big ? 13 : 10) + 22;
-    const by = H - bh / 2 - (big ? 13 : 9);
-    p.drawRectangle({ x: W - M - bw, y: by, width: bw, height: big ? 26 : 18, color: kind === "ORIGINAL" ? TEAL : WHITE, borderColor: WHITE, borderWidth: 1 });
-    p.drawText(badge, { x: W - M - bw + 11, y: by + (big ? 8 : 5), size: big ? 13 : 10, font: bold, color: kind === "ORIGINAL" ? WHITE : NAVY });
+    const size = big ? 14 : 10;
+    const bw = bold.widthOfTextAtSize(badge, size) + 24;
+    const bhh = big ? 28 : 18;
+    const by = H - 14 - (big ? 38 : 22);
+    p.drawRectangle({ x: W - M - bw, y: by, width: bw, height: bhh, borderColor: NAVY, borderWidth: 1.6 });
+    if (kind === "ORIGINAL") p.drawRectangle({ x: W - M - bw + 3, y: by + 3, width: bw - 6, height: bhh - 6, borderColor: NAVY, borderWidth: 0.6 });
+    p.drawText(badge, { x: W - M - bw + 12, y: by + (big ? 9 : 5), size, font: bold, color: NAVY });
   };
   const footer = (p: PDFPage, pageNo: number) => {
     p.drawLine({ start: { x: M, y: 34 }, end: { x: W - M, y: 34 }, thickness: 0.5, color: LINE });
@@ -109,8 +114,9 @@ export async function agencyCoverPdf(o: {
     p.drawText(t, { x: W - M - font.widthOfTextAtSize(t, 8), y: 22, size: 8, font, color: GREY });
   };
   const tableHead = (p: PDFPage, y: number) => {
-    p.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 20, color: NAVY });
-    for (const c of cols) p.drawText(c.label, { x: c.x, y: y, size: 8.5, font: bold, color: WHITE });
+    p.drawLine({ start: { x: M, y: y + 14 }, end: { x: W - M, y: y + 14 }, thickness: 1.2, color: NAVY });
+    for (const c of cols) p.drawText(c.label.toUpperCase(), { x: c.x, y: y, size: 7.8, font: bold, color: NAVY });
+    p.drawLine({ start: { x: M, y: y - 6 }, end: { x: W - M, y: y - 6 }, thickness: 1.2, color: NAVY });
     return y - 20;
   };
 
@@ -125,8 +131,8 @@ export async function agencyCoverPdf(o: {
       text(p, "AGENCY", M, H - 112, 8.5, bold, TEAL);
       text(p, o.agency, M, H - 138, 24, bold, NAVY);
       // details card
-      const cy = H - 290, ch = 132;
-      p.drawRectangle({ x: M, y: cy, width: W - 2 * M, height: ch, color: ZEBRA, borderColor: LINE, borderWidth: 0.8 });
+      const cy = H - 298, ch = 140;
+      p.drawRectangle({ x: M, y: cy, width: W - 2 * M, height: ch, borderColor: NAVY, borderWidth: 0.9 });
       const left: [string, string][] = [
         ["Client", o.client || "-"],
         ["Camp", o.camp],
@@ -136,13 +142,22 @@ export async function agencyCoverPdf(o: {
       const right: [string, string][] = [
         ["Set", o.setLabel + (o.part && o.part.of > 1 ? `  (part ${o.part.n} of ${o.part.of})` : "")],
         ["Employees", String(n)],
-        ["Report pages", o.reportPages ? String(o.reportPages) : "-"],
+        ["Report pages", o.reportPages ? String(o.reportPages) : "As attached"],
         ["Printed on", when],
       ];
       const colW = (W - 2 * M) / 2;
       left.forEach(([k, v], r) => {
         text(p, k.toUpperCase(), M + 14, cy + ch - 24 - r * 28, 7.5, bold, GREY);
-        text(p, v, M + 14, cy + ch - 36 - r * 28, 10, bold, NAVY, colW - 24);
+        const maxW = colW - 24, vy = cy + ch - 36 - r * 28;
+        if (bold.widthOfTextAtSize(latin(v), 10) <= maxW) text(p, v, M + 14, vy, 10, bold, NAVY, maxW);
+        else {
+          // long text (e.g. Contents): two lines in a smaller size
+          const words = latin(v).split(" ");
+          let l1 = "";
+          while (words.length && bold.widthOfTextAtSize((l1 + " " + words[0]).trim(), 8.5) <= maxW) l1 = (l1 + " " + words.shift()).trim();
+          text(p, l1, M + 14, vy + 2, 8.5, bold, NAVY, maxW);
+          text(p, words.join(" "), M + 14, vy - 8.5, 8.5, bold, NAVY, maxW);
+        }
       });
       right.forEach(([k, v], r) => {
         text(p, k.toUpperCase(), M + colW + 10, cy + ch - 24 - r * 28, 7.5, bold, GREY);
@@ -172,7 +187,7 @@ export async function agencyCoverPdf(o: {
       const bw = (W - 2 * M - 20) / 3, bh = 82, by = 46;
       ["Prepared by (Vyora)", "Checked by (Vyora)", "Received by (Company)"].forEach((t, k) => {
         const bx = M + k * (bw + 10);
-        p.drawRectangle({ x: bx, y: by, width: bw, height: bh, borderColor: k === 2 ? TEAL : LINE, borderWidth: k === 2 ? 1.2 : 0.8 });
+        p.drawRectangle({ x: bx, y: by, width: bw, height: bh, borderColor: NAVY, borderWidth: k === 2 ? 1.6 : 0.8 });
         text(p, t.toUpperCase(), bx + 8, by + bh - 14, 7.5, bold, k === 2 ? TEAL : GREY, bw - 16);
         for (const [j, lab] of ["Name", "Sign", "Date"].entries()) {
           const ly = by + bh - 34 - j * 18;
