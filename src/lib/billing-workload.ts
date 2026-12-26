@@ -50,7 +50,7 @@ export interface BillingPersonOut {
   visitDate: string | null;
 }
 
-export type LabStatus = "done" | "pending" | "not_processed" | "not_attended";
+export type LabStatus = "done" | "pending" | "awaited" | "not_processed" | "not_attended";
 
 export interface DoneFacts {
   /** employeeId → station → arrival status (PENDING / ARRIVED / COMPLETED / SKIPPED / NA). */
@@ -74,7 +74,7 @@ export function isTestDone(personId: string, s: BillingService, f: DoneFacts): b
   if (!s.station) return true;
   if (s.station === LAB_STATION) {
     const st = f.lab.get(personId)?.get(s.id);
-    return st === "done" || st === "pending";
+    return st === "done" || st === "pending" || st === "awaited";
   }
   const desk = f.deskStatus.get(personId)?.get(s.station);
   if (desk === "NA" || desk === "SKIPPED") return false;

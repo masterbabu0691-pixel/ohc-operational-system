@@ -20,6 +20,7 @@ import { files } from "@/db/schema";
 
 import { visitTests } from "@/lib/visit-tests";
 import { REPORT_FOLLOWS_TEXT, reportFollowsStations } from "@/lib/report-follows";
+import { labTestStates } from "@/lib/lab-pending";
 export interface SummaryRow {
   label: string;
   value: string;
@@ -209,6 +210,7 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
   const nm = (station: string, kind: "label" | "short" = "label") => stationName(content, station, kind);
   const samplesCfg = await loadSamplesConfig();
   const neededByEmp = await neededSamplesFor(campId, ids, samplesCfg);
+  const labStates = await labTestStates(campId, ids);
   const doctorIds = Array.from(new Set(reviews.map((r) => r.doctorId)));
   const doctors = doctorIds.length
     ? await db.select({ id: users.id, name: users.name, qualification: users.qualification }).from(users).where(inArray(users.id, doctorIds))
@@ -265,6 +267,8 @@ export async function buildSummaries(campId: string, opts: { employeeIds?: strin
           abnormal: (lab?.abnormalKeys ?? []).includes(k) || isParamAbnormal(v, p, e.gender),
         };
       });
+    // owner 26-12-2026: tests of an INTERIM lab report without their value (e.g. Zinc still in the lab) print "Report awaited"
+    for (const t of labStates.get(e.id) ?? []) if (t.status === "awaited") labRows.push({ label: t.name, value: "Report awaited", abnormal: false });
 
     const comorb =
       fx?.hasComorbidities && fx.comorbidities?.length

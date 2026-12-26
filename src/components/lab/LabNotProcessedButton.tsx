@@ -6,8 +6,8 @@ import { X } from "lucide-react";
 import { clearLabNotProcessed, getLabTestStatesFor, markLabNotProcessed } from "@/actions/lab-not-processed-actions";
 
 type State = Awaited<ReturnType<typeof getLabTestStatesFor>>;
-const TXT = { done: "✓ result", pending: "sample collected – result pending", not_processed: "not processed", not_attended: "not attended (blank)" } as const;
-const TONE = { done: "text-emerald-700", pending: "text-rose-700 font-bold", not_processed: "text-slate-600", not_attended: "text-slate-400" } as const;
+const TXT = { done: "✓ result", pending: "sample collected – result pending", awaited: "interim report – final awaited", not_processed: "not processed", not_attended: "not attended (blank)" } as const;
+const TONE = { done: "text-emerald-700", pending: "text-rose-700 font-bold", awaited: "text-amber-700 font-semibold", not_processed: "text-slate-600", not_attended: "text-slate-400" } as const;
 
 export function LabNotProcessedButton({ employeeId, campId, onChanged, compact }: { employeeId: string; campId: string; onChanged?: () => void; compact?: boolean }) {
   const [data, setData] = useState<State | null>(null);

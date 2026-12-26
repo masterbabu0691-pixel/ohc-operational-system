@@ -25,6 +25,10 @@ describe("billing workload – done = charged, not done = not charged (owner 19-
     expect(isTestDone("e2", services[1], f)).toBe(false);
     expect(isTestDone("e2", services[3], f)).toBe(false);
   });
+  it("lab: interim report, test still running in the lab ('awaited', e.g. Zinc) = done (owner 26-12-2026)", () => {
+    const f = facts({ lab: new Map([["e1", new Map<string, LabStatus>([["s4", "awaited"]])]]) });
+    expect(isTestDone("e1", services[3], f)).toBe(true);
+  });
   it("report desks need a saved result; completed alone counts only when the camp's report follows", () => {
     const f = facts({ deskStatus: new Map([["e1", desk({ SPIROMETRY_PFT: "COMPLETED", CHEST_XRAY: "COMPLETED" })], ["e2", desk({ CHEST_XRAY: "SKIPPED" })]]), records: new Set(["e1|CHEST_XRAY", "e2|CHEST_XRAY"]) });
     expect(isTestDone("e1", services[2], f)).toBe(true); // X-ray result saved

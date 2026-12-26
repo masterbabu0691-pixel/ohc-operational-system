@@ -79,6 +79,7 @@ function statusOf(it: Item, lab: boolean, done?: (id: string) => boolean): { lab
   if (it.state === "selected" || it.state === "reading") return { label: it.state === "reading" ? "Reading…" : "Not analyzed", tone: "bg-slate-100 text-slate-600", group: "waiting" };
   if (it.state === "ready" && it.match?.employeeId && done?.(it.match.employeeId)) return { label: "Already saved", tone: "bg-slate-200 text-slate-700", group: "already" };
   const s = it.match?.status;
+  if (s === "SURE" && lab && (it.pendingNote || it.testsMissing.length)) return { label: `Verified · INTERIM (${it.testsMissing.join(", ") || "results pending"})`, tone: "bg-amber-100 text-amber-800", group: "matched" };
   if (s === "SURE") return { label: "Verified match", tone: "bg-emerald-100 text-emerald-800", group: "matched" };
   if (s === "CONFLICT") return { label: "Conflict", tone: "bg-rose-100 text-rose-800", group: "conflict" };
   if (s === "UNREGISTERED_BARCODE") return { label: "Unregistered barcode", tone: "bg-rose-100 text-rose-800", group: "conflict" };
@@ -289,10 +290,10 @@ export function BulkReportUpload({ initialStation = "" }: { initialStation?: str
     if (lab) {
       if (Object.keys(it.values).length === 0 && !it.bloodGroup) return "no values read from the report – use the Lab desk";
       if (bulk && it.missing.length) return `values printed but not read: ${it.missing.join(", ")}`;
-      if (bulk && it.pendingNote) return "report says some results are still pending";
-      if (bulk && it.testsMissing.length) return `test not on this report yet: ${it.testsMissing.join(", ")}`;
+      // owner 26-12-2026: results still pending / a test not on the report yet (e.g. Zinc) = INTERIM report – uploaded
+      // in bulk as interim (sign-off allowed, "Report awaited" on the summary, final report added later)
       if (bulk && it.idMismatch && !strongIds(it)) return "name double-check differs";
-      if ((it.testsMissing.length || it.pendingNote || (it.idMismatch && !strongIds(it))) && !it.confirmed) return "tick “I verified…” (see the warning)";
+      if (it.idMismatch && !strongIds(it) && !it.confirmed) return "tick “I verified…” (see the warning)";
     } else if (!it.findings.trim() && !station.startsWith("DESK_")) return "enter the findings from the report";
     return "";
   };

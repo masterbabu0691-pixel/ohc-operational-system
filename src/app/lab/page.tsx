@@ -66,6 +66,8 @@ export default function LaboratoryQueuePage() {
   // Ticked "I checked, it's correct" for a report whose name does not match.
   const [identityConfirmed, setIdentityConfirmed] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // owner 26-12-2026: interim lab report (e.g. Zinc still in the lab) – sign-off allowed, final report added later
+  const [isInterim, setIsInterim] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -163,6 +165,7 @@ export default function LaboratoryQueuePage() {
     setIdentityConfirmed(Boolean(emp.identityMismatch));
     setExtraTestIds(emp.savedExtraServiceIds || []);
     setExtraPick("");
+    setIsInterim(false);
   };
 
   // A finished reading for the OPEN patient fills that patient's form once (for checking before
@@ -270,6 +273,7 @@ export default function LaboratoryQueuePage() {
       extractedViaOcr: job?.status === "done",
       fileIds: job?.status === "done" ? job.files.map((f) => f.id) : [],
       extraServiceIds: patientTests.filter((t) => t.extra).map((t) => t.id),
+      interim: isInterim,
     });
     setIsSaving(false);
 
@@ -640,6 +644,10 @@ export default function LaboratoryQueuePage() {
                   <label className="flex items-center space-x-2 text-xs font-bold text-rose-700 cursor-pointer">
                     <input type="checkbox" checked={isAbnormal} onChange={(e) => setIsAbnormal(e.target.checked)} className="rounded text-rose-600" />
                     <span>Flag Abnormal Lab Result</span>
+                  </label>
+                  <label className="flex items-center space-x-2 text-xs font-bold text-amber-700 cursor-pointer" title="Some results (e.g. Zinc) are still running in the lab – the doctor can sign; the summary prints 'Report awaited'; add the final report later">
+                    <input type="checkbox" checked={isInterim} onChange={(e) => setIsInterim(e.target.checked)} disabled={selectedEmp.isLocked} className="rounded text-amber-600" />
+                    <span>Interim report – some results awaited (e.g. Zinc)</span>
                   </label>
                   <button
                     type="submit"
